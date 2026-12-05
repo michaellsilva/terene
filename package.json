@@ -1,0 +1,55 @@
+{
+  "name": "terene",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Contract review automation: data collection, review spreadsheet and summaries.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "prepare": "husky",
+    "lint": "npm run lint:prettier:check && npm run lint:eslint:check && npm run lint:secretlint:check",
+    "lint:prettier:check": "prettier --check .",
+    "lint:prettier:fix": "prettier --write .",
+    "lint:eslint:check": "eslint . --max-warnings=0",
+    "lint:eslint:fix": "eslint . --fix",
+    "lint:secretlint:check": "secretlint \"**/*\"",
+    "commit": "cz"
+  },
+  "lint-staged": {
+    "*.{js,jsx,mjs,cjs}": [
+      "secretlint --no-glob",
+      "eslint --fix --max-warnings=0 --no-warn-ignored",
+      "prettier --write"
+    ],
+    "!(*.{js,jsx,mjs,cjs})": [
+      "secretlint --no-glob",
+      "prettier --write --ignore-unknown"
+    ]
+  },
+  "config": {
+    "commitizen": {
+      "path": "cz-conventional-changelog"
+    }
+  },
+  "devDependencies": {
+    "@commitlint/cli": "21.3.0",
+    "@commitlint/config-conventional": "21.3.0",
+    "@eslint/js": "10.0.1",
+    "commitizen": "5.0.2",
+    "cz-conventional-changelog": "5.0.1",
+    "eslint": "10.16.0",
+    "eslint-config-next": "16.5.0",
+    "eslint-config-prettier": "10.1.9",
+    "husky": "9.1.7",
+    "lint-staged": "17.6.3",
+    "prettier": "3.10.2",
+    "secretlint": "14.1.0"
+  },
+  "dependencies": {
+    "next": "16.5.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}
