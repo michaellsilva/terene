@@ -31,6 +31,48 @@ async function clearDatabase() {
   );
 }
 
+async function runPendingMigrations() {
+  const response = await fetch("http://localhost:3000/api/v1/migrations", {
+    method: "POST",
+  });
+
+  if (![200, 201].includes(response.status)) {
+    throw new Error(`Migrations returned ${response.status}`);
+  }
+}
+
+async function requestReading() {
+  const response = await fetch("http://localhost:3000/api/v1/readings", {
+    method: "POST",
+  });
+
+  if (response.status !== 201) {
+    throw new Error(`Reading request returned ${response.status}`);
+  }
+
+  return response.json();
+}
+
+// Waits until the worker finishes the reading, however it ends
+async function waitForReading(id) {
+  return retry(fetchReading, {
+    retries: 120,
+    minTimeout: 250,
+    factor: 1,
+  });
+
+  async function fetchReading() {
+    const response = await fetch(`http://localhost:3000/api/v1/readings/${id}`);
+    const reading = await response.json();
+
+    if (["queued", "running"].includes(reading.status)) {
+      throw new Error(`Reading is still ${reading.status}`);
+    }
+
+    return reading;
+  }
+}
+
 async function stopDatabase() {
   await compose("stop", "database");
 }
@@ -88,6 +130,9 @@ async function stopWorker(worker) {
 const orchestrator = {
   waitForAllServices,
   clearDatabase,
+  runPendingMigrations,
+  requestReading,
+  waitForReading,
   stopDatabase,
   startDatabase,
   startWorker,

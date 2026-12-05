@@ -14,13 +14,14 @@
     "#tests/*": "./tests/*"
   },
   "scripts": {
-    "dev": "npm run services:up && npm run migrations:up && next dev",
+    "dev": "npm run services:up && npm run migrations:up && concurrently --names next,worker --kill-others \"next dev\" \"node --watch worker/index.js\"",
     "build": "next build",
     "start": "next start",
     "worker": "node worker/index.js",
-    "test": "npm run services:up && concurrently --names next,jest --hide next --kill-others --success command-jest --passthrough-arguments \"next dev\" \"jest --runInBand --verbose {@}\" --",
+    "test": "npm run services:up && npm run test:database && concurrently --names next,jest --hide next --kill-others --success command-jest --passthrough-arguments \"NODE_ENV=test next dev --port 3000\" \"jest --runInBand --verbose {@}\" --",
     "posttest": "npm run services:stop",
-    "test:watch": "jest --watchAll --runInBand --verbose",
+    "test:watch": "npm run services:up && npm run test:database && concurrently --names next,jest --hide next --kill-others \"NODE_ENV=test next dev --port 3000\" \"jest --watchAll --runInBand --verbose\"",
+    "test:database": "NODE_ENV=test node infra/scripts/create-database.js",
     "services:up": "docker compose --file infra/compose.yaml up --detach --wait --wait-timeout 60",
     "services:stop": "docker compose --file infra/compose.yaml stop",
     "services:down": "docker compose --file infra/compose.yaml down",
@@ -77,6 +78,7 @@
     "pg": "8.23.1",
     "pg-boss": "12.41.0",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
   }
 }

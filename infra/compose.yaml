@@ -16,3 +16,9 @@ services:
       interval: 1s
       timeout: 5s
       retries: 60
+    volumes:
+      # Named, so the readings and the status history survive `npm run services:down`
+      - database:/var/lib/postgresql
+
+volumes:
+  database:
