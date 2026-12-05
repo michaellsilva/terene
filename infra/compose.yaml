@@ -1,0 +1,18 @@
+name: terene
+
+services:
+  database:
+    image: postgres:19.0-alpine
+    env_file:
+      - ../.env.development
+    ports:
+      # Only reachable from this machine
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      # The TCP check only passes after the init scripts finish (during init Postgres listens on the socket only)
+      test:
+        - CMD-SHELL
+        - pg_isready --host localhost --username "$${POSTGRES_USER}" --dbname "$${POSTGRES_DB}"
+      interval: 1s
+      timeout: 5s
+      retries: 60
