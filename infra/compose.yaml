@@ -16,3 +16,24 @@ services:
       interval: 1s
       timeout: 5s
       retries: 60
+
+  # Local stand-in for Google sign-in: dev and tests log in here, production talks to Google
+  oidc:
+    image: ghcr.io/navikt/mock-oauth2-server:7.0.2
+    environment:
+      JSON_CONFIG_PATH: /config/oidc-server.json
+    volumes:
+      - ./oidc-server.json:/config/oidc-server.json:ro
+    ports:
+      # Only reachable from this machine
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      # The image has no curl or wget, so bash talks HTTP to the health endpoint directly
+      test:
+        - CMD
+        - bash
+        - -c
+        - exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /isalive HTTP/1.0\r\n\r\n' >&3 && read -r status <&3 && [[ $$status == *" 200 "* ]]
+      interval: 1s
+      timeout: 5s
+      retries: 60

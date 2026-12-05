@@ -12,15 +12,29 @@ Automação da conferência de contratos: coleta os dados, mantém a planilha da
 ```bash
 nvm use
 npm install
-npm run dev     # sobe o Postgres, roda as migrations e abre o Next em http://localhost:3000
+npm run dev     # sobe os contêineres, roda as migrations e abre o Next em http://localhost:3000
 npm run worker  # em outro terminal: processo da fila de jobs
 ```
 
-`npm run services:stop` para o Postgres e `npm run services:down` remove o container.
+`npm run services:stop` para os contêineres e `npm run services:down` os remove.
+
+## Login
+
+O Terene entra com a conta Google da empresa (OpenID Connect). No desenvolvimento e nos testes, um servidor OIDC local em Docker faz o papel do Google: em "Entrar com Google", digite um e-mail `@example.com` como usuário. `admin@example.com` entra como administrador, e os outros entram como usuário.
+
+Em produção, estas variáveis vêm do ambiente do servidor, nunca do repositório:
+
+| Variável                                              | Valor                                                                                                        |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `APP_URL`                                             | Endereço público do Terene                                                                                   |
+| `GOOGLE_OIDC_ISSUER`                                  | `https://accounts.google.com`                                                                                |
+| `GOOGLE_OIDC_CLIENT_ID` e `GOOGLE_OIDC_CLIENT_SECRET` | Cliente OAuth do Google Cloud, com o redirecionamento autorizado `<APP_URL>/api/v1/sessions/google/callback` |
+| `GOOGLE_OIDC_HOSTED_DOMAIN`                           | Domínio do Google Workspace da empresa                                                                       |
+| `ADMIN_EMAILS`                                        | E-mails que entram como administrador, separados por vírgula                                                 |
 
 ## Testes
 
-Só testes de integração: Postgres de verdade em Docker, Next rodando e chamadas HTTP reais.
+Só testes de integração: Postgres e servidor OIDC de verdade em Docker, Next rodando e chamadas HTTP reais.
 
 ```bash
 npm test                                                 # todas as suítes

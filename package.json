@@ -71,9 +71,11 @@
   },
   "dependencies": {
     "@next/env": "16.5.0",
+    "cookie": "2.0.2",
     "next": "16.5.0",
     "next-connect": "1.0.0",
     "node-pg-migrate": "9.0.1",
+    "openid-client": "6.9.1",
     "pg": "8.23.1",
     "pg-boss": "12.41.0",
     "react": "19.3.1",

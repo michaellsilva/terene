@@ -12,15 +12,16 @@ O repositório é público no GitHub. Nada interno entra em arquivo versionado: 
 - Next 16 com Pages Router: telas em `pages/`, API em `pages/api/v1/` com `next-connect`. A documentação da versão instalada vem em `node_modules/next/dist/docs/`: consulte antes de mexer em APIs do Next. O `AGENTS.md` é gerado pelo `next dev` (opção `agentRules`).
 - Postgres 19 em Docker (`infra/compose.yaml`), acesso com `pg` e migrations com `node-pg-migrate` em `infra/migrations/`.
 - Worker separado (`worker/index.js`) com `pg-boss` no mesmo Postgres.
+- Login com a conta Google da empresa (OpenID Connect com `openid-client`). No dev e nos testes, o contêiner `oidc` do compose faz o papel do Google: é o `mock-oauth2-server` da NAV, configurado em `infra/oidc-server.json`.
 - Jest 30, só testes de integração.
 
 ## Estrutura
 
-- `infra/`: banco (`database.js`), erros (`errors.js`), tratamento de erro das rotas (`controller.js`), carga do `.env` fora do Next (`env.js`), compose, migrations e scripts.
-- `models/`: regra de negócio. As rotas só leem a requisição, chamam o model e respondem.
+- `infra/`: banco (`database.js`), erros (`errors.js`), tratamento de erro e autenticação das rotas (`controller.js`), cookies (`cookies.js`), cliente OIDC (`oidc.js`), carga do `.env` fora do Next (`env.js`), compose, migrations e scripts.
+- `models/`: regra de negócio (`authentication`, `session`, `user`, `migrator`, `status`). As rotas só leem a requisição, chamam o model e respondem.
 - `pages/api/v1/<recurso>/index.js`: rotas, sempre com `router.handler(controller.errorHandlers)`.
 - `worker/`: processo da fila.
-- `tests/integration/`: um arquivo por método HTTP de cada endpoint. `tests/orchestrator.js` espera os serviços, limpa o banco, derruba e religa o Postgres e sobe o worker.
+- `tests/integration/`: um arquivo por método HTTP de cada endpoint. `tests/orchestrator.js` espera os serviços, limpa o banco, roda as migrations, derruba e religa o Postgres e o OIDC, faz login e sobe o worker.
 
 ## Imports
 
@@ -28,9 +29,9 @@ Use os imports do `package.json` (`#infra/...`, `#models/...`, `#tests/...`), se
 
 ## Comandos
 
-- `npm run dev`: Postgres, migrations e `next dev`.
+- `npm run dev`: contêineres (Postgres e OIDC), migrations e `next dev`.
 - `npm run worker`: worker.
-- `npm test`: Postgres, `next dev` e Jest com `--runInBand`. Uma suíte: `npm test -- <arquivo>`.
+- `npm test`: contêineres, `next dev` e Jest com `--runInBand`. Uma suíte: `npm test -- <arquivo>`.
 - `npm run lint`: Prettier, ESLint e secretlint. `npm run lint:prettier:fix` formata.
 - `npm run migrations:create <nome>` e `npm run migrations:up`.
 - `npm run commit`: commit em Conventional Commits.
@@ -38,10 +39,8 @@ Use os imports do `package.json` (`#infra/...`, `#models/...`, `#tests/...`), se
 ## Convenções
 
 - Erros são classes em `infra/errors.js`, com mensagem e ação em português. Nada de `try/catch` na rota só para formatar erro.
-- Testes sem mock de banco nem de `fetch`. Dentro do Claude Code o Jest detecta o agente e mostra só falhas e o resumo; para ver a árvore dos testes, passe `--reporters=default`.
-- `.env.development` e `.env.test` têm só valores locais e vão para o git. Segredo de verdade fica em `.env*.local` ou no ambiente do servidor; em produção nada vem desses arquivos.
+- Rota que exige login: `router.use(controller.injectUser)` e, no método, `controller.requireUser` ou `controller.requireAdmin`. Os perfis são `user` e `admin`. Sem sessão a rota responde 401, e com o perfil errado responde 403.
+- Qualquer conta Google do domínio da empresa entra como `user`. Os e-mails de `ADMIN_EMAILS` entram como `admin`, e um admin promove os outros por `PATCH /api/v1/users/[id]`.
+- Testes sem mock de banco nem de `fetch`. O login nos testes é o fluxo real contra o OIDC local: `orchestrator.signInWithGoogle({ email, name })`, com `hostedDomain` e `emailVerified` para simular conta de fora. Dentro do Claude Code o Jest detecta o agente e mostra só falhas e o resumo; para ver a árvore dos testes, passe `--reporters=default`.
+- `.env.development` e `.env.test` têm só valores locais e vão para o git. Segredo de verdade fica em `.env*.local` ou no ambiente do servidor; em produção nada vem desses arquivos. O domínio da empresa e os e-mails de admin também ficam fora do git.
 - A integração com o sistema externo é só leitura, com lista fechada de consultas. Dados pessoais são descartados na entrada e resposta crua nunca vai para log.
-
-## Segurança pendente
-
-- `POST /api/v1/migrations` está aberto. Proteger quando o login do app existir, antes de publicar.

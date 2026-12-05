@@ -4,8 +4,9 @@ import migrator from "#models/migrator.js";
 
 const router = createRouter();
 
-router.get(getHandler);
-router.post(postHandler);
+router.use(controller.injectUser);
+router.get(controller.requireAdmin, getHandler);
+router.post(controller.requireAdmin, postHandler);
 
 export default router.handler(controller.errorHandlers);
 

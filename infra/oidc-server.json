@@ -1,0 +1,20 @@
+{
+  "interactiveLogin": true,
+  "tokenCallbacks": [
+    {
+      "issuerId": "google",
+      "requestMappings": [
+        {
+          "requestParam": "subject",
+          "match": "^[^@]+@example\\.com$",
+          "claims": {
+            "email": "${subject}",
+            "email_verified": true,
+            "hd": "example.com",
+            "name": "${subject}"
+          }
+        }
+      ]
+    }
+  ]
+}
