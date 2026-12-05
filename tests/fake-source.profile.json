@@ -1,0 +1,49 @@
+{
+  "timeZone": "America/Sao_Paulo",
+  "headers": { "x-client": "terene-tests" },
+  "signIn": {
+    "path": "/sign-in",
+    "userField": "user",
+    "passwordField": "password",
+    "passwordDigest": "md5",
+    "sessionCookie": "session",
+    "rejectedBody": "null"
+  },
+  "contractList": {
+    "path": "/contracts",
+    "body": {
+      "range": "year",
+      "city": "{city}",
+      "page": "{page}",
+      "size": "{pageSize}"
+    },
+    "pageSize": 2,
+    "success": "ok",
+    "items": "data.items",
+    "totalPages": "data.pages",
+    "totalRecords": "data.total",
+    "fields": {
+      "code": "id",
+      "development": "development.name",
+      "identifier": "unit",
+      "clientName": "client",
+      "seller": "seller",
+      "broker": "broker.name",
+      "reviewer": "reviewer.name",
+      "sentAt": "sentAt",
+      "status": "review.status"
+    },
+    "statuses": {
+      "none": "awaiting",
+      "101": "awaiting",
+      "102": "in_review",
+      "103": "pending",
+      "104": "corrected",
+      "105": "approved_with_pending",
+      "106": "approved",
+      "107": "cancelled",
+      "108": "reviewed_awaiting_broker",
+      "109": "approved_by_broker"
+    }
+  }
+}

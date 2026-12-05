@@ -1,0 +1,310 @@
+.page {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 40px 24px 64px;
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 24px;
+}
+
+.title {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+}
+
+.position {
+  margin: 6px 0 0;
+  color: var(--ink-secondary);
+  font-size: 14px;
+}
+
+.button {
+  flex: none;
+  padding: 10px 18px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--ink);
+  color: #ffffff;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.button:hover:not(:disabled) {
+  background: #3a3a3a;
+}
+
+.button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.button:disabled {
+  background: #9c9c9c;
+  cursor: progress;
+}
+
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.notice p {
+  margin: 0;
+}
+
+.critical {
+  border-left: 4px solid var(--critical);
+}
+
+.warning {
+  border-left: 4px solid var(--warning);
+}
+
+.info {
+  border-left: 4px solid #9c9c9c;
+}
+
+.icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+}
+
+.spinner {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border: 2px solid var(--gridline);
+  border-top-color: var(--ink-secondary);
+  border-radius: 50%;
+  animation: spin 900ms linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+}
+
+.empty {
+  padding: 32px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink-secondary);
+  text-align: center;
+}
+
+.empty p {
+  margin: 0;
+}
+
+.developments {
+  display: grid;
+  gap: 16px;
+}
+
+.card {
+  padding: 20px 24px 16px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.cardHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.cardTitle {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.cardTotal {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.cardTotal strong {
+  color: var(--ink);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+/* Thin segmented bar: one whole split by status, its figures in the table below */
+.barArea {
+  position: relative;
+  margin: 12px 0 8px;
+}
+
+.bar {
+  display: flex;
+  gap: 2px;
+}
+
+/* The hit area is the full 24px band, the painted fill only 8px of it */
+.segment {
+  display: flex;
+  flex-basis: 0;
+  align-items: center;
+  min-width: 3px;
+  height: 24px;
+  transition: opacity 120ms;
+}
+
+.segmentFill {
+  width: 100%;
+  height: 8px;
+}
+
+.segment:first-child .segmentFill {
+  border-top-left-radius: 4px;
+  border-bottom-left-radius: 4px;
+}
+
+.segment:last-child .segmentFill {
+  border-top-right-radius: 4px;
+  border-bottom-right-radius: 4px;
+}
+
+.dimmed {
+  opacity: 0.3;
+}
+
+/* Below the bar, where it covers only the table's column names for a moment, never the card total */
+.tooltip {
+  position: absolute;
+  z-index: 1;
+  top: calc(100% - 2px);
+  padding: 6px 10px;
+  transform: translateX(-50%);
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: 0 2px 8px rgba(11, 11, 11, 0.08);
+  font-size: 13px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.tooltip strong {
+  margin-right: 6px;
+  font-weight: 600;
+}
+
+.tooltip span {
+  color: var(--ink-secondary);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.table th,
+.table td {
+  padding: 6px 4px;
+  border-top: 1px solid var(--gridline);
+  font-weight: 400;
+  text-align: left;
+}
+
+.table thead th {
+  padding-bottom: 4px;
+  border-top: 0;
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+
+.table .numeric {
+  width: 96px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.highlighted th,
+.highlighted td {
+  background: #f3f3f3;
+}
+
+/* A status at zero keeps its row, so the cards line up, but steps back */
+.zero th,
+.zero td {
+  color: var(--ink-secondary);
+}
+
+.swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 10px;
+  border-radius: 2px;
+  vertical-align: -1px;
+}
+
+.rowIcon {
+  width: 14px;
+  height: 14px;
+  margin-left: 6px;
+  vertical-align: -2px;
+}
+
+.note {
+  margin: 8px 0 0;
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .page {
+    padding: 24px 16px 48px;
+  }
+
+  .header {
+    flex-direction: column;
+  }
+
+  .card {
+    padding: 16px;
+  }
+}

@@ -27,6 +27,27 @@ export class ServiceError extends BaseError {
   }
 }
 
+export class NotFoundError extends BaseError {
+  constructor({ cause, message, action } = {}) {
+    super(message || "O recurso pedido não foi encontrado.", { cause });
+    this.name = "NotFoundError";
+    this.action = action || "Verifique se o endereço e os dados estão certos.";
+    this.statusCode = 404;
+  }
+}
+
+// The external system refused a call or answered in an unexpected shape. Never carries its raw answer.
+export class SourceError extends BaseError {
+  constructor({ cause, message, action } = {}) {
+    super(message || "O sistema de origem não respondeu como esperado.", {
+      cause,
+    });
+    this.name = "SourceError";
+    this.action = action || "Tente de novo em alguns minutos.";
+    this.statusCode = 502;
+  }
+}
+
 export class MethodNotAllowedError extends BaseError {
   constructor() {
     super("Método não permitido para este endpoint.");
