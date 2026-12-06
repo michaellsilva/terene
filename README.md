@@ -106,6 +106,13 @@ Na página inicial, cada status de cada empreendimento abre a página `/contrato
 
 Com mais de uma cidade, as duas páginas têm o filtro "Cidade" (`?cidade=` no endereço), e escolher uma cidade deixa só os empreendimentos dela. Sem cidade escolhida, cada empreendimento aparece com o nome da sua cidade, e a lista de contratos ganha a coluna Cidade.
 
+A lista de contratos tem um campo de busca, como o da conferência do sistema de origem. Ele filtra enquanto se digita e acha a palavra em qualquer coluna: código, cidade, empreendimento, identificador, corretor, atendente, pendência e assinatura.
+
+- Maiúsculas e acentos não importam ("lucia" acha "Lúcia").
+- Com mais de uma palavra, todas precisam estar no contrato ("ana 74").
+- "QD 74" e "LT 8" acham exatamente aquela quadra e lote, com ou sem os zeros da lista.
+- A busca fica no endereço (`?busca=`) e continua valendo quando se troca de filtro. Os números dos chips continuam sendo os da lista inteira, e o título da lista diz quantos a busca achou ("4 de 120 contratos").
+
 Nos aprovados (Aprovado e Aprovado com pendência) e em Com pendência, a lista mostra também como estão as assinaturas, com filtros: falta o corretor, falta o comprador, só falta a empresa, assinados e sem verificação. "Verificar assinaturas" põe na fila uma varredura, que o worker faz em duas etapas, só leitura:
 
 1. Lê a lista de pedidos de assinatura do sistema de origem (uma consulta paginada para todos os contratos). Ela já diz quais contratos foram finalizados e quais nunca foram enviados.

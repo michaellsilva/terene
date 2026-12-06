@@ -13,6 +13,7 @@ import controller from "#infra/controller.js";
 import { ServiceError, ValidationError } from "#infra/errors.js";
 import authorization from "#models/authorization.js";
 import contract from "#models/contract.js";
+import contractSearch from "#models/contract-search.js";
 import contractStatus from "#models/contract-status.js";
 import signatureStatus from "#models/signature-status.js";
 import styles from "../styles/contracts.module.css";
@@ -26,6 +27,8 @@ const QUEUE_HINT_MS = 10_000;
 // The refresh of one contract takes a few seconds; past this long it is given up on the screen
 const CONTRACT_REFRESH_POLL_MS = 1_000;
 const CONTRACT_REFRESH_LIMIT_MS = 60_000;
+// The address takes the search this long after the typing stops
+const SEARCH_DELAY_MS = 400;
 
 // Only for a logged-in user with "read:contract"
 export const getServerSideProps = controller.guardPage(
@@ -52,6 +55,7 @@ async function loadProps({ query }, user) {
           destination: hrefFor({
             city: single(query.cidade) ?? null,
             development: single(query.empreendimento) ?? null,
+            search: single(query.busca) ?? null,
           }),
           permanent: false,
         },
@@ -100,10 +104,37 @@ function ContractsContent({ user, list, databaseError }) {
   // Refreshed by a click on this page, so their check mark comes in with a little animation
   const [justRefreshed, setJustRefreshed] = useState(() => new Set());
   const mounted = useRef(true);
+  // The search box of the list, kept in the address (?busca=) a moment after the typing stops
+  const [search, setSearch] = useState(() => single(router.query.busca) ?? "");
   // "Pode buscar": the buttons that read the source system again
   const canRefresh = authorization.can(user, "create:contract_refresh");
   const canSweep = authorization.can(user, "create:signature_sweep");
   const seesNoCity = authorization.visibleCities(user)?.length === 0;
+
+  // The address follows the search box without loading the list again, so a reload or a shared link
+  // keeps it
+  useEffect(() => {
+    const wanted = search.trim();
+
+    if ((single(router.query.busca) ?? "") === wanted) {
+      return undefined;
+    }
+
+    const timer = setTimeout(() => {
+      const query = { ...router.query, busca: wanted };
+
+      if (!wanted) {
+        delete query.busca;
+      }
+
+      router.replace({ pathname: router.pathname, query }, undefined, {
+        shallow: true,
+        scroll: false,
+      });
+    }, SEARCH_DELAY_MS);
+
+    return () => clearTimeout(timer);
+  }, [search, router]);
 
   useEffect(() => {
     mounted.current = true;
@@ -329,11 +360,12 @@ function ContractsContent({ user, list, databaseError }) {
 
         {list?.latestReading && !seesNoCity && (
           <>
-            <Filters list={list} />
+            <Filters list={list} search={search} />
 
             {list.signature && (
               <Signatures
                 list={list}
+                search={search}
                 activeSweep={activeSweep}
                 queueHint={queueHint}
                 busy={requesting || refreshing || sweepRunning}
@@ -352,6 +384,8 @@ function ContractsContent({ user, list, databaseError }) {
 
             <ContractTable
               list={list}
+              search={search}
+              onSearch={setSearch}
               status={status}
               refreshing={refreshingContracts}
               justRefreshed={justRefreshed}
@@ -365,8 +399,8 @@ function ContractsContent({ user, list, databaseError }) {
 }
 
 // City, development and status: each choice is a link, so a filtered list can be shared and reloaded.
-// Choosing a city shows only its developments.
-function Filters({ list }) {
+// Choosing a city shows only its developments. The search of the list goes along.
+function Filters({ list, search }) {
   const counts = list.status_counts;
   const statuses = contractStatus.list.filter(
     (status) => !status.outOfTotals && (status.main || counts[status.id] > 0),
@@ -383,14 +417,14 @@ function Filters({ list }) {
               key: "all",
               label: "Todas",
               count: sum(list.cities),
-              href: hrefFor({ status: list.status }),
+              href: hrefFor({ search, status: list.status }),
               current: list.city === null,
             },
             ...list.cities.map((city) => ({
               key: city.name,
               label: city.name,
               count: city.total,
-              href: hrefFor({ city: city.name, status: list.status }),
+              href: hrefFor({ search, city: city.name, status: list.status }),
               current: list.city === city.name,
             })),
           ]}
@@ -404,7 +438,7 @@ function Filters({ list }) {
               key: "all",
               label: "Todos",
               count: sum(list.developments),
-              href: hrefFor({ city: list.city, status: list.status }),
+              href: hrefFor({ search, city: list.city, status: list.status }),
               current: list.development === null,
             },
             ...list.developments.map((development) => ({
@@ -412,6 +446,7 @@ function Filters({ list }) {
               label: development.name,
               count: development.total,
               href: hrefFor({
+                search,
                 city: list.city,
                 development: development.name,
                 status: list.status,
@@ -429,6 +464,7 @@ function Filters({ list }) {
           count: counts[status.id] ?? 0,
           color: status.color,
           href: hrefFor({
+            search,
             city: list.city,
             development: list.development,
             status: status.id,
@@ -444,6 +480,7 @@ function Filters({ list }) {
 // search (onSweep)
 function Signatures({
   list,
+  search,
   activeSweep,
   queueHint,
   busy,
@@ -453,7 +490,9 @@ function Signatures({
   const counts = list.signature_counts;
   const latestSweep = list.latestSweep;
   const done = list.latestDoneSweep;
-  const neverChecked = counts.unchecked === counts.all && counts.all > 0;
+  // No sweep ever finished. A list of contracts none of which was checked is not enough: a new contract
+  // or a search can show one even after many sweeps.
+  const neverChecked = !done && counts.all > 0;
 
   return (
     <section className={styles.signatures} aria-labelledby="signatures-title">
@@ -517,6 +556,7 @@ function Signatures({
           label: filter.label,
           count: counts[filter.id] ?? 0,
           href: hrefFor({
+            search,
             city: list.city,
             development: list.development,
             status: list.status,
@@ -588,9 +628,19 @@ function ChatProgress({ reading }) {
   return null;
 }
 
-// The refresh button of each row is there for whoever may search (onRefresh)
-function ContractTable({ list, status, refreshing, justRefreshed, onRefresh }) {
-  const contracts = list.contracts;
+// The refresh button of each row is there for whoever may search (onRefresh). The search box finds a
+// word in any column (models/contract-search.js).
+function ContractTable({
+  list,
+  search,
+  onSearch,
+  status,
+  refreshing,
+  justRefreshed,
+  onRefresh,
+}) {
+  const searching = contractSearch.isActive(search);
+  const contracts = contractSearch.filter(list.contracts, search);
   const showCity = list.city === null && list.cities.length > 1;
   const showDevelopment = list.development === null;
   const showPendency = status.withChat === true;
@@ -602,15 +652,33 @@ function ContractTable({ list, status, refreshing, justRefreshed, onRefresh }) {
 
   return (
     <section className={styles.list} aria-labelledby="list-title">
-      <h2 id="list-title" className={styles.listTitle}>
-        {title}
-        <span className={styles.listCount}>
-          {countOf(contracts.length, "contrato", "contratos")}
-        </span>
-      </h2>
+      <div className={styles.listHeader}>
+        <h2 id="list-title" className={styles.listTitle}>
+          {title}
+          <span className={styles.listCount}>
+            {searching
+              ? `${formatInteger(contracts.length)} de ${countOf(list.contracts.length, "contrato", "contratos")}`
+              : countOf(contracts.length, "contrato", "contratos")}
+          </span>
+        </h2>
+        <input
+          type="search"
+          className={styles.search}
+          value={search}
+          onChange={(event) => onSearch(event.target.value)}
+          placeholder="Buscar: corretor, atendente, QD 12, código…"
+          aria-label="Buscar na lista"
+          autoComplete="off"
+          spellCheck={false}
+        />
+      </div>
 
       {contracts.length === 0 ? (
-        <p className={styles.listEmpty}>Nenhum contrato neste filtro.</p>
+        <p className={styles.listEmpty}>
+          {searching
+            ? "Nenhum contrato da lista tem o que foi buscado."
+            : "Nenhum contrato neste filtro."}
+        </p>
       ) : (
         <div className={styles.tableScroll}>
           <table className={styles.table}>
@@ -804,6 +872,7 @@ function hrefFor({
   development = null,
   status = null,
   signature = null,
+  search = null,
 }) {
   const query = new URLSearchParams(
     Object.entries({
@@ -811,6 +880,7 @@ function hrefFor({
       empreendimento: development,
       status,
       assinatura: signature,
+      busca: search?.trim(),
     }).filter(([, value]) => value),
   ).toString();
 
