@@ -6,6 +6,26 @@ import styles from "../styles/contracts.module.css";
 const NAMED_MAX = 3;
 // An item of the automatic reviewer's lists past this length is cut in the details
 const ITEM_MAX_LENGTH = 60;
+// A reviewer's description past this length is cut in the cell, whole in its tooltip
+const DESCRIPTION_MAX_LENGTH = 110;
+// Kept in capitals when a description written in capitals turns into a sentence
+const ACRONYMS = new Set([
+  "CPF",
+  "CNPJ",
+  "CEP",
+  "RG",
+  "CNH",
+  "CTPS",
+  "PIS",
+  "FGTS",
+  "IRPF",
+  "ITBI",
+  "PDF",
+  "RNE",
+  "UF",
+  "QD",
+  "LT",
+]);
 const SIGNERS = {
   buyer: ["comprador", "compradores"],
   broker: ["corretor", "corretores"],
@@ -20,8 +40,9 @@ const SENDERS = {
   other: "outro perfil",
 };
 
-// What the chat says is still open, one short line per kind ("Corrigir: nome e CEP", "Falta: 9 itens",
-// "Falta assinar: comprador"), with the whole list a click away
+// What the chat says is still open. A reviewer's request gets a line of its own with what was asked
+// ("Estado civil: Anexar certidão de nascimento"); the rest is one short line per kind ("Corrigir: nome
+// e CEP", "Falta: 9 itens", "Falta assinar: comprador"), with the whole list a click away.
 export default function PendencyCell({ pendency }) {
   if (pendency.items === null) {
     return (
@@ -45,8 +66,8 @@ export default function PendencyCell({ pendency }) {
         </span>
       ) : (
         <ul className={styles.pendencies}>
-          {summary.lines.map((line) => (
-            <li key={line.label}>
+          {summary.lines.map((line, index) => (
+            <li key={index} title={line.title}>
               <span className={styles.pendencyLabel}>{line.label}</span>{" "}
               {line.text}
             </li>
@@ -57,8 +78,8 @@ export default function PendencyCell({ pendency }) {
         <details className={styles.more}>
           <summary>ver itens</summary>
           <ul className={styles.pendencyDetails}>
-            {summary.details.map((detail) => (
-              <li key={detail.label}>
+            {summary.details.map((detail, index) => (
+              <li key={index} title={detail.title}>
                 <span className={styles.pendencyLabel}>{detail.label}</span>{" "}
                 {detail.text}
               </li>
@@ -96,6 +117,7 @@ function summarize(items) {
         group: parts.length > 1 ? tidy(parts.slice(0, -1).join(" › ")) : null,
         name: tidy(parts.at(-1)),
         inProgress: item.status === "in_progress",
+        description: item.description ? sentence(item.description) : null,
       });
     } else if (item.kind === "fix") {
       fields.push({ group: null, name: shorten(item.text), inProgress: false });
@@ -110,11 +132,21 @@ function summarize(items) {
   const lines = [];
   const details = [];
 
-  if (fields.length > 0) {
+  if (fields.length > NAMED_MAX) {
     lines.push({ label: "Corrigir:", text: describeFields(fields) });
+    details.push(
+      ...fields.filter((field) => field.description).map(describedField),
+      ...detailFields(fields.filter((field) => !field.description)),
+    );
+  } else if (fields.length > 0) {
+    lines.push(
+      ...fields.filter((field) => field.description).map(describedField),
+    );
 
-    if (fields.length > NAMED_MAX) {
-      details.push(...detailFields(fields));
+    const plain = fields.filter((field) => !field.description);
+
+    if (plain.length > 0) {
+      lines.push({ label: "Corrigir:", text: describeFields(plain) });
     }
   }
 
@@ -164,6 +196,32 @@ function describeFields(fields) {
   return inProgress > 0 ? `${text}, ${inProgress} em andamento` : text;
 }
 
+// "Estado civil: Anexar certidão de nascimento (em andamento)", cut when long, whole in the tooltip
+function describedField(field) {
+  const status = field.inProgress ? " (em andamento)" : "";
+  const text = cut(field.description, DESCRIPTION_MAX_LENGTH);
+
+  return {
+    label: `${capitalize(field.name)}:`,
+    text: `${text}${status}`,
+    title:
+      text === field.description ? undefined : `${field.description}${status}`,
+  };
+}
+
+// Cut at the last space before the limit, so no word is left in half
+function cut(text, max) {
+  if (text.length <= max) {
+    return text;
+  }
+
+  const head = text.slice(0, max - 1);
+  const space = head.lastIndexOf(" ");
+  const kept = space > max / 2 ? head.slice(0, space) : head;
+
+  return `${kept.replace(/[\s,.;:]+$/, "")}…`;
+}
+
 // One line per group: "Dados pessoais: sexo, nascimento, CPF…"
 function detailFields(fields) {
   const groups = new Map();
@@ -177,7 +235,7 @@ function detailFields(fields) {
   }
 
   return [...groups].map(([group, names]) => ({
-    label: `${group.charAt(0).toLocaleUpperCase("pt-BR")}${group.slice(1)}:`,
+    label: `${capitalize(group)}:`,
     text: names.join(", "),
   }));
 }
@@ -209,6 +267,26 @@ function tidy(text) {
         : word.toLocaleLowerCase("pt-BR"),
     )
     .join("");
+}
+
+// A description written in capitals becomes a sentence, keeping acronyms like CPF: "ANEXAR CERTIDÃO DE
+// NASCIMENTO" becomes "Anexar certidão de nascimento". One with lower case letters stays as written.
+function sentence(text) {
+  const clean = String(text).replace(/\s+/g, " ").trim();
+
+  if (/\p{Ll}/u.test(clean.replace(/\[(?:nome|número|e-mail)\]/gu, ""))) {
+    return capitalize(clean);
+  }
+
+  return capitalize(
+    clean.replace(/[\p{L}]+/gu, (word) =>
+      ACRONYMS.has(word) ? word : word.toLocaleLowerCase("pt-BR"),
+    ),
+  );
+}
+
+function capitalize(text) {
+  return `${text.charAt(0).toLocaleUpperCase("pt-BR")}${text.slice(1)}`;
 }
 
 function joinNames(names) {

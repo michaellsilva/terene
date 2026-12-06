@@ -81,7 +81,7 @@ Cada linha de `/contratos` tem o botão "Atualizar", que lê de novo só aquele 
 
 ## Contratos por status
 
-Na página inicial, cada status de cada empreendimento abre a página `/contratos`, com os contratos daquele status: o código do contrato no sistema de origem (para buscar por ele lá), a unidade ("QD 150 LT 048"), corretor e atendente, por quadra e lote. O nome do cliente e os outros dados pessoais ficam fora da lista.
+Na página inicial, cada status de cada empreendimento abre a página `/contratos`, com os contratos daquele status: o código do contrato no sistema de origem (para buscar por ele lá), o identificador ("QD 150 LT 048"), corretor e atendente, por quadra e lote. O nome do cliente e os outros dados pessoais ficam fora da lista.
 
 Nos aprovados (Aprovado e Aprovado com pendência) e em Com pendência, a lista mostra também como estão as assinaturas, com filtros: falta o corretor, falta o comprador, só falta a empresa, assinados e sem verificação. "Verificar assinaturas" põe na fila uma varredura, que o worker faz em duas etapas, só leitura:
 
@@ -94,15 +94,15 @@ As consultas de assinatura ficam no mesmo perfil do sistema de origem (`signatur
 
 ### Pendências
 
-Em Com pendência e Aprovado com pendência, a lista tem a coluna "Pendência", lida no chat de cada contrato, em linhas curtas: "Corrigir: nome e CEP", "Falta: 4 itens", "Falta assinar: comprador". Com mais de três campos ou itens, a linha só conta ("11 campos de dados pessoais") e "ver itens" abre a lista inteira. Depois de cada leitura, o worker lê o histórico do chat desses contratos, um de cada vez, com a mesma consulta do painel do chat, mas sem marcar nada como lido. De cada chat fica:
+Em Com pendência e Aprovado com pendência, a lista tem a coluna "Pendência", lida no chat de cada contrato, em linhas curtas. Cada solicitação de correção mostra o campo e o que o conferente pediu ("Estado civil: Anexar certidão de nascimento"); o resto vem resumido: "Corrigir: nome e CEP", "Falta: 4 itens", "Falta assinar: comprador". Com mais de três campos ou itens, a linha só conta ("11 campos de dados pessoais") e "ver itens" abre a lista inteira. Depois de cada leitura, o worker lê o histórico do chat desses contratos, um de cada vez, com a mesma consulta do painel do chat, mas sem marcar nada como lido. De cada chat fica:
 
 - Da conferência automática, a última mensagem de estado, separada nas listas "Falta", "Corrigir" e "Falta assinar". Os cards que ela repete a cada rodada ficam de fora.
-- Das pessoas, as solicitações de correção ainda abertas ou em andamento, só pelo campo ("Endereço › CEP"). A descrição é texto livre sobre o cliente e fica para trás. Quando o mesmo campo é pedido de novo, vale o pedido mais novo.
+- Das pessoas, as solicitações de correção ainda abertas ou em andamento: o campo ("Dados pessoais › Estado civil") e a descrição que o conferente escreveu, cortada em 300 caracteres. Quando o mesmo campo é pedido de novo, vale o pedido mais novo.
 - Quem escreveu por último e quando, sem o texto.
 
-Nada pessoal é guardado: nem o texto da conversa, nem o nome de quem falta assinar (só se é corretor ou comprador). O nome do cliente, números e e-mails são mascarados nas listas da conferência automática. Se o sistema recusar um chat, fica o que foi visto na leitura anterior, com o aviso ao lado.
+Nada pessoal é guardado: nem o texto da conversa, nem o nome de quem falta assinar (só se é corretor ou comprador). O nome do cliente, números (CPF, RG, telefone, datas) e e-mails são mascarados nas listas da conferência automática e nas descrições das solicitações; uma descrição que era só uma data, um número ou o nome do cliente é descartada. Outros nomes escritos na descrição, como o de um cônjuge, não são reconhecidos. Se o sistema recusar um chat, fica o que foi visto na leitura anterior, com o aviso ao lado.
 
-A consulta fica no perfil, em `chatHistory`, com o formato das mensagens da conferência automática em `automaticState`.
+A consulta fica no perfil, em `chatHistory`, com os campos da solicitação em `request` (`field` e `description`) e o formato das mensagens da conferência automática em `automaticState`.
 
 ## Planilha da 2ª conferência
 

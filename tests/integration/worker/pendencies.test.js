@@ -93,6 +93,7 @@ describe("Worker process", () => {
         }),
         correctionRequest(106, "2026-12-02T12:00:00.000", {
           field: "Address › Postal code",
+          note: "CEP DIFERENTE DO COMPROVANTE",
         }),
         chatText(107, "2026-12-02T15:30:00.000", { body: "Corrigido!" }),
       ]);
@@ -200,6 +201,7 @@ describe("Worker process", () => {
           {
             kind: "request",
             field: "Address › Postal code",
+            description: "CEP DIFERENTE DO COMPROVANTE",
             status: "open",
             from: "admin",
             at: "2026-12-02T15:00:00.000Z",
@@ -236,6 +238,7 @@ describe("Worker process", () => {
           {
             kind: "request",
             field: "Address › Postal code",
+            description: "ENVIAR O DOCUMENTO DE NOVO",
             status: "in_progress",
             from: "admin",
             at: "2026-12-01T13:01:00.000Z",
@@ -279,6 +282,16 @@ describe("Worker process", () => {
         }),
         correctionRequest(102, "2026-12-02T10:00:00.000", {
           field: "Personal data › Name",
+          note: "JOANA SECRETA PRADO: ENVIAR RG 1234567, CPF 000.000.000-00, NASCIDA EM 04/05/1980, EMAIL joana@example.com, TEL (82) 99999-0001",
+        }),
+        // Only a date, or only the client's name, says nothing once masked
+        correctionRequest(104, "2026-12-02T10:01:00.000", {
+          field: "Personal data › Birth date",
+          note: "04/05/1980",
+        }),
+        correctionRequest(105, "2026-12-02T10:02:00.000", {
+          field: "Personal data › Spouse",
+          note: "Joana Prado",
         }),
         chatText(103, "2026-12-02T11:00:00.000", {
           body: "Joana mandou o RG 1234567 e o e-mail joana@example.com",
@@ -293,6 +306,19 @@ describe("Worker process", () => {
       const text = JSON.stringify(saved.rows);
 
       expect(saved.rows).toHaveLength(1);
+      expect(
+        JSON.parse(saved.rows[0].items)
+          .filter((item) => item.kind === "request")
+          .map(({ field, description }) => ({ field, description })),
+      ).toEqual([
+        {
+          field: "Personal data › Name",
+          description:
+            "[nome]: ENVIAR RG [número], CPF [número], NASCIDA EM [número], EMAIL [e-mail], TEL [número]",
+        },
+        { field: "Personal data › Birth date", description: null },
+        { field: "Personal data › Spouse", description: null },
+      ]);
 
       for (const personal of [
         "Joana",
@@ -302,6 +328,7 @@ describe("Worker process", () => {
         "1234567",
         "000.000",
         "99999",
+        "1980",
         "Cliente Secreto",
         "Corretor Teste",
         "Conferente Teste",

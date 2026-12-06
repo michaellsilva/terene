@@ -30,13 +30,29 @@ const PENDENCY = {
     {
       kind: "request",
       field: "Endereço › CEP",
+      description: null,
       status: "in_progress",
       from: "admin",
       at: "2026-12-01T15:00:00.000Z",
     },
+    {
+      kind: "request",
+      field: "Dados Pessoais › Estado Civil",
+      description: "ANEXAR CERTIDÃO DE NASCIMENTO E CPF",
+      status: "open",
+      from: "admin",
+      at: "2026-12-01T15:05:00.000Z",
+    },
   ],
   automatic: { at: "2026-12-01T14:00:00.000Z", clear: false },
   last_message: { from: "broker", at: "2026-12-02T15:10:00.000Z" },
+};
+
+// What the reviewer wrote in two of them, one too long for the cell
+const LONG_DESCRIPTIONS = {
+  "Regime de Bens": "Informar o regime conforme a certidão",
+  Nacionalidade:
+    "CORRIGIR A NACIONALIDADE NO CADASTRO, POIS NO DOCUMENTO DE IDENTIDADE CONSTA BRASILEIRA E NO CADASTRO FOI INFORMADA OUTRA NACIONALIDADE",
 };
 
 // Eleven fields to fix and a long list of missing documents, as a real chat can have
@@ -57,6 +73,7 @@ const LONG_PENDENCY = {
     ].map((field) => ({
       kind: "request",
       field: `Dados Pessoais › ${field}`,
+      description: LONG_DESCRIPTIONS[field] ?? null,
       status: field === "Nome" ? "in_progress" : "open",
       from: "reviewer",
       at: "2026-12-01T15:00:00.000Z",
@@ -215,9 +232,10 @@ describe("GET /contratos", () => {
         expect(html).toContain(">Residencial Alfa</h1>");
         expect(html).toContain("Posição de 01/12 às 13h00 · 3 contratos");
         expect(html).toContain("Verificar assinaturas");
-        // The contract's code first, then block and lot together, and no sending date
+        // The contract's code first, then block and lot together as the identifier, and no sending date
         expect(html).toContain(">Código</th>");
-        expect(html).toContain(">Unidade</th>");
+        expect(html).toContain(">Identificador</th>");
+        expect(html).not.toContain(">Unidade</th>");
         expect(textOf(html)).toContain(
           "1 QD 10 LT 1 Ana Corretora Bia Atendente",
         );
@@ -245,6 +263,11 @@ describe("GET /contratos", () => {
 
         expect(html).toContain(">Pendência</th>");
         expect(text).toContain("Corrigir: CEP (em andamento)");
+        // What the reviewer asked, as a sentence, under the field's name
+        expect(text).toContain(
+          "Estado civil: Anexar certidão de nascimento e CPF",
+        );
+        expect(text).not.toContain("Corrigir: estado civil");
         expect(text).toContain(
           "Falta: comprovante de endereço, documento de identidade e certidão de casamento",
         );
@@ -272,7 +295,17 @@ describe("GET /contratos", () => {
         expect(text).toContain("Falta: 4 itens");
         expect(text).toContain("ver itens");
         expect(text).toContain(
-          "Dados pessoais: sexo, nascimento, CPF, naturalidade, tipo de pessoa, regime de bens, data de casamento/união, nacionalidade, RG, órgão expedidor, nome (em andamento)",
+          "Regime de bens: Informar o regime conforme a certidão",
+        );
+        // A long description is cut in the cell and whole in its tooltip
+        expect(text).toContain(
+          "Nacionalidade: Corrigir a nacionalidade no cadastro, pois no documento de identidade consta brasileira e no cadastro foi…",
+        );
+        expect(html).toContain(
+          'title="Corrigir a nacionalidade no cadastro, pois no documento de identidade consta brasileira e no cadastro foi informada outra nacionalidade"',
+        );
+        expect(text).toContain(
+          "Dados pessoais: sexo, nascimento, CPF, naturalidade, tipo de pessoa, data de casamento/união, RG, órgão expedidor, nome (em andamento)",
         );
         expect(text).toContain(
           "Falta: documento de identidade; comprovante de endereço; comprovante de endereço legível; certidão de casamento",

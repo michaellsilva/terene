@@ -23,6 +23,8 @@ const MAX_SIGNATURE_PAGES = 500;
 // The pause between two consultations one by one (a signature detail, a chat), so a long run does not
 // weigh on the system: SOURCE_PAUSE_MS changes it
 const DEFAULT_PAUSE_MS = 500;
+// A correction request's description past this length is cut: a request says what to fix in a line or two
+const DESCRIPTION_MAX_LENGTH = 300;
 
 const REQUIRED_SETTINGS = [
   "SOURCE_URL",
@@ -160,8 +162,12 @@ const profileSchema = z.object({
       senders: z.record(z.string(), z.enum(["reviewer", "admin", "broker"])),
       // The sender's name of the automatic reviewer, which writes a whole round of requests at once
       automaticSender: pattern,
-      // Of a correction request only the field leaves: the description is free text about the client
-      request: z.object({ field: fieldPath }),
+      // Of a correction request the field leaves, and the description the reviewer wrote, without
+      // e-mails and numbers (see maskPersonalData)
+      request: z.object({
+        field: fieldPath,
+        description: fieldPath.optional(),
+      }),
       requestStatus: z.object({ request: fieldPath, status: fieldPath }),
       requestStatuses: z.record(
         z.string(),
@@ -854,9 +860,9 @@ async function connect() {
   }
 
   // Only what a pendência needs leaves each message: its type, the sender's role, whether it is the
-  // automatic reviewer, when it was sent; for requests the field; for the automatic reviewer's state
-  // messages the lists of what is missing, through maskPersonalData. The conversation's text, the
-  // requests' descriptions and the signers' names never leave.
+  // automatic reviewer, when it was sent; for requests the field and the description; for the automatic
+  // reviewer's state messages the lists of what is missing. Descriptions and lists go through
+  // maskPersonalData. The conversation's text and the signers' names never leave.
   function toChatMessage(message, settings) {
     const type = settings.types[String(message.type)] ?? "other";
     const data = parseData(message.data);
@@ -877,6 +883,9 @@ async function connect() {
         ...base,
         request: {
           field: cleanText(get(data, settings.request.field)) || null,
+          description: settings.request.description
+            ? describeRequest(get(data, settings.request.description))
+            : null,
         },
       };
     }
@@ -1034,6 +1043,17 @@ function parseData(value) {
 
 function cleanText(value) {
   return typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
+}
+
+// What the reviewer asked for in a correction request, without e-mails and numbers, cut when long
+function describeRequest(value) {
+  const text = maskPersonalData(cleanText(value));
+
+  if (text.length <= DESCRIPTION_MAX_LENGTH) {
+    return text || null;
+  }
+
+  return `${text.slice(0, DESCRIPTION_MAX_LENGTH - 1).trimEnd()}…`;
 }
 
 // E-mails and numbers (documents, phones, postal codes, dates) never leave a description

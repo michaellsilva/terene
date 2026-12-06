@@ -136,7 +136,8 @@
     },
     "automaticSender": "^ROBO REVISOR$",
     "request": {
-      "field": "field"
+      "field": "field",
+      "description": "note"
     },
     "requestStatus": {
       "request": "requestId",
