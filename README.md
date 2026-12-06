@@ -41,6 +41,15 @@ npm run users:grant -- <usuario> --revoke                      # tira as de admi
 
 As permissões de cada tipo de conta ficam em `models/authorization.js`.
 
+Login e cadastro têm limite de tentativas, contadas por email e pelo endereço de onde vêm (`models/rate-limit.js`):
+
+| Ação     | Conta                                        | Por email | Por endereço | Janela     |
+| -------- | -------------------------------------------- | --------- | ------------ | ---------- |
+| Login    | só as que falham; a senha certa zera o email | 5         | 20           | 15 minutos |
+| Cadastro | todas, porque cada conta nova manda um email | 3         | 20           | 1 hora     |
+
+Passado o limite, a resposta é 429 com o tempo de espera, e nem a senha certa entra. Um email sem conta conta igual, para o limite não dizer quais existem. O endereço é o primeiro do `x-forwarded-for`, que a Vercel escreve ela mesma; um IPv6 conta pela sua rede /64. O banco guarda só o SHA-256 de cada email e endereço, e apaga as tentativas com mais de um dia.
+
 Em desenvolvimento e nos testes, os emails vão para o Mailpit, que sobe com o `npm run dev`: abra http://localhost:8025 para ver o link de ativação. Em produção, o envio sai por SMTP:
 
 ```bash

@@ -171,6 +171,86 @@ describe("POST /api/v1/users", () => {
         );
       });
     });
+    describe("Too many attempts", () => {
+      function from(address) {
+        return { headers: { "x-forwarded-for": address } };
+      }
+
+      test("Twenty from one address block it for an hour, sending no email, while other addresses still sign up", async () => {
+        // Refused attempts count too: an email of another domain sends nothing, but tries the form
+        for (let attempt = 1; attempt <= 20; attempt++) {
+          const response = await post(
+            {
+              username: `cadastro.${attempt}`,
+              email: `cadastro.${attempt}@outro-dominio.org`,
+              password: "senha-forte-1",
+            },
+            from("203.0.113.50"),
+          );
+          expect(response.status).toBe(400);
+        }
+
+        const valid = {
+          username: "depois.do.limite",
+          email: "depois.do.limite@example.com",
+          password: "senha-forte-1",
+        };
+        const blocked = await post(valid, from("203.0.113.50"));
+        expect(blocked.status).toBe(429);
+
+        const retryAfter = Number(blocked.headers.get("retry-after"));
+
+        expect(retryAfter).toBeGreaterThan(59 * 60);
+        expect(retryAfter).toBeLessThanOrEqual(60 * 60);
+        expect(await blocked.json()).toEqual({
+          name: "TooManyRequestsError",
+          message: "Muitas tentativas de cadastro seguidas.",
+          action: "Espere 60 minutos e tente de novo.",
+          status_code: 429,
+        });
+        expect(await orchestrator.getLastEmail()).toBeNull();
+
+        const elsewhere = await post(valid, from("203.0.113.51"));
+        expect(elsewhere.status).toBe(201);
+      });
+
+      test("Three for one email block it for an hour, from any address", async () => {
+        const first = await post(
+          {
+            username: "repetido.1",
+            email: "repetido@example.com",
+            password: "senha-forte-1",
+          },
+          from("203.0.113.60"),
+        );
+        expect(first.status).toBe(201);
+
+        for (const [index, address] of [
+          "203.0.113.61",
+          "203.0.113.62",
+        ].entries()) {
+          const again = await post(
+            {
+              username: `repetido.${index + 2}`,
+              email: "repetido@example.com",
+              password: "senha-forte-1",
+            },
+            from(address),
+          );
+          expect(again.status).toBe(400);
+        }
+
+        const blocked = await post(
+          {
+            username: "repetido.4",
+            email: "Repetido@Example.com",
+            password: "senha-forte-1",
+          },
+          from("203.0.113.63"),
+        );
+        expect(blocked.status).toBe(429);
+      });
+    });
   });
 
   describe("Default user", () => {

@@ -78,6 +78,18 @@ export class ForbiddenError extends BaseError {
   }
 }
 
+// Too many attempts in a short time, from one address or at one email. retryAfterSeconds goes in the
+// Retry-After header, not in the body.
+export class TooManyRequestsError extends BaseError {
+  constructor({ cause, message, action, retryAfterSeconds } = {}) {
+    super(message || "Muitas tentativas seguidas.", { cause });
+    this.name = "TooManyRequestsError";
+    this.action = action || "Espere alguns minutos e tente de novo.";
+    this.statusCode = 429;
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
 export class MethodNotAllowedError extends BaseError {
   constructor() {
     super("Método não permitido para este endpoint.");
