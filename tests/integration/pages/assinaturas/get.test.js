@@ -1,0 +1,350 @@
+import database from "#infra/database.js";
+import orchestrator from "#tests/orchestrator.js";
+import seed from "#tests/seed.js";
+
+const BETA = { code: "20", name: "Cidade Beta" };
+
+beforeAll(async () => {
+  await orchestrator.waitForAllServices();
+  await orchestrator.clearDatabase();
+  await orchestrator.runPendingMigrations();
+});
+
+async function getPage(path) {
+  const response = await fetch(
+    `http://localhost:3000${path}`,
+    await orchestrator.asOperator(),
+  );
+  expect(response.status).toBe(200);
+  return response.text();
+}
+
+// The text a person reads, without tags and the markers React leaves between pieces of text
+function textOf(html) {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/g, " ")
+    .replace(/<!-- -->/g, "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
+}
+
+describe("GET /assinaturas", () => {
+  describe("Anonymous user", () => {
+    test("Goes to the login, and back here after it", async () => {
+      const response = await fetch(
+        "http://localhost:3000/assinaturas?cidade=Cidade+Beta",
+        { redirect: "manual" },
+      );
+
+      expect(response.status).toBe(307);
+      expect(response.headers.get("location")).toBe(
+        "/login?next=%2Fassinaturas%3Fcidade%3DCidade%2BBeta",
+      );
+    });
+  });
+
+  describe("User without the feature", () => {
+    test("Sees that the account may not open the screen", async () => {
+      const { user, cookie } = await orchestrator.createAuthenticatedUser();
+      await database.query({
+        text: "UPDATE users SET features = array_remove(features, 'read:contract') WHERE id = $1;",
+        values: [user.id],
+      });
+
+      const response = await fetch("http://localhost:3000/assinaturas", {
+        headers: { cookie },
+      });
+      expect(response.status).toBe(200);
+
+      const html = await response.text();
+
+      expect(html).toContain(
+        "Sua conta não tem permissão para ver esta tela. Peça a um administrador.",
+      );
+      expect(html).not.toContain("Baixar PDF");
+    });
+  });
+
+  describe("Default user", () => {
+    test("With no finished reading", async () => {
+      const html = await getPage("/assinaturas");
+
+      expect(html).toContain("Nenhuma leitura concluída ainda.");
+      expect(html).not.toContain("Baixar PDF");
+    });
+
+    test("With approved contracts whose signatures were never checked", async () => {
+      const readingId = await seed.insertDoneReading({
+        at: "2026-12-04T18:00:00Z",
+      });
+      await seed.insertContracts(readingId, [
+        [
+          50,
+          "Residencial Alfa",
+          "QD 5 LT 1",
+          "Ana Corretora",
+          null,
+          "approved",
+        ],
+      ]);
+
+      const html = await getPage("/assinaturas");
+
+      expect(html).toContain(
+        "As assinaturas dos aprovados ainda não foram verificadas.",
+      );
+      expect(html).not.toContain("Baixar PDF");
+    });
+
+    describe("With the signatures of the approved contracts", () => {
+      beforeAll(async () => {
+        const readingId = await seed.insertDoneReading({
+          at: "2026-12-05T18:00:00Z",
+          cities: [seed.CITY, BETA],
+        });
+        await seed.insertContracts(readingId, [
+          [
+            1,
+            "Residencial Alfa",
+            "QD 1 LT 1",
+            "Ana Corretora",
+            "Lia Atendente",
+            "approved",
+            "missing_buyer",
+          ],
+          [
+            2,
+            "Residencial Alfa",
+            "QD 1 LT 2",
+            "Ana Corretora",
+            "Lia Atendente",
+            "approved",
+            "not_sent",
+          ],
+          [
+            3,
+            "Residencial Alfa",
+            "QD 1 LT 3",
+            "Ana Corretora",
+            "Bia Atendente",
+            "approved",
+            "company_only",
+          ],
+          [
+            4,
+            "Residencial Alfa",
+            "QD 2 LT 1",
+            "Bruno Corretor",
+            "Bia Atendente",
+            "approved",
+            "missing_both",
+          ],
+          [
+            5,
+            "Residencial Alfa",
+            "QD 2 LT 2",
+            "Bruno Corretor",
+            "Lia Atendente",
+            "approved",
+            "signed",
+          ],
+          [
+            6,
+            "Residencial Alfa",
+            "QD 2 LT 3",
+            "Bruno Corretor",
+            "Lia Atendente",
+            "approved",
+            "missing_buyer",
+          ],
+          [
+            7,
+            "Residencial Alfa",
+            "QD 3 LT 1",
+            "Caio Corretor",
+            "Lia Atendente",
+            "approved",
+            "unavailable",
+          ],
+          [
+            8,
+            "Residencial Alfa",
+            "QD 3 LT 2",
+            null,
+            "Lia Atendente",
+            "approved",
+            "missing_buyer",
+          ],
+          // Not in Aprovado: out of the report
+          [
+            9,
+            "Residencial Alfa",
+            "QD 3 LT 3",
+            "Ana Corretora",
+            "Lia Atendente",
+            "approved_with_pending",
+            "missing_buyer",
+          ],
+          [
+            10,
+            "Residencial Alfa",
+            "QD 4 LT 1",
+            "Ana Corretora",
+            "Lia Atendente",
+            "pending",
+          ],
+          // Approved after the latest sweep: never checked
+          [
+            12,
+            "Residencial Alfa",
+            "QD 4 LT 2",
+            "Ana Corretora",
+            "Lia Atendente",
+            "approved",
+          ],
+        ]);
+        await seed.insertContracts(
+          readingId,
+          [
+            [
+              11,
+              "Jardim Delta",
+              "QD 9 LT 9",
+              "Dani Corretora",
+              "Lia Atendente",
+              "approved",
+              "missing_buyer",
+            ],
+          ],
+          { city: BETA },
+        );
+        await database.query(`
+          INSERT INTO signature_sweeps (status, created_at, started_at, finished_at, reading_finished_at)
+          VALUES (
+            'done', '2026-12-05T18:10:00Z', '2026-12-05T18:10:00Z', '2026-12-05T18:40:00Z',
+            '2026-12-05T18:00:00Z'
+          );
+        `);
+      });
+
+      test("Says how many approved contracts lack a signature, and what they lack", async () => {
+        const html = await getPage("/assinaturas");
+        const text = textOf(html);
+
+        // 18:00 UTC is 15:00 in Brasília
+        expect(text).toContain(
+          "Todas as cidades · 6 de 10 aprovados · posição de 05/12 às 15h00",
+        );
+        expect(text).toContain("Sem assinatura 6 60,0% dos 10 aprovados");
+        expect(text).toContain("Falta o comprador 4 o corretor já assinou");
+        expect(text).toContain(
+          "Não enviado para assinatura 1 sem pedido de assinatura",
+        );
+        expect(text).toContain(
+          "Falta corretor e comprador 1 nenhum dos dois assinou",
+        );
+        // Only the contracts saved before the broker counted as signed after the buyer have this one
+        expect(text).not.toContain("o comprador já assinou");
+        expect(text).toContain(
+          "Assinados 2 1 só falta a empresa · 1 finalizado",
+        );
+        expect(text).toContain(
+          "Mais 2 aprovados sem verificação: ainda não lidos, ou o sistema de origem recusou a consulta.",
+        );
+        expect(text).toContain(
+          "Fonte: leitura de 05/12 às 15h00; assinaturas verificadas em 05/12 às 15h40.",
+        );
+        expect(html).toContain('href="/api/v1/report-images/signatures"');
+        expect(html).not.toContain("Cliente Secreto");
+      });
+
+      test("Lists the brokers with the most contracts lacking a signature first", async () => {
+        const text = textOf(await getPage("/assinaturas"));
+
+        // Lacking, then each state, then the broker's approved contracts
+        expect(text).toContain("Ana Corretora 2 1 1 4");
+        expect(text).toContain("Bruno Corretor 2 1 1 3");
+        expect(text).toContain("Dani Corretora 1 1 1");
+        expect(text).toContain("Sem corretor 1 1 1");
+        const order = [
+          "Ana Corretora 2",
+          "Bruno Corretor 2",
+          "Dani Corretora 1",
+          "Sem corretor 1",
+        ].map((row) => text.indexOf(row));
+        expect(order).toEqual(
+          order.toSorted((first, second) => first - second),
+        );
+        // A broker whose approved contracts are signed or unchecked is not in the list
+        expect(text).not.toContain("Caio Corretor");
+
+        // Each broker opens to their contracts, by what they lack
+        expect(text).toContain(
+          "1 Residencial Alfa QD 1 LT 1 Lia Atendente Falta o comprador",
+        );
+        expect(text).toContain(
+          "2 Residencial Alfa QD 1 LT 2 Lia Atendente Não enviado para assinatura",
+        );
+        expect(text.indexOf("6 Residencial Alfa QD 2 LT 3")).toBeLessThan(
+          text.indexOf("4 Residencial Alfa QD 2 LT 1"),
+        );
+
+        // The PDF lists every broker's contracts after the overview
+        expect(text).toContain(
+          "Ana Corretora · 2 contratos sem assinatura de 4 aprovados",
+        );
+      });
+
+      test("Keeps the contracts of one city", async () => {
+        const html = await getPage("/assinaturas?cidade=Cidade+Beta");
+        const text = textOf(html);
+
+        expect(text).toContain(
+          "Cidade Beta · 1 de 1 aprovado · posição de 05/12 às 15h00",
+        );
+        // One development: no column for it
+        expect(text).toContain("11 QD 9 LT 9 Lia Atendente Falta o comprador");
+        expect(text).not.toContain("Ana Corretora");
+        expect(html).toContain(
+          'href="/api/v1/report-images/signatures?city=Cidade+Beta"',
+        );
+      });
+    });
+  });
+
+  describe("User limited to some cities", () => {
+    test("Sees only the contracts of its cities", async () => {
+      const { cookie } = await orchestrator.createAuthenticatedUser({
+        cities: ["20"],
+      });
+
+      const response = await fetch("http://localhost:3000/assinaturas", {
+        headers: { cookie },
+      });
+      expect(response.status).toBe(200);
+
+      const text = textOf(await response.text());
+
+      expect(text).toContain("Todas as cidades · 1 de 1 aprovado");
+      expect(text).toContain("Dani Corretora");
+      expect(text).not.toContain("Ana Corretora");
+      expect(text).not.toContain("Cidade Alfa");
+    });
+
+    test("Is told to ask an administrator when it sees no city", async () => {
+      const { cookie } = await orchestrator.createAuthenticatedUser({
+        cities: [],
+      });
+
+      const response = await fetch("http://localhost:3000/assinaturas", {
+        headers: { cookie },
+      });
+      const html = await response.text();
+
+      expect(html).toContain(
+        "Sua conta ainda não vê nenhuma cidade. Peça a um administrador para liberar as cidades que você confere.",
+      );
+      expect(html).not.toContain("Dani Corretora");
+    });
+  });
+});

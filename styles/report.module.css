@@ -1,0 +1,420 @@
+/* The report pages (Relatório and Pendências por corretor), on the screen and printed as an A4 PDF */
+.exports {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
+.exports a {
+  text-decoration: none;
+}
+
+.filters {
+  margin: 0 0 20px;
+}
+
+.section {
+  margin: 0 0 28px;
+}
+
+/* Small parts that read better on one sheet */
+.keepTogether {
+  break-inside: avoid;
+}
+
+.sectionTitle,
+.brokerTitle {
+  break-after: avoid;
+}
+
+.sectionTitle {
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.sectionNote {
+  margin: 0 0 12px;
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  gap: 10px;
+  margin: 0 0 20px;
+  padding: 0;
+  list-style: none;
+}
+
+.card,
+.strongCard {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--surface);
+  break-inside: avoid;
+}
+
+.strongCard {
+  border-color: transparent;
+  color: #ffffff;
+}
+
+.cardLabel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.cardValue {
+  font-size: 28px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.cardNote {
+  font-size: 12px;
+  opacity: 0.8;
+}
+
+.dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+/* A stacked bar: the thick one is the whole status split, the thin ones go in the table rows */
+.thickBar,
+.bar {
+  display: flex;
+  overflow: hidden;
+  border-radius: 6px;
+  min-width: 2px;
+}
+
+.thickBar {
+  height: 32px;
+  margin: 0 0 8px;
+}
+
+.bar {
+  height: 18px;
+}
+
+.segment {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2px;
+  overflow: hidden;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.thickBar .segment {
+  font-size: 13px;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  color: var(--ink-secondary);
+  font-size: 13px;
+  list-style: none;
+}
+
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tableScroll {
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.table th {
+  padding: 6px 8px;
+  border-bottom: 2px solid var(--ink);
+  color: var(--ink-secondary);
+  font-weight: 500;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.table td {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--gridline);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.table th:first-child,
+.table td:first-child {
+  min-width: 180px;
+  padding-left: 0;
+  text-align: left;
+}
+
+.table tr {
+  break-inside: avoid;
+}
+
+.table tfoot td {
+  border-bottom: 0;
+  font-weight: 700;
+}
+
+.table .barCell {
+  width: 28%;
+  min-width: 120px;
+  text-align: left;
+}
+
+.zero {
+  color: #b3b3b3;
+}
+
+.muted {
+  color: var(--ink-secondary);
+}
+
+/* Envios por dia: a row per day, its bar as long as its share of the busiest day */
+.days {
+  display: grid;
+  grid-template-columns: 72px 1fr 56px;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dayTotal {
+  font-weight: 700;
+  text-align: right;
+}
+
+/* Pendências: a row per broker that opens their contracts */
+.brokers {
+  margin: 0;
+  padding: 0;
+  border-top: 2px solid var(--ink);
+  list-style: none;
+}
+
+.brokerHead,
+.brokerRow {
+  display: grid;
+  grid-template-columns: minmax(160px, 1.2fr) 64px minmax(140px, 2fr) 96px;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 0;
+  font-size: 13px;
+}
+
+.brokerHead {
+  border-bottom: 1px solid var(--gridline);
+  color: var(--ink-secondary);
+}
+
+.brokerHead span:nth-child(2),
+.brokerHead span:nth-child(4),
+.brokerRow > span:nth-child(2),
+.brokerRow > span:nth-child(4) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.broker {
+  border-bottom: 1px solid var(--gridline);
+}
+
+.broker summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.broker summary::-webkit-details-marker {
+  display: none;
+}
+
+.broker summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.brokerName {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-weight: 500;
+}
+
+.brokerName::before {
+  flex: none;
+  content: "▸";
+  color: var(--ink-secondary);
+  font-size: 11px;
+}
+
+.broker[open] .brokerName::before {
+  content: "▾";
+}
+
+.brokerTotal {
+  font-weight: 700;
+}
+
+.brokerContracts {
+  margin: 0 0 12px 18px;
+}
+
+/* A broker's contracts: text columns, read from the left */
+.table.contracts td,
+.table.contracts th {
+  text-align: left;
+  vertical-align: top;
+}
+
+.table.contracts th {
+  border-bottom-width: 1px;
+}
+
+.table.contracts th:first-child,
+.table.contracts td:first-child {
+  width: 1%;
+  min-width: 0;
+}
+
+.age {
+  white-space: nowrap;
+}
+
+.footnote {
+  margin: 12px 0 0;
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+
+@media (max-width: 640px) {
+  .exports {
+    flex-wrap: wrap;
+  }
+
+  .brokerHead,
+  .brokerRow {
+    grid-template-columns: minmax(120px, 1fr) 48px 72px;
+  }
+
+  .brokerHead span:nth-child(3),
+  .brokerRow > span:nth-child(3) {
+    display: none;
+  }
+}
+
+/* Only in the PDF: every broker's contracts, after the overview */
+.printOnly {
+  display: none;
+}
+
+.brokerTitle {
+  margin: 20px 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.brokerTitle span {
+  color: var(--ink-secondary);
+  font-weight: 400;
+}
+
+/* The PDF: no filters nor buttons, smaller type so the tables fit the sheet, and the colors kept */
+@media print {
+  .noPrint {
+    display: none !important;
+  }
+
+  .printOnly {
+    display: block;
+  }
+
+  .table.contracts :is(span, p, div, li) {
+    font-size: inherit;
+  }
+
+  .cards {
+    grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+    gap: 8px;
+  }
+
+  .card,
+  .strongCard {
+    padding: 10px 12px;
+  }
+
+  .cardValue {
+    font-size: 22px;
+  }
+
+  .table {
+    font-size: 10.5px;
+  }
+
+  .table th,
+  .table td {
+    padding: 4px 6px;
+  }
+
+  .table td:first-child {
+    max-width: 230px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .table .barCell {
+    width: 20%;
+    min-width: 0;
+  }
+
+  .brokerRow {
+    break-inside: avoid;
+  }
+
+  .card,
+  .strongCard,
+  .segment,
+  .dot {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .tableScroll {
+    overflow: visible;
+  }
+
+  .brokerName::before {
+    content: none;
+  }
+}

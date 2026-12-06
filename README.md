@@ -134,6 +134,25 @@ Nada pessoal é guardado: nem o texto da conversa, nem o nome de quem falta assi
 
 A consulta fica no perfil, em `chatHistory`, com os campos da solicitação em `request` (`field` e `description`) e o formato das mensagens da conferência automática em `automaticState`.
 
+## Relatórios
+
+A página inicial tem os links das três telas de relatório. As três usam a última leitura, só das cidades que a conta vê, e têm os filtros de cidade e empreendimento.
+
+- **Relatório** (`/relatorio`): os contratos por status, os envios dos últimos dias, e as tabelas por atendente e por corretor, com uma coluna para cada status. O filtro "Envio" (`?envio=2026-12-01`) deixa só os contratos enviados naquele dia (dia de Brasília).
+- **Pendências por corretor** (`/pendencias`): os contratos em Com pendência e Aprovado com pendência, divididos pelo que o chat diz que falta.
+  - Os grupos são cadastro ou documento, só assinatura e nada em aberto no chat; se o chat ainda não foi lido, o contrato aparece como "Chat não lido".
+  - A lista mostra cada corretor, do que tem mais contratos para o que tem menos, com a pendência mais antiga. Clicar no corretor mostra os contratos dele.
+  - "Aberta há" conta os dias desde o pedido mais antigo ainda aberto no chat; os da conferência automática contam da última mensagem dela.
+- **Aprovados sem assinatura** (`/assinaturas`): os contratos em Aprovado que ainda esperam a assinatura do corretor ou do comprador, pela última verificação de assinaturas.
+  - Os cards dizem quantos faltam: o comprador (o corretor já assinou), os dois, ou o pedido de assinatura que nem foi enviado. Ao lado, os já assinados pelos dois, que esperam só a empresa ou estão finalizados.
+  - A lista mostra cada corretor, do que tem mais contratos sem assinatura para o que tem menos, com quantos aprovados ele tem. Clicar no corretor mostra os contratos dele.
+  - Os aprovados que a verificação ainda não leu, ou cujo pedido o sistema de origem recusou, ficam contados à parte.
+
+Cada tela tem dois botões:
+
+- **Baixar PDF**: abre a impressão do navegador, já em A4 e sem os filtros e botões; é só escolher "Salvar como PDF". O PDF de pendências traz o resumo e, depois, os contratos de cada corretor.
+- **Baixar imagem**: baixa um PNG de 1080x1350, no formato dos posts que eram feitos à mão. A imagem vem de `/api/v1/report-images/summary`, `/api/v1/report-images/pendencies` e `/api/v1/report-images/signatures` (`city`, `development` e, no resumo, `day`). Ela é desenhada no servidor com o `next/og` e a fonte Inter (`@fontsource/inter`), que o `next.config.js` leva junto para a função na Vercel.
+
 ## Produção
 
 O app roda na Vercel, o banco no Neon, e o worker numa máquina sempre ligada, que hoje é a de quem opera o Terene: a Vercel não mantém um processo ligado, e o worker precisa ficar.

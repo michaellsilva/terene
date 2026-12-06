@@ -3,6 +3,25 @@
   margin: 0 0 16px;
 }
 
+/* The links to the report pages, under the position */
+.reports {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 8px 0 0;
+  font-size: 14px;
+}
+
+.reports a {
+  color: var(--ink);
+  text-underline-offset: 3px;
+}
+
+.reports a:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .developments {
   display: grid;
   gap: 16px;

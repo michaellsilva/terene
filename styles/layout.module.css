@@ -168,3 +168,16 @@
     flex-direction: column;
   }
 }
+
+/* On paper: no account bar nor way back, and the page takes the whole sheet */
+@media print {
+  .account,
+  .back {
+    display: none;
+  }
+
+  .page {
+    max-width: none;
+    padding: 0;
+  }
+}
