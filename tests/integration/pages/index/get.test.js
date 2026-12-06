@@ -1,5 +1,6 @@
 import database from "#infra/database.js";
 import orchestrator from "#tests/orchestrator.js";
+import seed from "#tests/seed.js";
 
 beforeAll(async () => {
   await orchestrator.waitForAllServices();
@@ -145,6 +146,73 @@ describe("GET /", () => {
           "A leitura de 01/12 às 12h59 não fechou: entraram ou saíram contratos da lista durante as 4 passadas. Tente de novo em alguns minutos. Os números abaixo são da última leitura completa.",
         );
         expect(html).toContain("Posição de 01/12 às 12h00");
+      });
+    });
+
+    describe("Opening the contracts of a status", () => {
+      test("Links each status to its contracts and counts the approved ones lacking a signature", async () => {
+        const readingId = await seed.insertDoneReading({
+          totals: [
+            { development: "Vila Gama", status: "approved", count: 3 },
+            { development: "Vila Gama", status: "pending", count: 1 },
+          ],
+        });
+        await seed.insertContracts(readingId, [
+          [
+            21,
+            "Vila Gama",
+            "QD 1 LT 1",
+            "Ana Corretora",
+            "Bia Atendente",
+            "approved",
+            "missing_broker",
+          ],
+          [
+            22,
+            "Vila Gama",
+            "QD 1 LT 2",
+            "Ana Corretora",
+            "Bia Atendente",
+            "approved",
+            "missing_buyer",
+          ],
+          [
+            23,
+            "Vila Gama",
+            "QD 1 LT 3",
+            "Ana Corretora",
+            "Bia Atendente",
+            "approved",
+            "signed",
+          ],
+          [
+            24,
+            "Vila Gama",
+            "QD 1 LT 4",
+            "Ana Corretora",
+            "Bia Atendente",
+            "pending",
+            null,
+          ],
+        ]);
+
+        const response = await fetch("http://localhost:3000/");
+        expect(response.status).toBe(200);
+
+        const html = await response.text();
+
+        expect(html).toContain(
+          'href="/contratos?empreendimento=Vila+Gama&amp;status=approved"',
+        );
+        expect(html).toContain(
+          'href="/contratos?empreendimento=Vila+Gama&amp;status=pending"',
+        );
+        expect(html).toContain(
+          'href="/contratos?empreendimento=Vila+Gama&amp;status=approved&amp;assinatura=pending"',
+        );
+        expect(html).toContain(
+          "2 aprovados sem a assinatura do corretor ou do comprador",
+        );
       });
     });
   });

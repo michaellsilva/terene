@@ -2,18 +2,27 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import * as cheerio from "cheerio";
 import { z } from "zod";
 import { ServiceError, SourceError } from "#infra/errors.js";
 
 // Read-only client for the external system that holds the contracts. This repository is public, so the
 // address and the account come from the environment (.env.local on the developer's machine) and the
 // details of the queries (paths, parameters and field names) come from a profile file outside git.
-// The client knows two calls, sign in and the contract list, and refuses any other path.
+// The client knows five calls, sign in, the contract list, the list of signature requests, the detail of
+// one request and the chat history of one contract, and refuses any other path. Both lists can also be
+// searched by a contract's code, to read that one again on its own.
 
 const REQUEST_TIMEOUT_MS = 60_000;
 const NETWORK_ATTEMPTS = 3;
 const RETRY_DELAY_MS = 1_000;
 const SESSION_LOST = Symbol("session lost");
+const SESSION_STATUSES = [301, 302, 303, 401, 403];
+// A runaway list (a total that keeps growing) stops here
+const MAX_SIGNATURE_PAGES = 500;
+// The pause between two consultations one by one (a signature detail, a chat), so a long run does not
+// weigh on the system: SOURCE_PAUSE_MS changes it
+const DEFAULT_PAUSE_MS = 500;
 
 const REQUIRED_SETTINGS = [
   "SOURCE_URL",
@@ -24,6 +33,19 @@ const REQUIRED_SETTINGS = [
 ];
 
 const fieldPath = z.string().min(1);
+const bodyFormat = z.enum(["form", "json"]).default("form");
+const selector = z.string().min(1);
+const pattern = z
+  .string()
+  .min(1)
+  .refine((value) => {
+    try {
+      new RegExp(value);
+      return true;
+    } catch {
+      return false;
+    }
+  }, "Expressão regular inválida");
 
 const profileSchema = z.object({
   // Time zone of the dates the system sends without an offset
@@ -61,6 +83,112 @@ const profileSchema = z.object({
     // The system's status code ("none" when the contract has no review yet) to the app's status
     statuses: z.record(z.string(), z.string()),
   }),
+  // The contracts with their signature requests, a page at a time: "{city}", "{start}" (rows to skip)
+  // and "{pageSize}" are filled in for each page
+  signatureList: z
+    .object({
+      path: z.string().startsWith("/"),
+      body: z.record(z.string(), z.unknown()),
+      bodyFormat,
+      pageSize: z.number().int().positive(),
+      items: fieldPath,
+      totalRecords: fieldPath,
+      fields: z.object({ code: fieldPath, requests: fieldPath }),
+      requestFields: z.object({ code: fieldPath, status: fieldPath }),
+      // The system's label of a request to the app's
+      requestStatuses: z.record(
+        z.string(),
+        z.enum(["open", "finished", "cancelled"]),
+      ),
+    })
+    .optional(),
+  // One request, signer by signer: "{request}" is filled in with the request's code. The answer is a
+  // page, read with CSS selectors.
+  signatureDetail: z
+    .object({
+      path: z.string().startsWith("/"),
+      body: z.record(z.string(), z.unknown()),
+      bodyFormat,
+      // An element only the detail has: without it the answer is the sign-in page
+      page: selector,
+      // Each signer, and inside it the signer's group and the status of the signature
+      signers: selector,
+      group: selector,
+      status: selector,
+      // The group's text, in capitals and without accents, to the signer's side; the first match wins
+      roles: z
+        .array(
+          z.object({
+            role: z.enum(["broker", "buyer", "company"]),
+            pattern,
+          }),
+        )
+        .min(1),
+      // The status text, in capitals and without accents, to the app's
+      statuses: z.record(
+        z.string(),
+        z.enum(["signed", "waiting", "not_found"]),
+      ),
+    })
+    .optional(),
+  // The chat history of one contract, read without marking anything as read: "{contract}" is filled in
+  // with the contract's code. Only the correction requests, their status changes and the automatic
+  // reviewer's state messages leave the answer, with who sent each message and when; the text of the
+  // conversation stays behind.
+  chatHistory: z
+    .object({
+      path: z.string().startsWith("/"),
+      query: z.record(z.string(), z.string()),
+      success: fieldPath,
+      items: fieldPath,
+      fields: z.object({
+        code: fieldPath,
+        type: fieldPath,
+        senderProfile: fieldPath,
+        senderName: fieldPath,
+        sentAt: fieldPath,
+        text: fieldPath,
+        // An object, or a JSON text with one
+        data: fieldPath,
+      }),
+      // The system's message type to the app's
+      types: z.record(
+        z.string(),
+        z.enum(["text", "request", "request_status"]),
+      ),
+      // The sender's profile code to the app's
+      senders: z.record(z.string(), z.enum(["reviewer", "admin", "broker"])),
+      // The sender's name of the automatic reviewer, which writes a whole round of requests at once
+      automaticSender: pattern,
+      // Of a correction request only the field leaves: the description is free text about the client
+      request: z.object({ field: fieldPath }),
+      requestStatus: z.object({ request: fieldPath, status: fieldPath }),
+      requestStatuses: z.record(
+        z.string(),
+        z.enum(["open", "in_progress", "resolved", "cancelled"]),
+      ),
+      // The automatic reviewer writes its state as lists under fixed headers. Each line is compared in
+      // capitals and without accents: a header starts a list, an item line adds to it, any other line
+      // ends it. Of the signature list only the signer's role is kept, never the name.
+      automaticState: z.object({
+        sections: z
+          .array(
+            z.object({
+              kind: z.enum(["missing", "fix", "signature"]),
+              header: pattern,
+            }),
+          )
+          .min(1),
+        // One group: the item's text
+        item: pattern,
+        // The message says nothing is missing
+        clear: pattern,
+        signers: z.array(
+          z.object({ role: z.enum(["broker", "buyer"]), pattern }),
+        ),
+      }),
+    })
+    .optional(),
 });
 
 const pageSchema = z.object({
@@ -74,6 +202,38 @@ const pageSchema = z.object({
 const text = z.string().transform((value) => value.replace(/\s+/g, " ").trim());
 const requiredText = text.pipe(z.string().min(1));
 const optionalName = text.nullable().transform((name) => name || null);
+
+const chatSchema = z.array(
+  z.object({
+    code: z.number().int().positive(),
+    type: z.union([z.number().int(), z.string()]),
+    senderProfile: z.union([z.number().int(), z.string()]).nullable(),
+    senderName: z.string().nullable(),
+    sentAt: z.string().min(1),
+    text: z.string().nullable(),
+    data: z.unknown(),
+  }),
+);
+
+const signaturePageSchema = z.object({
+  items: z.array(z.unknown()),
+  totalRecords: z.number().int().nonnegative(),
+});
+
+// Of each contract in the list of signature requests only the codes and statuses leave the answer: the
+// rest, with the attendant's and the client's personal data, is dropped here
+const signatureRequestsSchema = z.object({
+  code: z.number().int().positive(),
+  requests: z
+    .array(
+      z.object({
+        code: z.number().int().positive(),
+        status: text,
+      }),
+    )
+    .nullable()
+    .transform((requests) => requests ?? []),
+});
 
 // Only these fields leave the answer: everything else, personal data included, is dropped here
 const contractSchema = z.object({
@@ -135,23 +295,37 @@ async function loadConfiguration() {
 async function connect() {
   const { url, login, password, city, profile } = await loadConfiguration();
   const cookies = new Map();
-  const allowedPaths = new Set([
-    profile.signIn.path,
-    profile.contractList.path,
-  ]);
+  const allowedPaths = new Set(
+    [
+      profile.signIn.path,
+      profile.contractList.path,
+      profile.signatureList?.path,
+      profile.signatureDetail?.path,
+      profile.chatHistory?.path,
+    ].filter(Boolean),
+  );
+  // Two calls that find the session gone at the same time sign in once
+  let renewing = null;
 
-  async function call(path, { headers, body }) {
+  async function call(path, { method = "POST", query, headers, body }) {
     if (!allowedPaths.has(path)) {
       throw new SourceError({
         message: "Consulta fora da lista permitida.",
-        action: "O Terene só lê a lista de contratos.",
+        action:
+          "O Terene só lê a lista de contratos, o andamento das assinaturas e o chat dos contratos.",
       });
     }
 
     for (let attempt = 1; ; attempt++) {
       try {
-        const response = await fetch(new URL(path, url), {
-          method: "POST",
+        const target = new URL(path, url);
+
+        if (query) {
+          target.search = new URLSearchParams(query).toString();
+        }
+
+        const response = await fetch(target, {
+          method,
           redirect: "manual",
           headers: {
             ...profile.headers,
@@ -196,6 +370,14 @@ async function connect() {
     return [...cookies].map(([name, value]) => `${name}=${value}`).join("; ");
   }
 
+  function renewSession() {
+    renewing ??= signIn().finally(() => {
+      renewing = null;
+    });
+
+    return renewing;
+  }
+
   async function signIn() {
     const { signIn: settings } = profile;
     cookies.clear();
@@ -228,7 +410,8 @@ async function connect() {
     }
   }
 
-  async function fetchPage(page) {
+  // "{search}" in the body is empty on a full read, and a contract's code when only that one is wanted
+  async function fetchPage(page, search = "") {
     const { contractList } = profile;
     const answer = await call(contractList.path, {
       headers: { "content-type": "application/json" },
@@ -237,11 +420,12 @@ async function connect() {
           city,
           page,
           pageSize: contractList.pageSize,
+          search,
         }),
       ),
     });
 
-    if ([301, 302, 303, 401, 403].includes(answer.status)) {
+    if (SESSION_STATUSES.includes(answer.status)) {
       return SESSION_LOST;
     }
 
@@ -344,13 +528,592 @@ async function connect() {
     };
   }
 
+  // One contract, searched by its code in the list: null when the list does not have it
+  async function findContract(code) {
+    requireSearch(profile.contractList.body, "contractList");
+    let result = await fetchPage(1, String(code));
+
+    if (result === SESSION_LOST) {
+      await renewSession();
+      result = await fetchPage(1, String(code));
+    }
+
+    if (result === SESSION_LOST) {
+      throw new SourceError({
+        message: "O sistema de origem não manteve a sessão do robô.",
+      });
+    }
+
+    return (
+      result.items
+        .map(toContract)
+        .find((contract) => Number(contract.code) === Number(code)) ?? null
+    );
+  }
+
+  function signatureSettings(section) {
+    const settings = profile[section];
+
+    if (!settings) {
+      throw new SourceError({
+        message:
+          "O perfil do sistema de origem não tem as consultas de assinatura.",
+        action:
+          "Acrescente signatureList e signatureDetail ao perfil apontado por SOURCE_PROFILE.",
+      });
+    }
+
+    return settings;
+  }
+
+  async function fetchSignaturePage(start, search = "") {
+    const settings = signatureSettings("signatureList");
+    const answer = await call(
+      settings.path,
+      encodeBody(
+        settings.bodyFormat,
+        fillTemplate(settings.body, {
+          city,
+          start,
+          pageSize: settings.pageSize,
+          search,
+        }),
+      ),
+    );
+
+    if (SESSION_STATUSES.includes(answer.status)) {
+      return SESSION_LOST;
+    }
+
+    if (answer.status !== 200) {
+      throw new SourceError({
+        message: `O sistema de origem recusou a consulta dos pedidos de assinatura (HTTP ${answer.status}).`,
+      });
+    }
+
+    let body;
+
+    try {
+      body = JSON.parse(answer.text);
+    } catch {
+      return SESSION_LOST;
+    }
+
+    const parsed = signaturePageSchema.safeParse({
+      items: get(body, settings.items),
+      totalRecords: get(body, settings.totalRecords),
+    });
+
+    if (!parsed.success) {
+      throw unexpectedFormat(parsed.error);
+    }
+
+    return parsed.data;
+  }
+
+  function toSignatureRequests(item) {
+    const { fields, requestFields, requestStatuses } =
+      signatureSettings("signatureList");
+    const requests = get(item, fields.requests);
+    const parsed = signatureRequestsSchema.safeParse({
+      code: get(item, fields.code),
+      requests: Array.isArray(requests)
+        ? requests.map((request) => ({
+            code: get(request, requestFields.code),
+            status: get(request, requestFields.status),
+          }))
+        : (requests ?? null),
+    });
+
+    if (!parsed.success) {
+      throw unexpectedFormat(parsed.error);
+    }
+
+    const statuses = new Map(
+      Object.entries(requestStatuses).map(([label, status]) => [
+        labelKey(label),
+        status,
+      ]),
+    );
+
+    return {
+      code: parsed.data.code,
+      requests: parsed.data.requests.map((request) => ({
+        code: request.code,
+        status: statuses.get(labelKey(request.status)) ?? "unknown",
+      })),
+    };
+  }
+
+  // The signature requests of one contract, searched by its code: null when the list does not have it
+  async function findSignatureRequests(code) {
+    requireSearch(signatureSettings("signatureList").body, "signatureList");
+    let result = await fetchSignaturePage(0, String(code));
+
+    if (result === SESSION_LOST) {
+      await renewSession();
+      result = await fetchSignaturePage(0, String(code));
+    }
+
+    if (result === SESSION_LOST) {
+      throw new SourceError({
+        message: "O sistema de origem não manteve a sessão do robô.",
+      });
+    }
+
+    return (
+      result.items
+        .map(toSignatureRequests)
+        .find((contract) => Number(contract.code) === Number(code))?.requests ??
+      null
+    );
+  }
+
+  // One pass over the list of signature requests. Like the contract list, it can change while it is
+  // read: the pass says whether every page reported the same total and no contract came twice.
+  async function readSignatureRequests() {
+    const contracts = new Map();
+    const reportedTotals = new Set();
+    let repeated = 0;
+    let start = 0;
+
+    for (let page = 1; page <= MAX_SIGNATURE_PAGES; page++) {
+      let result = await fetchSignaturePage(start);
+
+      if (result === SESSION_LOST) {
+        await renewSession();
+        result = await fetchSignaturePage(start);
+      }
+
+      if (result === SESSION_LOST) {
+        throw new SourceError({
+          message: "O sistema de origem não manteve a sessão do robô.",
+        });
+      }
+
+      reportedTotals.add(result.totalRecords);
+
+      for (const item of result.items) {
+        const contract = toSignatureRequests(item);
+
+        if (contracts.has(contract.code)) {
+          repeated++;
+        }
+
+        contracts.set(contract.code, contract.requests);
+      }
+
+      start += result.items.length;
+
+      if (result.items.length === 0 || start >= result.totalRecords) {
+        break;
+      }
+    }
+
+    return {
+      contracts,
+      complete:
+        repeated === 0 &&
+        reportedTotals.size === 1 &&
+        reportedTotals.has(contracts.size),
+    };
+  }
+
+  async function fetchSignatureDetail(requestCode) {
+    const settings = signatureSettings("signatureDetail");
+    const answer = await call(
+      settings.path,
+      encodeBody(
+        settings.bodyFormat,
+        fillTemplate(settings.body, { request: requestCode }),
+      ),
+    );
+
+    if (SESSION_STATUSES.includes(answer.status)) {
+      return SESSION_LOST;
+    }
+
+    if (answer.status !== 200) {
+      throw new SourceError({
+        message: `O sistema de origem recusou a consulta do pedido de assinatura (HTTP ${answer.status}).`,
+      });
+    }
+
+    const $ = cheerio.load(answer.text);
+
+    if ($(settings.page).length === 0) {
+      return SESSION_LOST;
+    }
+
+    const roles = settings.roles.map(({ role, pattern: source }) => ({
+      role,
+      pattern: new RegExp(source),
+    }));
+    const statuses = new Map(
+      Object.entries(settings.statuses).map(([label, status]) => [
+        labelKey(label),
+        status,
+      ]),
+    );
+
+    // Only each signer's side and status leave the page: names, e-mails and phones stay behind
+    return $(settings.signers)
+      .toArray()
+      .map((row) => {
+        const group = labelKey($(row).find(settings.group).first().text());
+        const status = labelKey($(row).find(settings.status).first().text());
+
+        return {
+          role:
+            roles.find(({ pattern }) => pattern.test(group))?.role ?? "other",
+          status: statuses.get(status) ?? "unknown",
+        };
+      });
+  }
+
+  // Who signed one request, signer by signer
+  async function readSignatureDetail(requestCode) {
+    let signers = await fetchSignatureDetail(requestCode);
+
+    if (signers === SESSION_LOST) {
+      await renewSession();
+      signers = await fetchSignatureDetail(requestCode);
+    }
+
+    if (signers === SESSION_LOST) {
+      throw new SourceError({
+        message:
+          "O detalhe do pedido de assinatura não veio, nem depois de entrar de novo no sistema de origem.",
+        action:
+          "As consultas podem ter mudado: confira o perfil apontado por SOURCE_PROFILE.",
+      });
+    }
+
+    if (signers.length === 0) {
+      throw new SourceError({
+        message: "O pedido de assinatura veio sem nenhum signatário.",
+        action:
+          "Se acontecer com todos os pedidos, confira os seletores do perfil apontado por SOURCE_PROFILE.",
+      });
+    }
+
+    return signers;
+  }
+
+  async function fetchChat(contractCode) {
+    const settings = profile.chatHistory;
+    const answer = await call(settings.path, {
+      method: "GET",
+      query: fillTemplate(settings.query, { contract: contractCode }),
+    });
+
+    if (SESSION_STATUSES.includes(answer.status)) {
+      return SESSION_LOST;
+    }
+
+    if (answer.status !== 200) {
+      throw new SourceError({
+        message: `O sistema de origem recusou a consulta do chat (HTTP ${answer.status}).`,
+      });
+    }
+
+    let body;
+
+    try {
+      body = JSON.parse(answer.text);
+    } catch {
+      return SESSION_LOST;
+    }
+
+    if (get(body, settings.success) !== true) {
+      throw new SourceError({
+        message: "O sistema de origem recusou a consulta do chat.",
+      });
+    }
+
+    const items = get(body, settings.items) ?? [];
+    const parsed = chatSchema.safeParse(
+      Array.isArray(items)
+        ? items.map((item) => ({
+            code: get(item, settings.fields.code),
+            type: get(item, settings.fields.type),
+            senderProfile: get(item, settings.fields.senderProfile) ?? null,
+            senderName: get(item, settings.fields.senderName) ?? null,
+            sentAt: get(item, settings.fields.sentAt),
+            text: get(item, settings.fields.text) ?? null,
+            data: get(item, settings.fields.data),
+          }))
+        : items,
+    );
+
+    if (!parsed.success) {
+      throw unexpectedFormat(parsed.error);
+    }
+
+    return parsed.data.map((message) => toChatMessage(message, settings));
+  }
+
+  // Only what a pendência needs leaves each message: its type, the sender's role, whether it is the
+  // automatic reviewer, when it was sent; for requests the field; for the automatic reviewer's state
+  // messages the lists of what is missing, through maskPersonalData. The conversation's text, the
+  // requests' descriptions and the signers' names never leave.
+  function toChatMessage(message, settings) {
+    const type = settings.types[String(message.type)] ?? "other";
+    const data = parseData(message.data);
+    const automatic = new RegExp(settings.automaticSender, "i").test(
+      message.senderName ?? "",
+    );
+    const base = {
+      code: message.code,
+      type,
+      from: automatic
+        ? "automatic"
+        : (settings.senders[String(message.senderProfile)] ?? "other"),
+      sentAt: toInstant(message.sentAt, profile.timeZone),
+    };
+
+    if (type === "request" && data) {
+      return {
+        ...base,
+        request: {
+          field: cleanText(get(data, settings.request.field)) || null,
+        },
+      };
+    }
+
+    if (type === "text" && automatic) {
+      const state = readAutomaticState(message.text, settings.automaticState);
+      return state ? { ...base, state } : base;
+    }
+
+    if (type === "request_status" && data) {
+      return {
+        ...base,
+        statusChange: {
+          request: Number(get(data, settings.requestStatus.request)) || null,
+          status:
+            settings.requestStatuses[
+              String(get(data, settings.requestStatus.status))
+            ] ?? "unknown",
+        },
+      };
+    }
+
+    return base;
+  }
+
+  // The chat of one contract, oldest message first
+  async function readChat(contractCode) {
+    if (!profile.chatHistory) {
+      throw new SourceError({
+        message: "O perfil do sistema de origem não tem a consulta do chat.",
+        action: "Acrescente chatHistory ao perfil apontado por SOURCE_PROFILE.",
+      });
+    }
+
+    let messages = await fetchChat(contractCode);
+
+    if (messages === SESSION_LOST) {
+      await renewSession();
+      messages = await fetchChat(contractCode);
+    }
+
+    if (messages === SESSION_LOST) {
+      throw new SourceError({
+        message: "O sistema de origem não manteve a sessão do robô.",
+      });
+    }
+
+    return messages.sort(
+      (first, second) =>
+        Date.parse(first.sentAt) - Date.parse(second.sentAt) ||
+        first.code - second.code,
+    );
+  }
+
   await signIn();
 
   return {
     city,
     timeZone: profile.timeZone,
+    pauseMs: readPause(),
+    readsChat: Boolean(profile.chatHistory),
     readContracts,
+    findContract,
+    readSignatureRequests,
+    findSignatureRequests,
+    readSignatureDetail,
+    readChat,
   };
+}
+
+// "Missing:" then "1 - Proof of address;" lines, as the automatic reviewer writes its state. Null when
+// the message is not a state message (a greeting, "I started the review").
+function readAutomaticState(text, settings) {
+  const lines = String(text ?? "")
+    .split(/\r?\n|<br\s*\/?>/i)
+    .map(cleanText)
+    .filter(Boolean);
+  const item = new RegExp(settings.item, "i");
+  const items = [];
+  let section = null;
+  let listed = false;
+
+  for (const line of lines) {
+    const key = labelKey(line);
+    const header = settings.sections.find(({ header: headerPattern }) =>
+      new RegExp(headerPattern, "i").test(key),
+    );
+
+    if (header) {
+      section = header.kind;
+      listed = true;
+      continue;
+    }
+
+    const match = section && item.exec(line);
+
+    if (!match) {
+      section = null;
+      continue;
+    }
+
+    if (section === "signature") {
+      const signer = settings.signers.find(({ pattern: rolePattern }) =>
+        new RegExp(rolePattern, "i").test(labelKey(match[1])),
+      );
+      items.push({ kind: "signature", role: signer?.role ?? "other" });
+    } else {
+      const itemText = maskPersonalData(cleanText(match[1]));
+
+      if (itemText) {
+        items.push({ kind: section, text: itemText });
+      }
+    }
+  }
+
+  const clear = new RegExp(settings.clear, "i").test(labelKey(text));
+
+  return listed || clear ? { clear, items } : null;
+}
+
+function requireSearch(body, section) {
+  if (!Object.values(body).includes("{search}")) {
+    throw new SourceError({
+      message: `O perfil do sistema de origem não tem busca em ${section}.`,
+      action:
+        'Ponha "{search}" no campo de busca do corpo dessa consulta, no perfil apontado por SOURCE_PROFILE.',
+    });
+  }
+}
+
+function readPause() {
+  const value = Number(process.env.SOURCE_PAUSE_MS);
+  return process.env.SOURCE_PAUSE_MS !== undefined &&
+    Number.isFinite(value) &&
+    value >= 0
+    ? value
+    : DEFAULT_PAUSE_MS;
+}
+
+function parseData(value) {
+  if (value && typeof value === "object") {
+    return value;
+  }
+
+  if (typeof value === "string" && /^\s*[[{]/.test(value)) {
+    try {
+      return JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
+}
+
+function cleanText(value) {
+  return typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
+}
+
+// E-mails and numbers (documents, phones, postal codes, dates) never leave a description
+function maskPersonalData(text) {
+  return text
+    .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "[e-mail]")
+    .replace(/[+(]?\d[\d.\-/() ]{2,}\d/g, (match) =>
+      match.replace(/\D/g, "").length >= 4 ? "[número]" : match,
+    );
+}
+
+// "2026-12-03T14:22:10" in the system's time zone, or a time with its own offset, as an ISO instant
+function toInstant(value, timeZone) {
+  if (/(?:Z|[+-]\d{2}:?\d{2})$/.test(value)) {
+    return new Date(value).toISOString();
+  }
+
+  const asUtc = new Date(`${value}Z`);
+
+  if (Number.isNaN(asUtc.getTime())) {
+    throw new SourceError({
+      message:
+        "O sistema de origem respondeu o chat num formato inesperado (campos: sentAt).",
+      action:
+        "As consultas podem ter mudado: confira o perfil apontado por SOURCE_PROFILE.",
+    });
+  }
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    })
+      .formatToParts(asUtc)
+      .map(({ type, value: part }) => [type, part]),
+  );
+  const zoned = Date.UTC(
+    Number(parts.year),
+    Number(parts.month) - 1,
+    Number(parts.day),
+    Number(parts.hour),
+    Number(parts.minute),
+    Number(parts.second),
+  );
+  const offset = zoned - Math.floor(asUtc.getTime() / 1000) * 1000;
+
+  return new Date(asUtc.getTime() - offset).toISOString();
+}
+
+function encodeBody(format, values) {
+  if (format === "json") {
+    return {
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(values),
+    };
+  }
+
+  return {
+    headers: {
+      "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
+    },
+    body: new URLSearchParams(
+      Object.entries(values).map(([key, value]) => [key, String(value ?? "")]),
+    ).toString(),
+  };
+}
+
+// "Não  encontrado" and "NAO ENCONTRADO" are the same label
+function labelKey(label) {
+  return String(label ?? "")
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toUpperCase();
 }
 
 function digestPassword(password, digest) {

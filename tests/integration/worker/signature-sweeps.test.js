@@ -1,0 +1,520 @@
+import retry from "async-retry";
+import database from "#infra/database.js";
+import fakeSource from "#tests/fake-source.js";
+import orchestrator from "#tests/orchestrator.js";
+
+const {
+  STATUS,
+  REQUEST,
+  SIGNATURE,
+  sourceContract,
+  sourceProposal,
+  signers,
+  signersOf,
+} = fakeSource;
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const HTTP_500 =
+  "O sistema de origem recusou a consulta do pedido de assinatura (HTTP 500).";
+
+let source;
+let worker;
+
+beforeAll(async () => {
+  await orchestrator.waitForAllServices();
+  await orchestrator.clearDatabase();
+  await orchestrator.runPendingMigrations();
+  source = await fakeSource.start();
+  worker = await orchestrator.startWorker();
+});
+
+afterAll(async () => {
+  await orchestrator.stopWorker(worker);
+  await source.close();
+});
+
+beforeEach(async () => {
+  source.reset();
+  await database.query(
+    "TRUNCATE readings, contracts, contract_status_changes, sheet_syncs, signature_sweeps, contract_signatures, contract_pendencies, contract_refreshes;",
+  );
+});
+
+async function read(contracts) {
+  source.setContracts(contracts);
+  const { id } = await orchestrator.requestReading();
+  const reading = await orchestrator.waitForReading(id);
+  expect(reading.status).toBe("done");
+  return reading;
+}
+
+async function sweep() {
+  const { id } = await orchestrator.requestSignatureSweep();
+  return orchestrator.waitForSignatureSweep(id);
+}
+
+async function list(query = {}) {
+  const response = await fetch(
+    `http://localhost:3000/api/v1/contracts?${new URLSearchParams({ status: "approved", signature: "all", ...query })}`,
+  );
+  expect(response.status).toBe(200);
+  return response.json();
+}
+
+function bySourceCode(body) {
+  return Object.fromEntries(
+    body.contracts.map((contract) => [contract.source_code, contract]),
+  );
+}
+
+function statesOf(body) {
+  return Object.fromEntries(
+    body.contracts.map((contract) => [
+      contract.source_code,
+      contract.signature.state,
+    ]),
+  );
+}
+
+// Open requests 1xx for the contracts given, each with its broker's and buyer's signatures
+function openRequests(entries) {
+  source.setProposals(
+    entries.map(([id]) => sourceProposal(id, [[100 + id, REQUEST.open]])),
+  );
+
+  for (const [id, broker, buyer] of entries) {
+    source.setSignatures(100 + id, signersOf({ broker, buyer }));
+  }
+}
+
+describe("Worker process", () => {
+  describe("Sweeping the signatures of the approved and pending contracts", () => {
+    test("Reads the open requests of the approved and pending contracts and saves where each one stands", async () => {
+      const reading = await read([
+        sourceContract(1),
+        sourceContract(2),
+        sourceContract(3),
+        sourceContract(4),
+        sourceContract(5),
+        sourceContract(6),
+        sourceContract(7),
+        sourceContract(8, { review: { status: STATUS.approvedWithPending } }),
+        sourceContract(9, { review: { status: STATUS.pending } }),
+        sourceContract(10),
+        sourceContract(11),
+        sourceContract(12, { broker: null }),
+      ]);
+      source.setProposals([
+        sourceProposal(1, [[101, REQUEST.open]]),
+        sourceProposal(2, [[102, REQUEST.open]]),
+        sourceProposal(3, [[103, REQUEST.open]]),
+        sourceProposal(4, [[104, REQUEST.open]]),
+        sourceProposal(5, [[105, REQUEST.done]]),
+        sourceProposal(6),
+        sourceProposal(7, [
+          [107, REQUEST.dropped],
+          [117, REQUEST.open],
+        ]),
+        sourceProposal(8, [[108, REQUEST.open]]),
+        sourceProposal(9, [[109, REQUEST.open]]),
+        sourceProposal(10, [[110, REQUEST.open]]),
+        sourceProposal(12, [[112, REQUEST.open]]),
+      ]);
+      source.setSignatures(
+        101,
+        signersOf({ broker: SIGNATURE.waiting, buyer: SIGNATURE.signed }),
+      );
+      source.setSignatures(
+        102,
+        signersOf({ broker: SIGNATURE.signed, buyer: SIGNATURE.waiting }),
+      );
+      source.setSignatures(
+        103,
+        signersOf({ broker: SIGNATURE.waiting, buyer: SIGNATURE.waiting }),
+      );
+      source.setSignatures(
+        104,
+        signersOf({ broker: SIGNATURE.signed, buyer: SIGNATURE.signed }),
+      );
+      // The buyer signed, the buyer's spouse was not found by the signing service
+      source.setSignatures(
+        117,
+        signers(
+          ["AGENT", SIGNATURE.signed],
+          ["BUYER", SIGNATURE.signed],
+          ["SPOUSE OF BUYER", SIGNATURE.notFound],
+          ["ALFA - WITNESS", SIGNATURE.signed],
+        ),
+      );
+      source.setSignatures(
+        108,
+        signersOf({ broker: SIGNATURE.waiting, buyer: SIGNATURE.signed }),
+      );
+      source.setSignatures(
+        109,
+        signersOf({ broker: SIGNATURE.signed, buyer: SIGNATURE.waiting }),
+      );
+      source.failDetail(110);
+      // No broker in the contract, so none in the request
+      source.setSignatures(
+        112,
+        signers(
+          ["BUYER", SIGNATURE.signed],
+          ["ALFA - WITNESS", SIGNATURE.waiting],
+        ),
+      );
+
+      const result = await sweep();
+
+      expect(result).toEqual({
+        id: result.id,
+        status: "done",
+        reading_id: reading.id,
+        reading_finished_at: reading.finished_at,
+        contract_count: 12,
+        listed_count: 11,
+        target_count: 9,
+        checked_count: 8,
+        failed_count: 1,
+        unknown_signers: 0,
+        error: null,
+        created_at: result.created_at,
+        started_at: result.started_at,
+        finished_at: result.finished_at,
+      });
+      // Finished and never sent requests come from the list alone
+      expect(source.state.detailRequests.toSorted()).toEqual([
+        101, 102, 103, 104, 108, 109, 110, 112, 117,
+      ]);
+
+      const approved = await list();
+
+      expect(statesOf(approved)).toEqual({
+        1: "missing_broker",
+        2: "missing_buyer",
+        3: "missing_both",
+        4: "company_only",
+        5: "signed",
+        6: "not_sent",
+        7: "missing_buyer",
+        10: "unavailable",
+        11: "unchecked",
+        12: "company_only",
+      });
+      expect(approved.signature_counts).toEqual({
+        pending: 5,
+        broker: 3,
+        buyer: 4,
+        company: 2,
+        signed: 1,
+        unchecked: 2,
+        all: 10,
+      });
+
+      const contracts = bySourceCode(approved);
+
+      expect(contracts[1]).toEqual({
+        source_code: 1,
+        development: "Residencial Alfa",
+        identifier: "QD 01 LT 01",
+        block: "01",
+        lot: "01",
+        broker: "Corretor Teste",
+        reviewer: "Conferente Teste",
+        status: "approved",
+        sent_at: "2026-12-01T13:00:00.000Z",
+        refreshed_at: null,
+        signature: {
+          state: "missing_broker",
+          error: null,
+          checked_at: expect.stringMatching(ISO),
+        },
+        pendency: null,
+      });
+      expect(contracts[10].signature).toEqual({
+        state: "unavailable",
+        error: HTTP_500,
+        checked_at: expect.stringMatching(ISO),
+      });
+      expect(contracts[11].signature).toEqual({
+        state: "unchecked",
+        error: null,
+        checked_at: null,
+      });
+
+      expect(statesOf(await list({ status: "approved_with_pending" }))).toEqual(
+        { 8: "missing_broker" },
+      );
+      expect(statesOf(await list({ status: "pending" }))).toEqual({
+        9: "missing_buyer",
+      });
+    });
+
+    test("Keeps none of the personal data that comes with the requests", async () => {
+      await read([sourceContract(1), sourceContract(2)]);
+      openRequests([
+        [1, SIGNATURE.waiting, SIGNATURE.signed],
+        [2, SIGNATURE.signed, SIGNATURE.signed],
+      ]);
+
+      await sweep();
+
+      const saved = await database.query(
+        "SELECT * FROM contract_signatures; SELECT * FROM signature_sweeps;",
+      );
+      const everything = JSON.stringify([
+        saved,
+        await list(),
+        await list({ status: "approved_with_pending" }),
+      ]);
+
+      for (const personal of [
+        "Cliente 1",
+        "example.com",
+        "00000000000",
+        "0123456789abcdef",
+        "Signatário",
+        "(82) 9",
+      ]) {
+        expect(everything).not.toContain(personal);
+      }
+    });
+
+    test("Reads two requests at a time", async () => {
+      await read([1, 2, 3, 4, 5, 6].map((id) => sourceContract(id)));
+      openRequests(
+        [1, 2, 3, 4, 5, 6].map((id) => [
+          id,
+          SIGNATURE.waiting,
+          SIGNATURE.signed,
+        ]),
+      );
+      source.state.detailDelay = 100;
+
+      const result = await sweep();
+
+      expect(result.checked_count).toBe(6);
+      expect(source.state.maxDetailsInFlight).toBe(2);
+    });
+
+    test("Reads again only the requests that may still lack the broker or the buyer", async () => {
+      await read([1, 2, 3, 4].map((id) => sourceContract(id)));
+      openRequests([
+        [1, SIGNATURE.waiting, SIGNATURE.signed],
+        [2, SIGNATURE.signed, SIGNATURE.signed],
+        [3, SIGNATURE.waiting, SIGNATURE.waiting],
+        [4, SIGNATURE.signed, SIGNATURE.waiting],
+      ]);
+
+      await sweep();
+
+      // The broker of 1 signs, 2 finishes, and 3 is cancelled and sent again, already signed by both
+      source.setSignatures(
+        101,
+        signersOf({ broker: SIGNATURE.signed, buyer: SIGNATURE.signed }),
+      );
+      source.setProposals([
+        sourceProposal(1, [[101, REQUEST.open]]),
+        sourceProposal(2, [[102, REQUEST.done]]),
+        sourceProposal(3, [
+          [103, REQUEST.dropped],
+          [113, REQUEST.open],
+        ]),
+        sourceProposal(4, [[104, REQUEST.open]]),
+      ]);
+      source.setSignatures(
+        113,
+        signersOf({ broker: SIGNATURE.signed, buyer: SIGNATURE.signed }),
+      );
+      source.state.detailRequests = [];
+
+      const second = await sweep();
+
+      expect(second).toMatchObject({
+        status: "done",
+        target_count: 3,
+        checked_count: 3,
+      });
+      expect(source.state.detailRequests.toSorted()).toEqual([101, 104, 113]);
+      expect(statesOf(await list())).toEqual({
+        1: "company_only",
+        2: "signed",
+        3: "company_only",
+        4: "missing_buyer",
+      });
+
+      source.state.detailRequests = [];
+
+      const third = await sweep();
+
+      expect(third).toMatchObject({ target_count: 1, checked_count: 1 });
+      expect(source.state.detailRequests).toEqual([104]);
+    });
+
+    test("Keeps what a request showed before when its detail is refused, with the error next to it", async () => {
+      await read([sourceContract(1), sourceContract(2)]);
+      openRequests([
+        [1, SIGNATURE.waiting, SIGNATURE.signed],
+        [2, SIGNATURE.signed, SIGNATURE.waiting],
+      ]);
+
+      await sweep();
+      const before = bySourceCode(await list());
+
+      // The same request of 1 fails; 2 got a new request, which fails too
+      source.failDetail(101);
+      source.setProposals([
+        sourceProposal(1, [[101, REQUEST.open]]),
+        sourceProposal(2, [
+          [102, REQUEST.dropped],
+          [202, REQUEST.open],
+        ]),
+      ]);
+      source.failDetail(202);
+
+      const second = await sweep();
+
+      expect(second).toMatchObject({
+        status: "done",
+        target_count: 2,
+        checked_count: 0,
+        failed_count: 2,
+      });
+
+      const after = bySourceCode(await list());
+
+      expect(after[1].signature).toEqual({
+        state: "missing_broker",
+        error: HTTP_500,
+        checked_at: before[1].signature.checked_at,
+      });
+      expect(after[2].signature).toEqual({
+        state: "unavailable",
+        error: HTTP_500,
+        checked_at: expect.stringMatching(ISO),
+      });
+      expect(after[2].signature.checked_at).not.toBe(
+        before[2].signature.checked_at,
+      );
+    });
+
+    test("Signs in again when the session expires in the middle", async () => {
+      await read([1, 2, 3, 4].map((id) => sourceContract(id)));
+      openRequests(
+        [1, 2, 3, 4].map((id) => [id, SIGNATURE.waiting, SIGNATURE.signed]),
+      );
+      let expired = false;
+      source.state.onDetail = () => {
+        if (!expired) {
+          expired = true;
+          source.expireSessions();
+        }
+      };
+
+      const result = await sweep();
+
+      expect(result).toMatchObject({
+        status: "done",
+        checked_count: 4,
+        failed_count: 0,
+      });
+      expect(source.state.signIns).toBeGreaterThanOrEqual(2);
+      expect(source.state.signIns).toBeLessThanOrEqual(3);
+    });
+
+    test("Counts a signer the profile does not know as a missing signature", async () => {
+      await read([sourceContract(1)]);
+      source.setProposals([sourceProposal(1, [[101, REQUEST.open]])]);
+      source.setSignatures(
+        101,
+        signers(
+          ["AGENT", "Maybe later"],
+          ["BUYER", SIGNATURE.signed],
+          ["STRANGER", SIGNATURE.signed],
+        ),
+      );
+
+      const result = await sweep();
+
+      expect(result).toMatchObject({ status: "done", unknown_signers: 2 });
+      expect(statesOf(await list())).toEqual({ 1: "missing_broker" });
+    });
+
+    test("Stops after 8 refusals in a row, keeping what it saved", async () => {
+      const ids = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+      await read(ids.map((id) => sourceContract(id)));
+      openRequests(ids.map((id) => [id, SIGNATURE.waiting, SIGNATURE.signed]));
+
+      for (const id of ids) {
+        source.failDetail(100 + id);
+      }
+
+      const result = await sweep();
+
+      expect(result).toMatchObject({
+        status: "failed",
+        target_count: 10,
+        checked_count: 0,
+        error: {
+          name: "SourceError",
+          message:
+            "O sistema de origem recusou 8 pedidos de assinatura seguidos.",
+          action:
+            "O que já foi verificado ficou salvo. Tente de novo em alguns minutos.",
+        },
+      });
+      // The other lane may have one request on its way when the eighth refusal comes
+      expect(result.failed_count).toBeGreaterThanOrEqual(8);
+      expect(result.failed_count).toBeLessThanOrEqual(9);
+      expect(source.state.detailRequests).toHaveLength(result.failed_count);
+
+      const { signature_counts: counts } = await list();
+
+      expect(counts.unchecked).toBe(10);
+    });
+
+    test("Stops between two requests when the worker shuts down, keeping what it saved", async () => {
+      const ids = [1, 2, 3, 4, 5, 6, 7, 8];
+      await read(ids.map((id) => sourceContract(id)));
+      openRequests(ids.map((id) => [id, SIGNATURE.waiting, SIGNATURE.signed]));
+      source.state.detailDelay = 300;
+
+      const { id } = await orchestrator.requestSignatureSweep();
+      await retry(
+        async () => {
+          const response = await fetch(
+            `http://localhost:3000/api/v1/signature-sweeps/${id}`,
+          );
+          const current = await response.json();
+
+          if (current.checked_count < 2) {
+            throw new Error("Sweep has not saved two contracts yet");
+          }
+        },
+        { retries: 80, minTimeout: 100, factor: 1 },
+      );
+
+      const exitCode = await orchestrator.stopWorker(worker);
+      worker = await orchestrator.startWorker();
+
+      expect(exitCode).toBe(0);
+
+      const result = await orchestrator.waitForSignatureSweep(id);
+
+      expect(result).toMatchObject({
+        status: "failed",
+        error: {
+          name: "InterruptedError",
+          message:
+            "A verificação das assinaturas parou no meio porque o worker foi desligado.",
+          action:
+            "O que já foi verificado ficou salvo. Clique em Verificar assinaturas para continuar.",
+        },
+      });
+      expect(result.checked_count).toBeLessThan(8);
+
+      const { signature_counts: counts } = await list();
+
+      expect(counts.broker).toBe(result.checked_count);
+    });
+  });
+});

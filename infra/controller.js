@@ -3,6 +3,7 @@ import {
   MethodNotAllowedError,
   NotFoundError,
   ServiceError,
+  ValidationError,
 } from "#infra/errors.js";
 
 function onNoMatchHandler(request, response) {
@@ -16,7 +17,7 @@ function onErrorHandler(error, request, response) {
     return response.status(error.statusCode).json(error);
   }
 
-  if (error instanceof NotFoundError) {
+  if (error instanceof NotFoundError || error instanceof ValidationError) {
     return response.status(error.statusCode).json(error);
   }
 

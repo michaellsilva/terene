@@ -53,7 +53,7 @@ async function requestReading() {
   return response.json();
 }
 
-// Waits until the worker finishes the reading, however it ends
+// Waits until the worker finishes the reading, however it ends, and the chats it reads after the list
 async function waitForReading(id) {
   return retry(fetchReading, {
     retries: 120,
@@ -69,7 +69,121 @@ async function waitForReading(id) {
       throw new Error(`Reading is still ${reading.status}`);
     }
 
+    if (reading.chat_total !== null && reading.chat_finished_at === null) {
+      throw new Error("Reading is still reading the chats");
+    }
+
     return reading;
+  }
+}
+
+async function requestSheetSync(body) {
+  const response = await fetch("http://localhost:3000/api/v1/sheet-syncs", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+  if (response.status !== 201) {
+    throw new Error(`Sheet sync request returned ${response.status}`);
+  }
+
+  return response.json();
+}
+
+// Waits until the worker finishes the comparison with the spreadsheet, however it ends
+async function waitForSheetSync(id) {
+  return retry(fetchSheetSync, {
+    retries: 120,
+    minTimeout: 250,
+    factor: 1,
+  });
+
+  async function fetchSheetSync() {
+    const response = await fetch(
+      `http://localhost:3000/api/v1/sheet-syncs/${id}`,
+    );
+    const sync = await response.json();
+
+    if (["queued", "running"].includes(sync.status)) {
+      throw new Error(`Sheet sync is still ${sync.status}`);
+    }
+
+    return sync;
+  }
+}
+
+async function requestSignatureSweep() {
+  const response = await fetch(
+    "http://localhost:3000/api/v1/signature-sweeps",
+    { method: "POST" },
+  );
+
+  if (response.status !== 201) {
+    throw new Error(`Signature sweep request returned ${response.status}`);
+  }
+
+  return response.json();
+}
+
+// Waits until the worker finishes the sweep over the signatures, however it ends
+async function waitForSignatureSweep(id) {
+  return retry(fetchSweep, {
+    retries: 120,
+    minTimeout: 250,
+    factor: 1,
+  });
+
+  async function fetchSweep() {
+    const response = await fetch(
+      `http://localhost:3000/api/v1/signature-sweeps/${id}`,
+    );
+    const sweep = await response.json();
+
+    if (["queued", "running"].includes(sweep.status)) {
+      throw new Error(`Signature sweep is still ${sweep.status}`);
+    }
+
+    return sweep;
+  }
+}
+
+async function requestContractRefresh(sourceCode) {
+  const response = await fetch(
+    "http://localhost:3000/api/v1/contract-refreshes",
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ source_code: sourceCode }),
+    },
+  );
+
+  if (response.status !== 201) {
+    throw new Error(`Contract refresh request returned ${response.status}`);
+  }
+
+  return response.json();
+}
+
+// Waits until the worker finishes reading the contract again, however it ends
+async function waitForContractRefresh(id) {
+  return retry(fetchRefresh, {
+    retries: 120,
+    minTimeout: 250,
+    factor: 1,
+  });
+
+  async function fetchRefresh() {
+    const response = await fetch(
+      `http://localhost:3000/api/v1/contract-refreshes/${id}`,
+    );
+    const refresh = await response.json();
+
+    if (["queued", "running"].includes(refresh.status)) {
+      throw new Error(`Contract refresh is still ${refresh.status}`);
+    }
+
+    return refresh;
   }
 }
 
@@ -90,9 +204,11 @@ async function compose(...args) {
   ]);
 }
 
-async function startWorker() {
+// `env` replaces settings for this worker only: an empty value stands for a setting left out
+async function startWorker({ env } = {}) {
   const worker = spawn(process.execPath, ["worker/index.js"], {
     stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, ...env },
   });
 
   let output = "";
@@ -133,6 +249,12 @@ const orchestrator = {
   runPendingMigrations,
   requestReading,
   waitForReading,
+  requestSheetSync,
+  waitForSheetSync,
+  requestSignatureSweep,
+  waitForSignatureSweep,
+  requestContractRefresh,
+  waitForContractRefresh,
   stopDatabase,
   startDatabase,
   startWorker,

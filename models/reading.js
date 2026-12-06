@@ -8,6 +8,8 @@ import {
 import queue from "#infra/queue.js";
 import source from "#infra/source.js";
 import contractStatus from "#models/contract-status.js";
+import pendency from "#models/pendency.js";
+import signature from "#models/signature.js";
 
 // The list is read a page at a time while the team works on it. A contract that comes in or leaves
 // mid-pass shifts the pages, and a row is read twice or skipped. So a reading is valid only when two
@@ -19,7 +21,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const PUBLIC_COLUMNS = `
   id, status, city_code, passes, contract_count, totals, unknown_statuses, error,
-  created_at, started_at, finished_at
+  created_at, started_at, finished_at,
+  chat_total, chat_read, chat_failed, chat_finished_at, chat_error
 `;
 
 const SAVE_CONTRACTS = `
@@ -74,15 +77,18 @@ const SAVE_CONTRACTS = `
   WHERE previous.status IS DISTINCT FROM saved.status;
 `;
 
-// Creates a reading and hands it to the worker
-async function request() {
+// Creates a reading and hands it to the worker. The nightly one asks for a signature sweep when done.
+async function request({ sweepAfter = false } = {}) {
   const result = await database.query(
     `INSERT INTO readings DEFAULT VALUES RETURNING ${PUBLIC_COLUMNS};`,
   );
   const [reading] = result.rows;
 
   try {
-    await queue.send(queue.names.readings, { readingId: reading.id });
+    await queue.send(queue.names.readings, {
+      readingId: reading.id,
+      ...(sweepAfter ? { sweepAfter } : {}),
+    });
   } catch (error) {
     await recordFailure(reading.id, error);
     throw error;
@@ -145,8 +151,10 @@ async function getSummary() {
   };
 }
 
-// Run by the worker for each reading in the queue
-async function collect(readingId) {
+// Run by the worker for each reading in the queue. Once the contracts are saved the reading is done,
+// and it goes on to read the chat of the contracts with a pendência; the signal stops that between two
+// chats when the worker shuts down.
+async function collect(readingId, { signal, sweepAfter = false } = {}) {
   const started = await database.query({
     text: "UPDATE readings SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING id;",
     values: [readingId],
@@ -156,6 +164,25 @@ async function collect(readingId) {
     return;
   }
 
+  const connection = await readAndSave(readingId);
+
+  if (connection?.readsChat) {
+    await pendency.readChats(readingId, connection, { signal });
+  }
+
+  if (connection && sweepAfter && !signal?.aborted) {
+    try {
+      await signature.request();
+    } catch (error) {
+      console.error(
+        `[worker] reading ${readingId}: the signature sweep after it was not queued: ${error.message}`,
+      );
+    }
+  }
+}
+
+// The connection, to read the chats with, once the contracts are saved; null when the reading failed
+async function readAndSave(readingId) {
   try {
     const connection = await source.connect();
     await database.query({
@@ -173,12 +200,14 @@ async function collect(readingId) {
       console.warn(
         `[worker] reading ${readingId}: no two passes in a row matched after ${MAX_PASSES} passes`,
       );
-      return;
+      return null;
     }
 
     await save(readingId, connection, pass.contracts);
+    return connection;
   } catch (error) {
     await recordFailure(readingId, error);
+    return null;
   }
 }
 
@@ -302,7 +331,8 @@ async function save(readingId, connection, contracts) {
     await client.query({
       text: `
         UPDATE readings
-        SET status = 'done', contract_count = $2, totals = $3, unknown_statuses = $4, finished_at = now()
+        SET status = 'done', contract_count = $2, totals = $3, unknown_statuses = $4, finished_at = now(),
+          chat_total = $5
         WHERE id = $1;
       `,
       values: [
@@ -310,6 +340,11 @@ async function save(readingId, connection, contracts) {
         contracts.length,
         JSON.stringify(totals),
         JSON.stringify(unknownStatuses),
+        connection.readsChat
+          ? contracts.filter((contract) =>
+              pendency.statuses.includes(contract.status),
+            ).length
+          : null,
       ],
     });
     await client.query("COMMIT;");

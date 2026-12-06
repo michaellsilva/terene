@@ -9,6 +9,7 @@
     "node": ">=26"
   },
   "imports": {
+    "#components/*": "./components/*",
     "#infra/*": "./infra/*",
     "#models/*": "./models/*",
     "#tests/*": "./tests/*"
@@ -27,6 +28,7 @@
     "services:down": "docker compose --file infra/compose.yaml down",
     "migrations:create": "node-pg-migrate create --migrations-dir infra/migrations --migration-file-language js",
     "migrations:up": "node infra/scripts/run-migrations.js",
+    "sheets:authorize": "node infra/scripts/authorize-sheets.js",
     "prepare": "husky",
     "lint": "npm run lint:prettier:check && npm run lint:eslint:check && npm run lint:secretlint:check",
     "lint:prettier:check": "prettier --check .",
@@ -72,6 +74,7 @@
   },
   "dependencies": {
     "@next/env": "16.5.0",
+    "cheerio": "1.2.0",
     "next": "16.5.0",
     "next-connect": "1.0.0",
     "node-pg-migrate": "9.0.1",

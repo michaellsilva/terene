@@ -1,0 +1,308 @@
+import database from "#infra/database.js";
+import {
+  InternalServerError,
+  NotFoundError,
+  ServiceError,
+  SourceError,
+  ValidationError,
+} from "#infra/errors.js";
+import queue from "#infra/queue.js";
+import source from "#infra/source.js";
+import contractStatus from "#models/contract-status.js";
+import pendency from "#models/pendency.js";
+import signature from "#models/signature.js";
+
+// One contract read again on its own, by the button on its row, in a few seconds: its line in the
+// contract list, searched by its code; then its chat and its signature, when its status has them. The
+// rest of the list stays as the latest reading saw it.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const PUBLIC_COLUMNS = `
+  contract_refreshes.id, contracts.source_code, contract_refreshes.status,
+  contract_refreshes.status_before, contract_refreshes.status_after, contract_refreshes.error,
+  contract_refreshes.created_at, contract_refreshes.started_at, contract_refreshes.finished_at
+`;
+
+const FROM = `
+  FROM contract_refreshes
+  JOIN contracts ON contracts.id = contract_refreshes.contract_id
+`;
+
+// The contract's line as the list shows it now, and its status change when there is one. Every
+// statement sees the row as it was before the update, so "previous" keeps the old status.
+const SAVE_CONTRACT = `
+  WITH previous AS (
+    SELECT id, status FROM contracts WHERE id = $1
+  ),
+  saved AS (
+    UPDATE contracts SET
+      development = $2,
+      identifier = $3,
+      client_name = $4,
+      seller = $5,
+      broker = $6,
+      reviewer = $7,
+      sent_at = $8::timestamp AT TIME ZONE $9::text,
+      status = $10,
+      source_status = $11,
+      last_seen_at = now(),
+      refreshed_at = now()
+    WHERE id = $1
+    RETURNING id, source_code, status, broker, client_name
+  ),
+  changed AS (
+    INSERT INTO contract_status_changes (contract_id, refresh_id, previous_status, status)
+    SELECT saved.id, $12::uuid, previous.status, saved.status
+    FROM saved
+    JOIN previous USING (id)
+    WHERE previous.status IS DISTINCT FROM saved.status
+  )
+  SELECT saved.*, previous.status AS status_before
+  FROM saved
+  JOIN previous USING (id);
+`;
+
+const INTERRUPTED = {
+  name: "InterruptedError",
+  message: "A atualização do contrato parou porque o worker foi desligado.",
+  action: "Clique em Atualizar de novo.",
+};
+
+// Creates a refresh and hands it to the worker, or returns the one already on its way for the contract
+async function request(input) {
+  const sourceCode = Number(input?.source_code);
+
+  if (!Number.isSafeInteger(sourceCode) || sourceCode <= 0) {
+    throw new ValidationError({
+      message: "Informe o código do contrato em source_code.",
+      action: 'Envie, por exemplo, { "source_code": 1234 }.',
+    });
+  }
+
+  const found = await database.query({
+    text: "SELECT id FROM contracts WHERE source_code = $1;",
+    values: [sourceCode],
+  });
+
+  if (found.rowCount === 0) {
+    throw new NotFoundError({
+      message: "Contrato não encontrado.",
+      action:
+        "Confira o código: o contrato precisa ter aparecido numa leitura.",
+    });
+  }
+
+  const contractId = found.rows[0].id;
+
+  // Between the insert and the select the active refresh can finish, so it tries again
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const inserted = await database.query({
+      text: "INSERT INTO contract_refreshes (contract_id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING id;",
+      values: [contractId],
+    });
+
+    if (inserted.rowCount === 1) {
+      const { id } = inserted.rows[0];
+
+      try {
+        await queue.send(queue.names.contractRefreshes, { refreshId: id });
+      } catch (error) {
+        await recordFailure(id, error);
+        throw error;
+      }
+
+      return { refresh: await findById(id), created: true };
+    }
+
+    const active = await database.query({
+      text: "SELECT id FROM contract_refreshes WHERE contract_id = $1 AND status IN ('queued', 'running');",
+      values: [contractId],
+    });
+
+    if (active.rowCount === 1) {
+      return { refresh: await findById(active.rows[0].id), created: false };
+    }
+  }
+
+  throw new ServiceError({
+    message: "Não deu para pôr a atualização do contrato na fila.",
+  });
+}
+
+async function findById(id) {
+  const notFound = new NotFoundError({
+    message: "Atualização de contrato não encontrada.",
+    action: "Verifique se o id da atualização está certo.",
+  });
+
+  if (!UUID.test(String(id))) {
+    throw notFound;
+  }
+
+  const result = await database.query({
+    text: `SELECT ${PUBLIC_COLUMNS} ${FROM} WHERE contract_refreshes.id = $1;`,
+    values: [id],
+  });
+
+  if (result.rowCount === 0) {
+    throw notFound;
+  }
+
+  return serialize(result.rows[0]);
+}
+
+// Run by the worker for each refresh in the queue
+async function run(refreshId) {
+  const started = await database.query({
+    text: "UPDATE contract_refreshes SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING contract_id;",
+    values: [refreshId],
+  });
+
+  if (started.rowCount === 0) {
+    return;
+  }
+
+  try {
+    const { rows } = await database.query({
+      text: "SELECT id, source_code, status, broker, client_name FROM contracts WHERE id = $1;",
+      values: [started.rows[0].contract_id],
+    });
+    const stored = rows[0];
+    const before = contractStatus.find(stored.status);
+    const connection = await source.connect();
+    // The two searches by code take a second or more each, so the chat and the signature are read
+    // alongside the list, for the status the contract had; again below only if the list changes that
+    const readChat = (contract) =>
+      connection.readsChat
+        ? pendency.readContract(connection, contract)
+        : Promise.resolve();
+    // What one of them gets is saved even when another is refused
+    const [found, ...others] = await Promise.allSettled([
+      connection.findContract(stored.source_code),
+      before.withChat ? readChat(stored) : null,
+      before.withSignature ? signature.checkContract(connection, stored) : null,
+    ]);
+
+    if (found.status === "rejected") {
+      throw found.reason;
+    }
+
+    const listed = found.value;
+
+    if (!listed) {
+      throw new SourceError({
+        message:
+          "O contrato não apareceu na busca da lista do sistema de origem.",
+        action:
+          "Ele pode ter saído do período que o Terene lê. Clique em Ler agora para conferir a lista toda.",
+      });
+    }
+
+    const contract = await saveContract(
+      refreshId,
+      stored.id,
+      listed,
+      connection.timeZone,
+    );
+    const after = contractStatus.find(contract.status);
+
+    if (after.withChat && !before.withChat) {
+      await readChat(contract);
+    }
+
+    // Without a broker in the list, the contract needs no broker's signature
+    const brokerChanged =
+      (stored.broker === null) !== (contract.broker === null);
+
+    if (after.withSignature && (!before.withSignature || brokerChanged)) {
+      await signature.checkContract(connection, contract);
+    }
+
+    const refused = others.find((result) => result.status === "rejected");
+
+    if (refused) {
+      throw refused.reason;
+    }
+
+    await database.query({
+      text: `
+        UPDATE contract_refreshes
+        SET status = 'done', status_before = $2, status_after = $3, finished_at = now()
+        WHERE id = $1;
+      `,
+      values: [refreshId, contract.status_before, contract.status],
+    });
+  } catch (error) {
+    await recordFailure(refreshId, error);
+  }
+}
+
+async function saveContract(refreshId, contractId, listed, timeZone) {
+  const result = await database.query({
+    text: SAVE_CONTRACT,
+    values: [
+      contractId,
+      listed.development,
+      listed.identifier,
+      listed.clientName,
+      listed.seller,
+      listed.broker,
+      listed.reviewer,
+      listed.sentAt,
+      timeZone,
+      listed.status,
+      listed.sourceStatus,
+      refreshId,
+    ],
+  });
+
+  return result.rows[0];
+}
+
+async function recordFailure(refreshId, error) {
+  const publicError =
+    error instanceof SourceError || error instanceof ServiceError
+      ? error
+      : new InternalServerError({ cause: error });
+
+  console.error(
+    `[worker] contract refresh ${refreshId} failed: ${publicError.message}`,
+    publicError instanceof InternalServerError ? error : "",
+  );
+
+  const { name, message, action } = publicError.toJSON();
+  await database.query({
+    text: "UPDATE contract_refreshes SET status = 'failed', error = $2, finished_at = now() WHERE id = $1;",
+    values: [refreshId, JSON.stringify({ name, message, action })],
+  });
+}
+
+// A refresh the worker was running when it stopped would stay "running" forever
+async function failInterrupted() {
+  await database.query({
+    text: "UPDATE contract_refreshes SET status = 'failed', error = $1, finished_at = now() WHERE status = 'running';",
+    values: [JSON.stringify(INTERRUPTED)],
+  });
+}
+
+function serialize(row) {
+  return Object.fromEntries(
+    Object.entries(row).map(([key, value]) => [
+      key,
+      value instanceof Date
+        ? value.toISOString()
+        : key === "source_code"
+          ? Number(value)
+          : value,
+    ]),
+  );
+}
+
+const contractRefresh = {
+  request,
+  findById,
+  run,
+  failInterrupted,
+};
+
+export default contractRefresh;

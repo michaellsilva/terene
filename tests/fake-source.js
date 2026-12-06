@@ -37,6 +37,172 @@ function sourceContract(id, overrides = {}) {
   };
 }
 
+// Labels of tests/fake-source.profile.json
+const REQUEST = {
+  open: "Waiting for signatures",
+  done: "Done",
+  dropped: "Dropped",
+};
+const SIGNATURE = {
+  signed: "Signed",
+  waiting: "Waiting",
+  notFound: "Not found",
+};
+
+// A contract in the list of signature requests, with the attendant's personal data around it like the
+// real one: the app keeps only the codes and statuses
+function sourceProposal(id, requests = []) {
+  return {
+    id,
+    client: `Cliente ${id}`,
+    attendant: {
+      name: "Conferente Teste",
+      email: "conferente@example.com",
+      document: "00000000000",
+      passwordHash: "0123456789abcdef0123456789abcdef",
+    },
+    signing: {
+      requests: requests.map(([number, state]) => ({
+        number,
+        state,
+        vault: "vault-id",
+      })),
+    },
+  };
+}
+
+// The signers of a request as the detail page lists them: [group, status]
+function signers(...rows) {
+  return rows.map(([group, status]) => ({ group, status }));
+}
+
+// Broker and buyer as given, the company's three still waiting
+function signersOf({ broker, buyer }) {
+  return signers(
+    ["AGENT", broker],
+    ["BUYER", buyer],
+    ["ALFA - WITNESS", SIGNATURE.waiting],
+    ["ALFA - SELLER", SIGNATURE.waiting],
+    ["ALFA - ANNEX", SIGNATURE.waiting],
+  );
+}
+
+// Codes of tests/fake-source.profile.json for the chat
+const CHAT = { text: 10, request: 11, requestStatus: 12 };
+const AUTHOR = { reviewer: 20, admin: 21, broker: 22 };
+const REQUEST_STATE = { open: 31, inProgress: 32, resolved: 33, cancelled: 34 };
+const ROBOT = "Robo Revisor";
+
+// A chat message as the external system sends it: the time without offset, in the system's time zone,
+// and the person's name and text around what the app keeps
+function chatMessage(
+  id,
+  { kind, role, name, at, body = null, payload = null },
+) {
+  return {
+    id,
+    kind,
+    author: { role, name, avatar: null },
+    at,
+    body,
+    payload: payload && JSON.stringify(payload),
+    readAt: at,
+  };
+}
+
+function chatText(
+  id,
+  at,
+  { role = AUTHOR.broker, name = "Corretor Teste", body },
+) {
+  return chatMessage(id, { kind: CHAT.text, role, name, at, body });
+}
+
+// A correction request card: the field, and a description with the client's personal data in it
+function correctionRequest(
+  id,
+  at,
+  { field, role = AUTHOR.admin, name = "Conferente Teste", note },
+) {
+  return chatMessage(id, {
+    kind: CHAT.request,
+    role,
+    name,
+    at,
+    payload: {
+      field,
+      note:
+        note ?? "Cliente Secreto, CPF 000.000.000-00, ligar no (82) 99999-0001",
+      level: 2,
+      timeline: 0,
+    },
+  });
+}
+
+function requestStatusChange(
+  id,
+  at,
+  { requestId, state, role = AUTHOR.broker, name = "Corretor Teste" },
+) {
+  return chatMessage(id, {
+    kind: CHAT.requestStatus,
+    role,
+    name,
+    at,
+    payload: { requestId, state },
+  });
+}
+
+// The automatic reviewer's state message, in the fake template: greeting, lists under headers, and the
+// client's and signers' names in the middle of it
+function robotState(
+  id,
+  at,
+  {
+    missing = [],
+    fix = [],
+    signers: toSign = [],
+    clear = false,
+    client = "Cliente Secreto",
+  },
+) {
+  const lines = [
+    `Hello, Corretor Teste! Review of contract ${id} (${client}):`,
+  ];
+
+  if (clear) {
+    lines.push("All clear on the documents.");
+  }
+
+  for (const [header, items] of [
+    ["MISSING:", missing],
+    ["TO FIX:", fix],
+    ["Contract went out for signing and is STILL TO SIGN:", toSign],
+  ]) {
+    if (items.length > 0) {
+      lines.push(
+        header,
+        ...items.map((item, index) => `${index + 1}) ${item}.`),
+      );
+    }
+  }
+
+  lines.push("", "After fixing, send it back to review.");
+
+  return chatMessage(id, {
+    kind: CHAT.text,
+    role: AUTHOR.admin,
+    name: ROBOT,
+    at,
+    body: lines.join("\n"),
+  });
+}
+
+// A robot's request card, repeated each round; its state message is what counts
+function robotRequest(id, at, { field }) {
+  return correctionRequest(id, at, { field, name: ROBOT, note: "Round card" });
+}
+
 async function start() {
   const login = process.env.SOURCE_LOGIN;
   const passwordDigest = createHash("md5")
@@ -59,6 +225,29 @@ async function start() {
       signIns: 0,
       requests: [],
       listBodies: [],
+      // Codes searched in the contract list and in the list of signature requests
+      searches: [],
+      proposals: [],
+      // Request number to its signers
+      signatures: new Map(),
+      // Request numbers whose detail answers with an error, and the HTTP status of it
+      failingDetails: new Map(),
+      detailRequests: [],
+      detailsInFlight: 0,
+      maxDetailsInFlight: 0,
+      // Milliseconds each detail takes, to see two at a time
+      detailDelay: 0,
+      // Runs before each detail is served: (request) => void
+      onDetail: null,
+      // Contract code to its chat messages
+      chats: new Map(),
+      // Contract codes whose chat answers with an error, and the HTTP status of it
+      failingChats: new Map(),
+      chatRequests: [],
+      // Milliseconds each chat takes, to stop the worker in the middle
+      chatDelay: 0,
+      // Runs before each chat is served, before the session is checked: (code) => void
+      onChat: null,
     });
   }
 
@@ -86,6 +275,18 @@ async function start() {
 
     if (request.method === "POST" && request.url === "/contracts") {
       return listContracts(request, body, response);
+    }
+
+    if (request.method === "POST" && request.url === "/proposals") {
+      return listProposals(request, body, response);
+    }
+
+    if (request.method === "POST" && request.url === "/signing-status") {
+      return signingStatus(request, body, response);
+    }
+
+    if (request.method === "GET" && request.url.startsWith("/chat?")) {
+      return chat(request, response);
     }
 
     return send(response, 404, "text/plain", "Not found");
@@ -117,15 +318,164 @@ async function start() {
     );
   }
 
-  function listContracts(request, body, response) {
+  function hasSession(request) {
     const session = /(?:^|;\s*)session=([^;]+)/.exec(
       request.headers.cookie ?? "",
     )?.[1];
 
-    if (!state.sessions.has(session)) {
-      // An expired session gets sent to the sign-in page
-      response.writeHead(302, { location: "/sign-in-page" });
-      return response.end();
+    return state.sessions.has(session);
+  }
+
+  // An expired session gets sent to the sign-in page
+  function redirectToSignIn(response) {
+    response.writeHead(302, { location: "/sign-in-page" });
+    return response.end();
+  }
+
+  function listProposals(request, body, response) {
+    if (!hasSession(request)) {
+      return redirectToSignIn(response);
+    }
+
+    const form = new URLSearchParams(body);
+    const offset = Number(form.get("offset"));
+    const limit = Number(form.get("limit"));
+    const search = form.get("q");
+
+    if (
+      search === null ||
+      form.get("city") !== process.env.SOURCE_CITY ||
+      form.get("days") !== "366" ||
+      !Number.isInteger(offset) ||
+      !Number.isInteger(limit) ||
+      limit < 1
+    ) {
+      return send(response, 400, "text/plain", "Bad request");
+    }
+
+    const found = search
+      ? state.proposals.filter((proposal) =>
+          String(proposal.id).includes(search),
+        )
+      : state.proposals;
+
+    if (search) {
+      state.searches.push(search);
+    }
+
+    return send(
+      response,
+      200,
+      "application/json",
+      JSON.stringify({
+        rows: found.slice(offset, offset + limit),
+        count: found.length,
+      }),
+    );
+  }
+
+  async function signingStatus(request, body, response) {
+    if (!hasSession(request)) {
+      return redirectToSignIn(response);
+    }
+
+    const number = Number(new URLSearchParams(body).get("request"));
+    state.detailRequests.push(number);
+    state.detailsInFlight++;
+    state.maxDetailsInFlight = Math.max(
+      state.maxDetailsInFlight,
+      state.detailsInFlight,
+    );
+
+    try {
+      state.onDetail?.(number);
+
+      if (state.detailDelay > 0) {
+        await new Promise((resolve) => setTimeout(resolve, state.detailDelay));
+      }
+
+      if (state.failingDetails.has(number)) {
+        return send(
+          response,
+          state.failingDetails.get(number),
+          "text/html",
+          "<html><body>Erro</body></html>",
+        );
+      }
+
+      // The page names and reaches each signer, and the app must keep none of it
+      const rows = (state.signatures.get(number) ?? [])
+        .map(
+          ({ group, status }, index) => `
+            <li>
+              <span class="name">Signatário ${index + 1} da Silva</span>
+              <span class="email">signatario${index + 1}@example.com</span>
+              <span class="phone">(82) 99999-000${index}</span>
+              <span class="group">${group}</span>
+              <span class="state">${status}</span>
+            </li>`,
+        )
+        .join("");
+
+      return send(
+        response,
+        200,
+        "text/html; charset=utf-8",
+        `<!doctype html><div id="signing"><h3>Request ${number}</h3><ul class="signers">${rows}</ul></div>`,
+      );
+    } finally {
+      state.detailsInFlight--;
+    }
+  }
+
+  async function chat(request, response) {
+    const query = new URL(request.url, `http://${HOST}`).searchParams;
+    const code = Number(query.get("key"));
+
+    if (
+      query.get("module") !== "1" ||
+      query.get("size") !== "500" ||
+      !Number.isInteger(code)
+    ) {
+      return send(response, 400, "text/plain", "Bad request");
+    }
+
+    state.onChat?.(code);
+
+    if (!hasSession(request)) {
+      return redirectToSignIn(response);
+    }
+
+    state.chatRequests.push(code);
+
+    if (state.chatDelay > 0) {
+      await new Promise((resolve) => setTimeout(resolve, state.chatDelay));
+    }
+
+    if (state.failingChats.has(code)) {
+      return send(
+        response,
+        state.failingChats.get(code),
+        "text/plain",
+        "Server error",
+      );
+    }
+
+    return send(
+      response,
+      200,
+      "application/json",
+      JSON.stringify({
+        ok: true,
+        error: null,
+        messages: state.chats.get(code) ?? [],
+      }),
+    );
+  }
+
+  function listContracts(request, body, response) {
+    if (!hasSession(request)) {
+      return redirectToSignIn(response);
     }
 
     const query = JSON.parse(body);
@@ -134,6 +484,7 @@ async function start() {
     if (
       query.range !== "year" ||
       query.city !== process.env.SOURCE_CITY ||
+      typeof query.text !== "string" ||
       !Number.isInteger(query.page) ||
       !Number.isInteger(query.size)
     ) {
@@ -145,14 +496,26 @@ async function start() {
       );
     }
 
-    if (query.page === 1) {
-      state.passes++;
+    if (query.text) {
+      state.searches.push(query.text);
+    } else {
+      if (query.page === 1) {
+        state.passes++;
+      }
+
+      // It may change the list, so the page is cut after it
+      state.onPage?.({ pass: state.passes, page: query.page });
     }
 
-    state.onPage?.({ pass: state.passes, page: query.page });
+    // Like the real one, the search finds the code inside other numbers too
+    const found = query.text
+      ? state.contracts.filter((contract) =>
+          String(contract.id).includes(query.text),
+        )
+      : state.contracts;
 
-    const total = state.contracts.length;
-    const items = state.contracts.slice(
+    const total = found.length;
+    const items = found.slice(
       (query.page - 1) * query.size,
       query.page * query.size,
     );
@@ -182,6 +545,21 @@ async function start() {
     setContracts(contracts) {
       state.contracts = contracts;
     },
+    setProposals(proposals) {
+      state.proposals = proposals;
+    },
+    setSignatures(number, rows) {
+      state.signatures.set(number, rows);
+    },
+    failDetail(number, status = 500) {
+      state.failingDetails.set(number, status);
+    },
+    setChat(code, messages) {
+      state.chats.set(code, messages);
+    },
+    failChat(code, status = 500) {
+      state.failingChats.set(code, status);
+    },
     expireSessions() {
       state.sessions.clear();
     },
@@ -198,7 +576,20 @@ async function start() {
 
 const fakeSource = {
   STATUS,
+  REQUEST,
+  SIGNATURE,
+  CHAT,
+  AUTHOR,
+  REQUEST_STATE,
+  chatText,
+  correctionRequest,
+  requestStatusChange,
+  robotState,
+  robotRequest,
   sourceContract,
+  sourceProposal,
+  signers,
+  signersOf,
   start,
 };
 

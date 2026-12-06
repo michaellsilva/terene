@@ -1,0 +1,297 @@
+import orchestrator from "#tests/orchestrator.js";
+import seed from "#tests/seed.js";
+
+beforeAll(async () => {
+  await orchestrator.waitForAllServices();
+  await orchestrator.clearDatabase();
+  await orchestrator.runPendingMigrations();
+});
+
+// What a reading saw in the chat of contract 3
+const PENDENCY = {
+  items: [
+    ...[
+      "Comprovante de endereço",
+      "Documento de identidade",
+      "Certidão de casamento",
+    ].map((text) => ({
+      kind: "missing",
+      text,
+      from: "automatic",
+      at: "2026-12-01T14:00:00.000Z",
+    })),
+    {
+      kind: "signature",
+      role: "buyer",
+      from: "automatic",
+      at: "2026-12-01T14:00:00.000Z",
+    },
+    {
+      kind: "request",
+      field: "Endereço › CEP",
+      status: "in_progress",
+      from: "admin",
+      at: "2026-12-01T15:00:00.000Z",
+    },
+  ],
+  automatic: { at: "2026-12-01T14:00:00.000Z", clear: false },
+  last_message: { from: "broker", at: "2026-12-02T15:10:00.000Z" },
+};
+
+// Eleven fields to fix and a long list of missing documents, as a real chat can have
+const LONG_PENDENCY = {
+  items: [
+    ...[
+      "Sexo",
+      "Nascimento",
+      "CPF",
+      "Naturalidade",
+      "Tipo de Pessoa",
+      "Regime de Bens",
+      "Data de casamento/união",
+      "Nacionalidade",
+      "RG",
+      "Órgão Expedidor",
+      "Nome",
+    ].map((field) => ({
+      kind: "request",
+      field: `Dados Pessoais › ${field}`,
+      status: field === "Nome" ? "in_progress" : "open",
+      from: "reviewer",
+      at: "2026-12-01T15:00:00.000Z",
+    })),
+    ...[
+      "Documento de identidade (RG ou CNH), frente e verso",
+      "Comprovante de endereço: conta de luz ou água dos últimos 90 dias",
+      "Comprovante de endereço legível",
+      "Certidão de casamento",
+      "Documento de identidade (RG ou CNH), frente e verso",
+    ].map((text) => ({
+      kind: "missing",
+      text,
+      from: "automatic",
+      at: "2026-12-01T14:00:00.000Z",
+    })),
+  ],
+  automatic: { at: "2026-12-01T14:00:00.000Z", clear: false },
+  last_message: { from: "reviewer", at: "2026-12-01T15:00:00.000Z" },
+};
+
+async function getPage(path) {
+  const response = await fetch(`http://localhost:3000${path}`);
+  expect(response.status).toBe(200);
+  return response.text();
+}
+
+// The text a person reads, without tags and the markers React leaves between pieces of text
+function textOf(html) {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/g, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
+}
+
+describe("GET /contratos", () => {
+  describe("Anonymous user", () => {
+    test("With no finished reading", async () => {
+      const html = await getPage("/contratos");
+
+      expect(html).toContain("Nenhuma leitura concluída ainda.");
+    });
+
+    describe("With the contracts of a reading", () => {
+      beforeAll(async () => {
+        const readingId = await seed.insertDoneReading({
+          at: "2026-12-01T16:00:00Z",
+        });
+        await seed.insertContracts(readingId, [
+          [
+            1,
+            "Residencial Alfa",
+            "QD 10 LT 1",
+            "Ana Corretora",
+            "Bia Atendente",
+            "approved",
+            "missing_broker",
+          ],
+          [
+            2,
+            "Residencial Alfa",
+            "QD 9 LT 12",
+            "Caio Corretor",
+            "Bia Atendente",
+            "approved",
+            "company_only",
+          ],
+          [
+            3,
+            "Residencial Alfa",
+            "QD 1 LT 1",
+            "Dani Corretora",
+            "Edu Atendente",
+            "pending",
+            null,
+            PENDENCY,
+          ],
+          [
+            4,
+            "Jardim Beta",
+            "QD 2 LT 3",
+            "Fabi Corretora",
+            "Edu Atendente",
+            "approved",
+            "missing_buyer",
+          ],
+          [
+            5,
+            "Jardim Beta",
+            "QD 4 LT 5",
+            "Gil Corretor",
+            "Edu Atendente",
+            "pending",
+            null,
+          ],
+          [
+            6,
+            "Jardim Beta",
+            "QD 7 LT 1",
+            "Hugo Corretor",
+            "Ivo Atendente",
+            "approved_with_pending",
+            "missing_buyer",
+            LONG_PENDENCY,
+          ],
+        ]);
+      });
+
+      test("Shows the approved contracts that lack a signature, with block, lot, broker and attendant", async () => {
+        const html = await getPage(
+          "/contratos?empreendimento=Residencial+Alfa",
+        );
+
+        expect(html).toContain(">Residencial Alfa</h1>");
+        expect(html).toContain("Posição de 01/12 às 13h00 · 3 contratos");
+        expect(html).toContain("Verificar assinaturas");
+        // The contract's code first, then block and lot together, and no sending date
+        expect(html).toContain(">Código</th>");
+        expect(html).toContain(">Unidade</th>");
+        expect(textOf(html)).toContain(
+          "1 QD 10 LT 1 Ana Corretora Bia Atendente",
+        );
+        expect(html).not.toContain("Enviado em");
+        expect(html).toContain("Ana Corretora");
+        expect(html).toContain("Bia Atendente");
+        expect(html).toContain("Falta o corretor");
+        expect(html).toContain("verificado em 01/12 às 12h30");
+        // Only the contract lacking a signature, and never the client's name
+        expect(html).not.toContain("Caio Corretor");
+        expect(html).not.toContain("Fabi Corretora");
+        expect(html).not.toContain("Cliente Secreto");
+        expect(html).not.toContain(">Pendência</th>");
+      });
+
+      test("Shows the contracts with a pendência with a short summary of their chat and their signature", async () => {
+        const html = await getPage(
+          "/contratos?empreendimento=Residencial+Alfa&status=pending",
+        );
+        const text = textOf(html);
+
+        expect(text).toContain("Dani Corretora");
+        expect(text).toContain("Edu Atendente");
+        expect(text).not.toContain("Ana Corretora");
+
+        expect(html).toContain(">Pendência</th>");
+        expect(text).toContain("Corrigir: CEP (em andamento)");
+        expect(text).toContain(
+          "Falta: comprovante de endereço, documento de identidade e certidão de casamento",
+        );
+        expect(text).toContain("Falta assinar: comprador");
+        expect(text).toContain("Última mensagem: corretor, 02/12");
+        expect(text).not.toContain("ver itens");
+
+        // The signature too, with its filters and the button to check them
+        expect(html).toContain(">Assinatura</th>");
+        expect(text).toContain("Ainda não verificado");
+        expect(text).toContain("Verificar assinaturas");
+        expect(html).toContain('aria-label="Atualizar QD 1 LT 1"');
+      });
+
+      test("Counts the fields and items of a long pendência, with the whole list a click away", async () => {
+        const html = await getPage(
+          "/contratos?empreendimento=Jardim+Beta&status=approved_with_pending",
+        );
+        const text = textOf(html);
+
+        expect(text).toContain("Hugo Corretor");
+        expect(text).toContain(
+          "Corrigir: 11 campos de dados pessoais, 1 em andamento",
+        );
+        expect(text).toContain("Falta: 4 itens");
+        expect(text).toContain("ver itens");
+        expect(text).toContain(
+          "Dados pessoais: sexo, nascimento, CPF, naturalidade, tipo de pessoa, regime de bens, data de casamento/união, nacionalidade, RG, órgão expedidor, nome (em andamento)",
+        );
+        expect(text).toContain(
+          "Falta: documento de identidade; comprovante de endereço; comprovante de endereço legível; certidão de casamento",
+        );
+        expect(text).not.toContain("Dados Pessoais ›");
+        expect(text).toContain("Falta o comprador");
+      });
+
+      test("Says when the chat of a contract with a pendência was not read yet", async () => {
+        const html = await getPage(
+          "/contratos?empreendimento=Jardim+Beta&status=pending",
+        );
+
+        expect(html).toContain("Gil Corretor");
+        expect(html).toContain("Chat ainda não lido.");
+      });
+
+      test("Goes back to the default list when the status in the address is unknown", async () => {
+        const response = await fetch(
+          "http://localhost:3000/contratos?empreendimento=Jardim+Beta&status=whatever",
+          { redirect: "manual" },
+        );
+
+        expect(response.status).toBe(307);
+        expect(response.headers.get("location")).toBe(
+          "/contratos?empreendimento=Jardim+Beta",
+        );
+      });
+    });
+
+    describe("While the latest reading reads the chats", () => {
+      beforeAll(async () => {
+        const readingId = await seed.insertDoneReading({
+          at: "2026-12-01T17:00:00Z",
+          chat: { total: 4, read: 1, failed: 0 },
+        });
+        await seed.insertContracts(readingId, [
+          [
+            10,
+            "Residencial Alfa",
+            "QD 7 LT 7",
+            "Ana Corretora",
+            "Bia Atendente",
+            "pending",
+            null,
+          ],
+        ]);
+      });
+
+      test("Shows how far it got", async () => {
+        const html = await getPage("/contratos?status=pending");
+
+        expect(html).toContain(
+          "Lendo o chat dos contratos com pendência: 1 de 4. A lista abaixo se atualiza sozinha.",
+        );
+      });
+
+      test("Leaves the progress out of the other statuses", async () => {
+        const html = await getPage("/contratos?status=approved");
+
+        expect(html).not.toContain("Lendo o chat");
+      });
+    });
+  });
+});

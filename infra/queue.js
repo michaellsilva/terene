@@ -4,17 +4,50 @@ import { ServiceError } from "#infra/errors.js";
 // The worker's queues. The worker creates them when it starts, and the app creates them again before
 // sending a job, which does nothing when they already exist.
 const QUEUES = {
-  // A reading makes its own passes and retries, so pg-boss never runs it a second time
-  readings: { retryLimit: 0, expireInSeconds: 600 },
+  // A reading makes its own passes and retries, so pg-boss never runs it a second time. After the list it
+  // reads the chat of each contract with a pendência, one at a time.
+  readings: { retryLimit: 0, expireInSeconds: 1_800 },
+  // A write must never run twice on its own: the person checks the spreadsheet and asks again
+  "sheet-syncs": { retryLimit: 0, expireInSeconds: 600 },
+  // The first sweep reads about a thousand requests, two at a time; it saves as it goes, and a new sweep
+  // picks up where a stopped one left off
+  "signature-sweeps": { retryLimit: 0, expireInSeconds: 7_200 },
+  // One contract read again by the button on its row: a few calls, a few seconds
+  "contract-refreshes": { retryLimit: 0, expireInSeconds: 300 },
+  // Once a night the worker asks for a reading, and a signature sweep after it
+  "nightly-refresh": { retryLimit: 0, expireInSeconds: 300 },
 };
 
+// The nightly reading, in Brasília's time. NIGHTLY_REFRESH_CRON changes the time, and an empty value
+// turns it off; during the day the readings are asked for on the screen.
+const NIGHTLY_TIME_ZONE = "America/Sao_Paulo";
+const DEFAULT_NIGHTLY_CRON = "0 3 * * *";
+
+async function scheduleNightly(boss) {
+  const cron = (
+    process.env.NIGHTLY_REFRESH_CRON ?? DEFAULT_NIGHTLY_CRON
+  ).trim();
+
+  if (cron === "") {
+    await boss.unschedule("nightly-refresh");
+    return null;
+  }
+
+  await boss.schedule("nightly-refresh", cron, null, {
+    tz: NIGHTLY_TIME_ZONE,
+  });
+  return `${cron} (${NIGHTLY_TIME_ZONE})`;
+}
+
+// Creating a queue that exists changes nothing, so the options are applied again to reach it
 async function createQueues(boss) {
   for (const [name, options] of Object.entries(QUEUES)) {
     await boss.createQueue(name, options);
+    await boss.updateQueue(name, options);
   }
 }
 
-// The app sends a job only when someone asks for a reading, so each call opens and closes its own
+// The app sends a job only when someone asks for one, so each call opens and closes its own
 // connection. A long-lived instance would also outlive `orchestrator.clearDatabase()` in the tests.
 async function send(name, data) {
   const boss = new PgBoss({
@@ -47,8 +80,15 @@ async function send(name, data) {
 }
 
 const queue = {
-  names: { readings: "readings" },
+  names: {
+    readings: "readings",
+    sheetSyncs: "sheet-syncs",
+    signatureSweeps: "signature-sweeps",
+    contractRefreshes: "contract-refreshes",
+    nightlyRefresh: "nightly-refresh",
+  },
   createQueues,
+  scheduleNightly,
   send,
 };
 

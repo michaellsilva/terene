@@ -1,0 +1,319 @@
+import { setTimeout as sleep } from "node:timers/promises";
+import database from "#infra/database.js";
+import {
+  InternalServerError,
+  ServiceError,
+  SourceError,
+} from "#infra/errors.js";
+import contractStatus from "#models/contract-status.js";
+
+// After a reading saves the contracts, it reads the chat of the ones with a pendência, one at a time,
+// and keeps what is still open in each. Two kinds of reviewer write there:
+// - the automatic reviewer posts its state as lists (missing, to fix, still to sign) and repeats its
+//   request cards field by field at every round: its latest state message stands and its cards are
+//   left out;
+// - a person opens correction requests and moves them along: the ones still open or in progress stand,
+//   and the latest request about a field decides for that field. Only the field is kept ("Address ›
+//   Postal code"): the description is free text about the client.
+// Nothing personal is kept: no text of the conversation, no description, no signer's name, and the
+// client's name, numbers and e-mails are masked out of the automatic reviewer's lists.
+const STATUSES = contractStatus.list
+  .filter((status) => status.withChat)
+  .map((status) => status.id);
+const CLOSED_REQUESTS = new Set(["resolved", "cancelled"]);
+const MAX_BACKOFF_MS = 30_000;
+const MAX_FAILURES_IN_A_ROW = 8;
+// Short words of names that any sentence also has
+const NAME_CONNECTORS = new Set(["DAS", "DOS"]);
+
+const TARGETS = `
+  SELECT id, source_code, client_name
+  FROM contracts
+  WHERE last_reading_id = $1 AND status = ANY($2::text[])
+  ORDER BY source_code;
+`;
+
+// $1 is the reading, null for a refresh of one contract
+const SAVE_READ = `
+  INSERT INTO contract_pendencies (
+    contract_id, reading_id, items, automatic, last_message, read_at, error, checked_at
+  )
+  VALUES ($2, $1::uuid, $3, $4, $5, now(), NULL, now())
+  ON CONFLICT (contract_id) DO UPDATE SET
+    reading_id = COALESCE(EXCLUDED.reading_id, contract_pendencies.reading_id),
+    items = EXCLUDED.items,
+    automatic = EXCLUDED.automatic,
+    last_message = EXCLUDED.last_message,
+    read_at = EXCLUDED.read_at,
+    error = NULL,
+    checked_at = EXCLUDED.checked_at
+`;
+
+// A refused chat keeps what was seen in it before, with the reason next to it
+const SAVE_REFUSAL = `
+  INSERT INTO contract_pendencies (contract_id, reading_id, error, checked_at)
+  VALUES ($2, $1::uuid, $3, now())
+  ON CONFLICT (contract_id) DO UPDATE SET
+    reading_id = COALESCE(EXCLUDED.reading_id, contract_pendencies.reading_id),
+    error = EXCLUDED.error,
+    checked_at = EXCLUDED.checked_at
+`;
+
+const INTERRUPTED = {
+  name: "InterruptedError",
+  message:
+    "A leitura do chat dos contratos com pendência parou no meio porque o worker foi desligado.",
+  action:
+    "O que já foi lido ficou salvo. Clique em Ler agora para ler os chats de novo.",
+};
+
+// Run by the reading right after it saves the contracts. The signal stops it between two chats when the
+// worker shuts down; whatever it saved until then stays.
+async function readChats(readingId, connection, { signal } = {}) {
+  let read = 0;
+  let failed = 0;
+
+  try {
+    const targets = (
+      await database.query({ text: TARGETS, values: [readingId, STATUSES] })
+    ).rows;
+    let failuresInARow = 0;
+
+    for (const [index, target] of targets.entries()) {
+      signal?.throwIfAborted();
+
+      if (index > 0) {
+        await sleep(
+          failuresInARow > 0
+            ? Math.min(connection.pauseMs * 4 * failuresInARow, MAX_BACKOFF_MS)
+            : connection.pauseMs,
+          undefined,
+          { signal },
+        );
+      }
+
+      let messages;
+
+      try {
+        messages = await connection.readChat(target.source_code);
+      } catch (error) {
+        if (!(error instanceof SourceError || error instanceof ServiceError)) {
+          throw error;
+        }
+
+        failed++;
+        failuresInARow++;
+        await database.query({
+          text: `
+            WITH saved AS (${SAVE_REFUSAL})
+            UPDATE readings SET chat_failed = chat_failed + 1 WHERE id = $1;
+          `,
+          values: [readingId, target.id, error.message],
+        });
+
+        if (failuresInARow === MAX_FAILURES_IN_A_ROW) {
+          throw new SourceError({
+            message: `O sistema de origem recusou ${MAX_FAILURES_IN_A_ROW} consultas de chat seguidas.`,
+            action:
+              "O que já foi lido ficou salvo. Clique em Ler agora daqui a alguns minutos.",
+          });
+        }
+
+        continue;
+      }
+
+      failuresInARow = 0;
+      await database.query({
+        text: `
+          WITH saved AS (${SAVE_READ})
+          UPDATE readings SET chat_read = chat_read + 1 WHERE id = $1;
+        `,
+        values: [readingId, target.id, ...summaryValues(messages, target)],
+      });
+      read++;
+    }
+
+    await finish(readingId, null);
+    console.log(
+      `[worker] reading ${readingId}: ${read} chats read, ${failed} refused`,
+    );
+  } catch (error) {
+    if (signal?.aborted) {
+      await finish(readingId, INTERRUPTED);
+      return;
+    }
+
+    const publicError =
+      error instanceof SourceError || error instanceof ServiceError
+        ? error
+        : new InternalServerError({ cause: error });
+
+    console.error(
+      `[worker] reading ${readingId}: chats stopped after ${read} read and ${failed} refused: ${publicError.message}`,
+      publicError instanceof InternalServerError ? error : "",
+    );
+
+    const { name, message, action } = publicError.toJSON();
+    await finish(readingId, { name, message, action });
+  }
+}
+
+// One contract on its own, for the refresh button. A refused chat is saved as in a reading; any other
+// failure goes up to the refresh.
+async function readContract(connection, contract) {
+  let messages;
+
+  try {
+    messages = await connection.readChat(contract.source_code);
+  } catch (error) {
+    if (!(error instanceof SourceError || error instanceof ServiceError)) {
+      throw error;
+    }
+
+    await database.query({
+      text: `${SAVE_REFUSAL};`,
+      values: [null, contract.id, error.message],
+    });
+    return;
+  }
+
+  await database.query({
+    text: `${SAVE_READ};`,
+    values: [null, contract.id, ...summaryValues(messages, contract)],
+  });
+}
+
+function summaryValues(messages, contract) {
+  const summary = summarize(messages, { names: [contract.client_name] });
+
+  return [
+    JSON.stringify(summary.items),
+    summary.automatic && JSON.stringify(summary.automatic),
+    summary.lastMessage && JSON.stringify(summary.lastMessage),
+  ];
+}
+
+// What is still open in one chat, from its messages as the source client hands them over (oldest first)
+function summarize(messages, { names = [] } = {}) {
+  const mask = (text) => maskNames(text, names);
+  const state =
+    messages
+      .filter((message) => message.from === "automatic" && message.state)
+      .at(-1) ?? null;
+
+  const statusOf = new Map();
+
+  for (const message of messages) {
+    if (message.statusChange?.request) {
+      statusOf.set(message.statusChange.request, message.statusChange.status);
+    }
+  }
+
+  const requests = new Map();
+
+  for (const message of messages) {
+    if (!message.request || (state && message.from === "automatic")) {
+      continue;
+    }
+
+    const field = normalize(message.request.field);
+    const status = statusOf.get(message.code) ?? "open";
+    // A field asked again moves to the end, in the order the requests came
+    requests.delete(field);
+
+    if (!CLOSED_REQUESTS.has(status)) {
+      requests.set(field, { message, status });
+    }
+  }
+
+  const items = [
+    ...(state?.state.items ?? []).map((item) =>
+      item.kind === "signature"
+        ? {
+            kind: "signature",
+            role: item.role,
+            from: "automatic",
+            at: state.sentAt,
+          }
+        : {
+            kind: item.kind,
+            text: mask(item.text),
+            from: "automatic",
+            at: state.sentAt,
+          },
+    ),
+    ...[...requests.values()].map(({ message, status }) => ({
+      kind: "request",
+      field: mask(message.request.field) || null,
+      status: status === "in_progress" ? "in_progress" : "open",
+      from: message.from,
+      at: message.sentAt,
+    })),
+  ];
+
+  const last = messages.at(-1);
+
+  return {
+    items,
+    automatic: state && { at: state.sentAt, clear: state.state.clear },
+    lastMessage: last ? { from: last.from, at: last.sentAt } : null,
+  };
+}
+
+// The client's name out of a text written about the client: each word of the name becomes "[nome]"
+function maskNames(text, names) {
+  if (!text) {
+    return text ?? null;
+  }
+
+  const words = new Set(
+    names
+      .filter(Boolean)
+      .flatMap((name) => normalize(name).split(/[^A-Z]+/))
+      .filter((word) => word.length >= 3 && !NAME_CONNECTORS.has(word)),
+  );
+
+  if (words.size === 0) {
+    return text;
+  }
+
+  return text
+    .replace(/\p{L}+/gu, (word) =>
+      words.has(normalize(word)) ? "[nome]" : word,
+    )
+    .replace(/\[nome\](?:\s+(?:(?:d[aeo]s?|e)\s+)?\[nome\])+/giu, "[nome]");
+}
+
+function normalize(text) {
+  return String(text ?? "")
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toUpperCase();
+}
+
+async function finish(readingId, error) {
+  await database.query({
+    text: "UPDATE readings SET chat_finished_at = now(), chat_error = $2 WHERE id = $1;",
+    values: [readingId, error && JSON.stringify(error)],
+  });
+}
+
+// Chats a reading was reading when the worker stopped would look unfinished forever
+async function failInterrupted() {
+  await database.query({
+    text: "UPDATE readings SET chat_finished_at = now(), chat_error = $1 WHERE chat_total IS NOT NULL AND chat_finished_at IS NULL;",
+    values: [JSON.stringify(INTERRUPTED)],
+  });
+}
+
+const pendency = {
+  statuses: STATUSES,
+  readChats,
+  readContract,
+  summarize,
+  failInterrupted,
+};
+
+export default pendency;
