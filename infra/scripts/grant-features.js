@@ -7,7 +7,7 @@ import user from "#models/user.js";
 //
 // npm run users:grant -- <username>             gives every administrator feature
 // npm run users:grant -- <username> --revoke    takes them away
-// npm run users:grant -- <username> --feature write:review_sheet [--feature ...]
+// npm run users:grant -- <username> --feature read:migration [--feature ...]
 //
 // The administrator features are in models/authorization.js (PRIVILEGED_FEATURES).
 

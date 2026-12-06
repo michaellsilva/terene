@@ -52,22 +52,20 @@ describe("npm run users:grant", () => {
 
     test("Only the one asked for, twice without repeating it", async () => {
       await orchestrator.activateUser(
-        await orchestrator.createUser({ username: "so.planilha" }),
+        await orchestrator.createUser({ username: "so.migrations" }),
       );
 
-      await grant("so.planilha", "--feature", "write:review_sheet");
+      await grant("so.migrations", "--feature", "read:migration");
       const result = await grant(
-        "so.planilha",
+        "so.migrations",
         "--feature",
-        "write:review_sheet",
+        "read:migration",
       );
 
       expect(result.code).toBe(0);
 
-      const features = await featuresOf("so.planilha");
-      expect(features.filter((f) => f === "write:review_sheet")).toHaveLength(
-        1,
-      );
+      const features = await featuresOf("so.migrations");
+      expect(features.filter((f) => f === "read:migration")).toHaveLength(1);
       expect(features).not.toContain("create:migration");
     });
 

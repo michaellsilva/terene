@@ -48,18 +48,6 @@ export class SourceError extends BaseError {
   }
 }
 
-// Google refused a call or the review spreadsheet is not as expected. Never carries spreadsheet content.
-export class SheetError extends BaseError {
-  constructor({ cause, message, action } = {}) {
-    super(message || "O Google Sheets não respondeu como esperado.", {
-      cause,
-    });
-    this.name = "SheetError";
-    this.action = action || "Tente de novo em alguns minutos.";
-    this.statusCode = 502;
-  }
-}
-
 export class ValidationError extends BaseError {
   constructor({ cause, message, action } = {}) {
     super(message || "Os dados enviados não são válidos.", { cause });

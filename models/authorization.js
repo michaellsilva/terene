@@ -24,18 +24,14 @@ const ACTIVATED_FEATURES = [
   "read:contract_refresh",
   "read:signature_sweep",
   "create:signature_sweep",
-  "read:sheet_sync",
-  "create:sheet_sync",
 ];
 
-// Given by an administrator with `npm run users:grant`: the database, other people's accounts and
-// writing in the review spreadsheet, which uses the Google account of whoever authorized it
+// Given by an administrator with `npm run users:grant`: the database and other people's accounts
 const PRIVILEGED_FEATURES = [
   "read:migration",
   "create:migration",
   "read:status:all",
   "update:user:others",
-  "write:review_sheet",
 ];
 
 const ALL_FEATURES = new Set([
