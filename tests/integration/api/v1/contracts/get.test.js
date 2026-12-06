@@ -1,0 +1,308 @@
+import orchestrator from "#tests/orchestrator.js";
+import seed from "#tests/seed.js";
+
+beforeAll(async () => {
+  await orchestrator.waitForAllServices();
+  await orchestrator.clearDatabase();
+  await orchestrator.runPendingMigrations();
+});
+
+async function get(query = {}) {
+  return fetch(
+    `http://localhost:3000/api/v1/contracts?${new URLSearchParams(query)}`,
+  );
+}
+
+async function getList(query) {
+  const response = await get(query);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  return response.json();
+}
+
+const codes = (body) => body.contracts.map((contract) => contract.source_code);
+
+// What a reading saw in the chat of contract 5
+const PENDENCY = {
+  items: [
+    {
+      kind: "missing",
+      text: "Proof of address",
+      from: "automatic",
+      at: "2026-12-01T14:00:00.000Z",
+    },
+    {
+      kind: "signature",
+      role: "buyer",
+      from: "automatic",
+      at: "2026-12-01T14:00:00.000Z",
+    },
+    {
+      kind: "request",
+      field: "Address › Postal code",
+      status: "in_progress",
+      from: "admin",
+      at: "2026-12-01T15:00:00.000Z",
+    },
+  ],
+  automatic: { at: "2026-12-01T14:00:00.000Z", clear: false },
+  last_message: { from: "broker", at: "2026-12-01T15:10:00.000Z" },
+};
+
+describe("GET /api/v1/contracts", () => {
+  describe("Anonymous user", () => {
+    test("With no finished reading", async () => {
+      const body = await getList();
+
+      expect(body).toEqual({
+        latestReading: null,
+        latestSweep: null,
+        latestDoneSweep: null,
+        developments: [],
+        development: null,
+        status: "approved",
+        signature: "pending",
+        status_counts: {},
+        signature_counts: {
+          pending: 0,
+          broker: 0,
+          buyer: 0,
+          company: 0,
+          signed: 0,
+          unchecked: 0,
+          all: 0,
+        },
+        contracts: [],
+      });
+    });
+
+    describe("With the contracts of a reading", () => {
+      let readingId;
+
+      beforeAll(async () => {
+        readingId = await seed.insertDoneReading({
+          at: "2026-12-01T16:00:00Z",
+        });
+        await seed.insertContracts(readingId, [
+          [
+            1,
+            "Residencial Alfa",
+            "QD 10 LT 1",
+            "Ana Corretora",
+            "Bia Atendente",
+            "approved",
+            "missing_broker",
+          ],
+          [
+            2,
+            "Residencial Alfa",
+            "QD 9 LT 12",
+            "Caio Corretor",
+            "Bia Atendente",
+            "approved",
+            "company_only",
+          ],
+          [
+            3,
+            "Residencial Alfa",
+            "QD 9 LT 2",
+            "Ana Corretora",
+            null,
+            "approved",
+            "not_sent",
+          ],
+          [
+            4,
+            "Residencial Alfa",
+            "CASA 7",
+            "Ana Corretora",
+            "Bia Atendente",
+            "approved",
+            "missing_buyer",
+          ],
+          [
+            5,
+            "Residencial Alfa",
+            "QD 1 LT 1",
+            "Caio Corretor",
+            "Bia Atendente",
+            "pending",
+            null,
+            PENDENCY,
+          ],
+          [
+            6,
+            "Jardim Beta",
+            "QD 2 LT 3",
+            "Dani Corretora",
+            "Edu Atendente",
+            "approved",
+            "missing_both",
+          ],
+          [
+            7,
+            "Residencial Alfa",
+            "QD 1 LT 2",
+            "Caio Corretor",
+            "Bia Atendente",
+            "cancelled",
+            null,
+          ],
+          [
+            8,
+            "Residencial Alfa",
+            "QD 3 LT 4",
+            null,
+            "Bia Atendente",
+            "approved",
+            null,
+          ],
+        ]);
+      });
+
+      test("Lists the approved contracts that lack the broker's or the buyer's signature", async () => {
+        const body = await getList();
+
+        expect(body.latestReading).toEqual({
+          id: readingId,
+          finished_at: "2026-12-01T16:00:00.000Z",
+          chat_total: null,
+          chat_read: 0,
+          chat_failed: 0,
+          chat_finished_at: null,
+          chat_error: null,
+        });
+        expect(body.developments).toEqual([
+          { name: "Jardim Beta", total: 1 },
+          { name: "Residencial Alfa", total: 6 },
+        ]);
+        expect(body).toMatchObject({
+          development: null,
+          status: "approved",
+          signature: "pending",
+          status_counts: { approved: 6, pending: 1 },
+          signature_counts: {
+            pending: 4,
+            broker: 3,
+            buyer: 3,
+            company: 1,
+            signed: 0,
+            unchecked: 1,
+            all: 6,
+          },
+        });
+        // By development, then block and lot as numbers, and a unit out of the pattern last
+        expect(codes(body)).toEqual([6, 3, 1, 4]);
+        expect(body.contracts[1]).toEqual({
+          source_code: 3,
+          development: "Residencial Alfa",
+          identifier: "QD 9 LT 2",
+          block: "9",
+          lot: "2",
+          broker: "Ana Corretora",
+          reviewer: null,
+          status: "approved",
+          sent_at: "2026-12-01T13:00:00.000Z",
+          refreshed_at: null,
+          signature: {
+            state: "not_sent",
+            error: null,
+            checked_at: "2026-12-01T15:30:00.000Z",
+          },
+          pendency: null,
+        });
+        expect(body.contracts[3]).toMatchObject({
+          identifier: "CASA 7",
+          block: null,
+          lot: null,
+        });
+        expect(JSON.stringify(body)).not.toContain("Cliente Secreto");
+        expect(JSON.stringify(body)).not.toContain("vendedor.teste");
+      });
+
+      test("Filters by development and by signature", async () => {
+        const body = await getList({
+          development: "Residencial Alfa",
+          signature: "company",
+        });
+
+        expect(body).toMatchObject({
+          development: "Residencial Alfa",
+          signature: "company",
+          status_counts: { approved: 5, pending: 1 },
+        });
+        expect(body.signature_counts.all).toBe(5);
+        expect(codes(body)).toEqual([2]);
+
+        expect(codes(await getList({ signature: "unchecked" }))).toEqual([8]);
+        expect(codes(await getList({ signature: "all" }))).toEqual([
+          6, 8, 3, 2, 1, 4,
+        ]);
+      });
+
+      test("Lists the contracts with a pendência with what their chat says", async () => {
+        const body = await getList({ status: "pending" });
+
+        // A contract with a pendência may also wait for a signature, so every filter applies
+        expect(body).toMatchObject({
+          status: "pending",
+          signature: "all",
+          signature_counts: {
+            pending: 0,
+            broker: 0,
+            buyer: 0,
+            company: 0,
+            signed: 0,
+            unchecked: 1,
+            all: 1,
+          },
+        });
+        expect(body.contracts).toEqual([
+          expect.objectContaining({
+            source_code: 5,
+            signature: { state: "unchecked", error: null, checked_at: null },
+            pendency: {
+              ...PENDENCY,
+              read_at: "2026-12-01T16:00:00.000Z",
+              error: null,
+              checked_at: "2026-12-01T16:00:00.000Z",
+            },
+          }),
+        ]);
+      });
+
+      test("With a development that is not in the reading", async () => {
+        const body = await getList({ development: "Vila Gama" });
+
+        expect(body.development).toBeNull();
+        expect(codes(body)).toEqual([6, 3, 1, 4]);
+      });
+
+      test("With an unknown status", async () => {
+        const response = await get({ status: "cancelled" });
+        expect(response.status).toBe(400);
+
+        expect(await response.json()).toEqual({
+          name: "ValidationError",
+          message:
+            'Status desconhecido: use "approved", "approved_by_broker", "approved_with_pending", "pending", "corrected", "in_review", "reviewed_awaiting_broker", "awaiting", "unknown".',
+          action: "Confira os dados enviados e tente de novo.",
+          status_code: 400,
+        });
+      });
+
+      test("With an unknown signature filter", async () => {
+        const response = await get({ signature: "maybe" });
+        expect(response.status).toBe(400);
+
+        expect(await response.json()).toEqual({
+          name: "ValidationError",
+          message:
+            'Filtro de assinatura desconhecido: use "pending", "broker", "buyer", "company", "signed", "unchecked", "all".',
+          action: "Confira os dados enviados e tente de novo.",
+          status_code: 400,
+        });
+      });
+    });
+  });
+});

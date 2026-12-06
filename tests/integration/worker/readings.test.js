@@ -83,6 +83,12 @@ describe("Worker process", () => {
           created_at: reading.created_at,
           started_at: reading.started_at,
           finished_at: reading.finished_at,
+          // The chats of the contracts with a pendência: 2 and 3
+          chat_total: 2,
+          chat_read: 2,
+          chat_failed: 0,
+          chat_finished_at: reading.chat_finished_at,
+          chat_error: null,
         });
         expect(Date.parse(reading.started_at)).toBeGreaterThanOrEqual(
           Date.parse(reading.created_at),
@@ -111,6 +117,7 @@ describe("Worker process", () => {
           first_seen_at: contracts[3].first_seen_at,
           last_seen_at: contracts[3].last_seen_at,
           last_reading_id: reading.id,
+          refreshed_at: null,
         });
         expect(contracts.map((contract) => contract.status)).toEqual([
           "approved",
@@ -124,12 +131,17 @@ describe("Worker process", () => {
 
         expect(source.state.signIns).toBe(1);
         expect(source.state.listBodies.slice(0, 3)).toEqual([
-          { range: "year", city: "10", page: 1, size: 2 },
-          { range: "year", city: "10", page: 2, size: 2 },
-          { range: "year", city: "10", page: 3, size: 2 },
+          { range: "year", city: "10", text: "", page: 1, size: 2 },
+          { range: "year", city: "10", text: "", page: 2, size: 2 },
+          { range: "year", city: "10", text: "", page: 3, size: 2 },
         ]);
         expect(new Set(source.state.requests)).toEqual(
-          new Set(["POST /sign-in", "POST /contracts"]),
+          new Set([
+            "POST /sign-in",
+            "POST /contracts",
+            "GET /chat?module=1&key=2&size=500",
+            "GET /chat?module=1&key=3&size=500",
+          ]),
         );
       });
     });

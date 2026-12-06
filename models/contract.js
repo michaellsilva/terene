@@ -1,0 +1,255 @@
+import database from "#infra/database.js";
+import { ValidationError } from "#infra/errors.js";
+import contractStatus from "#models/contract-status.js";
+import pendency from "#models/pendency.js";
+import signatureStatus from "#models/signature-status.js";
+import signature from "#models/signature.js";
+
+// The contracts of the latest reading, one status at a time, with what the team needs to find and chase
+// each one: block and lot, broker and attendant. The client's name and every other personal field stay
+// out of the list. Approved contracts also carry where their signatures stand, and contracts with a
+// pendência what their chat says is still open.
+const SIGNED_STATUSES = new Set(
+  contractStatus.list
+    .filter((status) => status.withSignature)
+    .map((status) => status.id),
+);
+// The approved list opens on the contracts still lacking a signature; the others on all of them
+const DEFAULT_STATUS = "approved";
+const ALL_SIGNATURES = "all";
+// "QD 032 LT 008", as the external system writes the unit
+const UNIT = /^QD\s*(\S+)\s+LT\s*(\S+)$/i;
+
+const LATEST_CONTRACTS = `
+  SELECT
+    contracts.source_code, contracts.development, contracts.identifier, contracts.broker,
+    contracts.reviewer, contracts.status, contracts.sent_at, contracts.refreshed_at,
+    contract_signatures.state AS signature_state, contract_signatures.error AS signature_error,
+    contract_signatures.checked_at AS signature_checked_at,
+    contract_pendencies.items AS pendency_items, contract_pendencies.automatic AS pendency_automatic,
+    contract_pendencies.last_message AS pendency_last_message,
+    contract_pendencies.read_at AS pendency_read_at, contract_pendencies.error AS pendency_error,
+    contract_pendencies.checked_at AS pendency_checked_at
+  FROM contracts
+  LEFT JOIN contract_signatures ON contract_signatures.contract_id = contracts.id
+  LEFT JOIN contract_pendencies ON contract_pendencies.contract_id = contracts.id
+  WHERE contracts.last_reading_id = $1 AND contracts.status <> 'cancelled';
+`;
+
+const PENDING_SIGNATURES = `
+  SELECT contracts.development, count(*)::integer AS count
+  FROM contracts
+  JOIN contract_signatures ON contract_signatures.contract_id = contracts.id
+  WHERE contracts.last_reading_id = $1
+    AND contracts.status = $2
+    AND contract_signatures.state = ANY($3::text[])
+  GROUP BY contracts.development;
+`;
+
+const collator = new Intl.Collator("pt-BR", {
+  sensitivity: "base",
+  numeric: true,
+});
+
+async function listLatest({
+  development = null,
+  status = DEFAULT_STATUS,
+  signature: signatureFilter = null,
+} = {}) {
+  const selectedStatus = contractStatus.list.find(
+    (candidate) => candidate.id === status && !candidate.outOfTotals,
+  );
+
+  if (!selectedStatus) {
+    throw new ValidationError({
+      message: `Status desconhecido: use ${listIds(contractStatus.list.filter((candidate) => !candidate.outOfTotals))}.`,
+    });
+  }
+
+  const withSignatures = SIGNED_STATUSES.has(selectedStatus.id);
+  const selectedFilter = withSignatures
+    ? signatureStatus.findFilter(
+        signatureFilter ??
+          (selectedStatus.id === DEFAULT_STATUS
+            ? signatureStatus.defaultFilter
+            : ALL_SIGNATURES),
+      )
+    : null;
+
+  if (withSignatures && !selectedFilter) {
+    throw new ValidationError({
+      message: `Filtro de assinatura desconhecido: use ${listIds(signatureStatus.filters)}.`,
+    });
+  }
+
+  const [reading, sweeps] = await Promise.all([
+    findLatestReading(),
+    signature.findLatest(),
+  ]);
+  const contracts = reading
+    ? (
+        await database.query({ text: LATEST_CONTRACTS, values: [reading.id] })
+      ).rows.map(toContract)
+    : [];
+
+  const developments = summarizeDevelopments(contracts);
+  const chosen = developments.some(({ name }) => name === development)
+    ? development
+    : null;
+  const scope = chosen
+    ? contracts.filter((contract) => contract.development === chosen)
+    : contracts;
+  const inStatus = scope.filter(
+    (contract) => contract.status === selectedStatus.id,
+  );
+  const shown = selectedFilter
+    ? inStatus.filter((contract) =>
+        selectedFilter.states.includes(contract.signature.state),
+      )
+    : inStatus;
+
+  return {
+    latestReading: reading && {
+      id: reading.id,
+      finished_at: reading.finished_at.toISOString(),
+      chat_total: reading.chat_total,
+      chat_read: reading.chat_read,
+      chat_failed: reading.chat_failed,
+      chat_finished_at: reading.chat_finished_at?.toISOString() ?? null,
+      chat_error: reading.chat_error,
+    },
+    latestSweep: sweeps.latest,
+    latestDoneSweep: sweeps.latestDone,
+    developments,
+    development: chosen,
+    status: selectedStatus.id,
+    signature: selectedFilter?.id ?? null,
+    status_counts: countBy(scope, (contract) => contract.status),
+    signature_counts: selectedFilter
+      ? Object.fromEntries(
+          signatureStatus.filters.map(({ id, states }) => [
+            id,
+            inStatus.filter((contract) =>
+              states.includes(contract.signature.state),
+            ).length,
+          ]),
+        )
+      : null,
+    contracts: shown.sort(byUnit),
+  };
+}
+
+// Approved contracts lacking the broker's or the buyer's signature, per development, for the home page.
+// Empty until a sweep looked at the signatures.
+async function countPendingSignatures(readingId) {
+  const result = await database.query({
+    text: PENDING_SIGNATURES,
+    values: [
+      readingId,
+      DEFAULT_STATUS,
+      signatureStatus.findFilter(signatureStatus.defaultFilter).states,
+    ],
+  });
+
+  return Object.fromEntries(
+    result.rows.map(({ development, count }) => [development, count]),
+  );
+}
+
+function toContract(row) {
+  const unit = UNIT.exec(row.identifier);
+  const withSignatures = SIGNED_STATUSES.has(row.status);
+
+  return {
+    source_code: Number(row.source_code),
+    development: row.development,
+    identifier: row.identifier,
+    block: unit?.[1] ?? null,
+    lot: unit?.[2] ?? null,
+    broker: row.broker,
+    reviewer: row.reviewer,
+    status: row.status,
+    sent_at: row.sent_at.toISOString(),
+    // Set when the row came from the refresh button after the reading
+    refreshed_at: row.refreshed_at?.toISOString() ?? null,
+    signature: withSignatures
+      ? {
+          state: row.signature_state ?? "unchecked",
+          error: row.signature_error,
+          checked_at: row.signature_checked_at?.toISOString() ?? null,
+        }
+      : null,
+    // Items null: the chat was never read
+    pendency: pendency.statuses.includes(row.status)
+      ? {
+          items: row.pendency_items,
+          automatic: row.pendency_automatic,
+          last_message: row.pendency_last_message,
+          read_at: row.pendency_read_at?.toISOString() ?? null,
+          error: row.pendency_error,
+          checked_at: row.pendency_checked_at?.toISOString() ?? null,
+        }
+      : null,
+  };
+}
+
+function summarizeDevelopments(contracts) {
+  const developments = new Map();
+
+  for (const contract of contracts) {
+    const development = developments.get(contract.development) ?? {
+      name: contract.development,
+      total: 0,
+    };
+    development.total++;
+    developments.set(contract.development, development);
+  }
+
+  return [...developments.values()].sort((first, second) =>
+    collator.compare(first.name, second.name),
+  );
+}
+
+function countBy(items, keyOf) {
+  const counts = {};
+
+  for (const item of items) {
+    const key = keyOf(item);
+    counts[key] = (counts[key] ?? 0) + 1;
+  }
+
+  return counts;
+}
+
+// By development, then block and lot as numbers ("QD 9" before "QD 10"); units out of the pattern last
+function byUnit(first, second) {
+  return (
+    collator.compare(first.development, second.development) ||
+    Number(first.block === null) - Number(second.block === null) ||
+    collator.compare(first.block ?? "", second.block ?? "") ||
+    collator.compare(first.lot ?? "", second.lot ?? "") ||
+    collator.compare(first.identifier, second.identifier)
+  );
+}
+
+function listIds(items) {
+  return items.map(({ id }) => `"${id}"`).join(", ");
+}
+
+async function findLatestReading() {
+  const result = await database.query(
+    `
+      SELECT id, finished_at, chat_total, chat_read, chat_failed, chat_finished_at, chat_error
+      FROM readings WHERE status = 'done' ORDER BY finished_at DESC LIMIT 1;
+    `,
+  );
+
+  return result.rows[0] ?? null;
+}
+
+const contract = {
+  listLatest,
+  countPendingSignatures,
+};
+
+export default contract;

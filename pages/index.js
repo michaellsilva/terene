@@ -1,36 +1,32 @@
 import Head from "next/head";
 import { useRouter } from "next/router";
+import Link from "next/link";
 import { useEffect, useState } from "react";
+import { formatInteger, formatMoment } from "#components/format.js";
+import { AlertIcon, Notice } from "#components/notice.js";
 import { ServiceError } from "#infra/errors.js";
+import contract from "#models/contract.js";
 import contractStatus from "#models/contract-status.js";
 import reading from "#models/reading.js";
 import styles from "../styles/home.module.css";
+import layout from "../styles/layout.module.css";
 
-// The reviews happen in Brasília, so the screens show its time
-const DISPLAY_TIME_ZONE = "America/Sao_Paulo";
 const POLL_INTERVAL_MS = 1_000;
 // A reading still queued after this long means the worker is probably off
 const QUEUE_HINT_MS = 10_000;
 
-const integerFormat = new Intl.NumberFormat("pt-BR");
 const percentFormat = new Intl.NumberFormat("pt-BR", {
   style: "percent",
   minimumFractionDigits: 1,
   maximumFractionDigits: 1,
 });
-const momentFormat = new Intl.DateTimeFormat("pt-BR", {
-  timeZone: DISPLAY_TIME_ZONE,
-  day: "2-digit",
-  month: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-});
-
 export async function getServerSideProps() {
   try {
     const summary = await reading.getSummary();
-    return { props: { summary, databaseError: null } };
+    const pendingSignatures = summary.latestDone
+      ? await contract.countPendingSignatures(summary.latestDone.id)
+      : {};
+    return { props: { summary, pendingSignatures, databaseError: null } };
   } catch (error) {
     if (!(error instanceof ServiceError)) {
       throw error;
@@ -39,13 +35,14 @@ export async function getServerSideProps() {
     return {
       props: {
         summary: null,
+        pendingSignatures: {},
         databaseError: { message: error.message, action: error.action },
       },
     };
   }
 }
 
-export default function Home({ summary, databaseError }) {
+export default function Home({ summary, pendingSignatures, databaseError }) {
   const router = useRouter();
   const [activeReading, setActiveReading] = useState(() =>
     isRunning(summary?.latest) ? summary.latest : null,
@@ -139,17 +136,20 @@ export default function Home({ summary, databaseError }) {
       <Head>
         <title>Terene · Conferência de contratos</title>
       </Head>
-      <main className={styles.page}>
-        <header className={styles.header}>
+      <main className={layout.page}>
+        <header className={layout.header}>
           <div>
-            <h1 className={styles.title}>Conferência de contratos</h1>
-            <p className={styles.position}>
+            <h1 className={layout.title}>Conferência de contratos</h1>
+            <p className={layout.position}>
               {describePosition(latestDone, developments)}
+            </p>
+            <p className={layout.links}>
+              <Link href="/planilha">Planilha da 2ª conferência</Link>
             </p>
           </div>
           <button
             type="button"
-            className={styles.button}
+            className={layout.button}
             onClick={startReading}
             disabled={busy}
           >
@@ -187,12 +187,13 @@ export default function Home({ summary, databaseError }) {
               <DevelopmentCard
                 key={development.name}
                 development={development}
+                pendingSignatures={pendingSignatures[development.name] ?? 0}
               />
             ))}
           </section>
         ) : (
           !databaseError && (
-            <div className={styles.empty}>
+            <div className={layout.empty}>
               <p>
                 {latestDone
                   ? "A última leitura não trouxe contratos."
@@ -248,41 +249,7 @@ function LatestOutcome({ latest, hasData }) {
   return null;
 }
 
-function Notice({ tone, children }) {
-  return (
-    <div
-      className={`${styles.notice} ${styles[tone]}`}
-      role={tone === "critical" ? "alert" : "status"}
-    >
-      {tone === "info" ? (
-        <span className={styles.spinner} aria-hidden="true" />
-      ) : (
-        <AlertIcon tone={tone} className={styles.icon} />
-      )}
-      <p>{children}</p>
-    </div>
-  );
-}
-
-function AlertIcon({ tone, className }) {
-  const fill = tone === "critical" ? "#dc3c3d" : "#fbb315";
-  const ink = tone === "critical" ? "#ffffff" : "#0b0b0b";
-
-  return (
-    <svg
-      className={className}
-      viewBox="0 0 20 20"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <circle cx="10" cy="10" r="9" fill={fill} />
-      <rect x="9" y="4.5" width="2" height="7" rx="1" fill={ink} />
-      <circle cx="10" cy="14.5" r="1.25" fill={ink} />
-    </svg>
-  );
-}
-
-function DevelopmentCard({ development }) {
+function DevelopmentCard({ development, pendingSignatures }) {
   const [highlight, setHighlight] = useState(null);
   const counts = new Map(
     development.statuses.map(({ status, count }) => [status, count]),
@@ -299,7 +266,7 @@ function DevelopmentCard({ development }) {
       <header className={styles.cardHeader}>
         <h2 className={styles.cardTitle}>{development.name}</h2>
         <p className={styles.cardTotal}>
-          <strong>{integerFormat.format(development.total)}</strong>
+          <strong>{formatInteger(development.total)}</strong>
           {development.total === 1 ? " contrato" : " contratos"}
         </p>
       </header>
@@ -312,7 +279,7 @@ function DevelopmentCard({ development }) {
       />
 
       <table className={styles.table}>
-        <caption className={styles.visuallyHidden}>
+        <caption className={layout.visuallyHidden}>
           {`Contratos de ${development.name} por status`}
         </caption>
         <thead>
@@ -349,14 +316,17 @@ function DevelopmentCard({ development }) {
                   style={{ backgroundColor: row.color }}
                   aria-hidden="true"
                 />
-                {row.label}
+                <Link
+                  href={contractsHref(development.name, row.id)}
+                  className={styles.statusLink}
+                >
+                  {row.label}
+                </Link>
                 {row.id === "unknown" && (
                   <AlertIcon tone="critical" className={styles.rowIcon} />
                 )}
               </th>
-              <td className={styles.numeric}>
-                {integerFormat.format(row.count)}
-              </td>
+              <td className={styles.numeric}>{formatInteger(row.count)}</td>
               <td className={styles.numeric}>
                 {formatShare(row.count, development.total)}
               </td>
@@ -365,11 +335,25 @@ function DevelopmentCard({ development }) {
         </tbody>
       </table>
 
+      {pendingSignatures > 0 && (
+        <p className={styles.signatureNote}>
+          <AlertIcon tone="warning" className={styles.noteIcon} />
+          <Link
+            href={contractsHref(development.name, "approved", "pending")}
+            className={styles.statusLink}
+          >
+            {pendingSignatures === 1
+              ? "1 aprovado sem a assinatura do corretor ou do comprador"
+              : `${formatInteger(pendingSignatures)} aprovados sem a assinatura do corretor ou do comprador`}
+          </Link>
+        </p>
+      )}
+
       {development.cancelled > 0 && (
         <p className={styles.note}>
           {development.cancelled === 1
             ? "1 contrato cancelado fica fora do total."
-            : `${integerFormat.format(development.cancelled)} contratos cancelados ficam fora do total.`}
+            : `${formatInteger(development.cancelled)} contratos cancelados ficam fora do total.`}
         </p>
       )}
     </article>
@@ -425,7 +409,7 @@ function StatusBar({ rows, total, highlight, onHighlight }) {
             left: `clamp(96px, ${(tooltip.center * 100).toFixed(2)}%, calc(100% - 96px))`,
           }}
         >
-          <strong>{integerFormat.format(tooltip.count)}</strong>
+          <strong>{formatInteger(tooltip.count)}</strong>
           <span>{`${tooltip.label} · ${formatShare(tooltip.count, total)}`}</span>
         </div>
       )}
@@ -448,20 +432,20 @@ function describePosition(latestDone, developments) {
     return `${moment} · nenhum contrato na lista`;
   }
 
-  const contracts = `${integerFormat.format(total)} ${total === 1 ? "contrato" : "contratos"}`;
+  const contracts = `${formatInteger(total)} ${total === 1 ? "contrato" : "contratos"}`;
   const places = `${developments.length} ${developments.length === 1 ? "empreendimento" : "empreendimentos"}`;
 
   return `${moment} · ${contracts} em ${places}`;
 }
 
-function formatMoment(iso) {
-  const parts = Object.fromEntries(
-    momentFormat
-      .formatToParts(new Date(iso))
-      .map(({ type, value }) => [type, value]),
-  );
+function contractsHref(development, status, signature) {
+  const query = new URLSearchParams({ empreendimento: development, status });
 
-  return `${parts.day}/${parts.month} às ${parts.hour}h${parts.minute}`;
+  if (signature) {
+    query.set("assinatura", signature);
+  }
+
+  return `/contratos?${query}`;
 }
 
 function formatShare(count, total) {

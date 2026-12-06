@@ -1,0 +1,379 @@
+/* Rows of links that filter the list: development, status and signature */
+.filters {
+  margin: 0 0 16px;
+}
+
+.chipRow {
+  display: flex;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin: 0 0 10px;
+}
+
+.chipLabel {
+  flex: none;
+  width: 104px;
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.chip:hover {
+  background: #f3f3f3;
+}
+
+.chip:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.chip[aria-current="page"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #ffffff;
+}
+
+.chipCount {
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.chip[aria-current="page"] .chipCount {
+  color: #d9d9d9;
+}
+
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+/* A dark dot on the dark selected chip gets a light ring */
+.chip[aria-current="page"] .dot {
+  box-shadow: 0 0 0 1.5px #ffffff;
+}
+
+/* The signature panel of the approved contracts */
+.signatures {
+  margin: 0 0 16px;
+  padding: 16px 20px 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.signaturesHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin: 0 0 12px;
+}
+
+.signaturesTitle {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.signaturesNote {
+  margin: 2px 0 0;
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+
+/* The list itself */
+.list {
+  padding: 16px 20px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.listTitle {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.listCount {
+  color: var(--ink-secondary);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+
+.listEmpty {
+  margin: 0;
+  padding: 12px 0;
+  border-top: 1px solid var(--gridline);
+  color: var(--ink-secondary);
+  font-size: 14px;
+}
+
+.tableScroll {
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.table th,
+.table td {
+  padding: 7px 12px 7px 0;
+  border-top: 1px solid var(--gridline);
+  font-weight: 400;
+  text-align: left;
+  vertical-align: top;
+}
+
+.table thead th {
+  padding-bottom: 4px;
+  border-top: 0;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.table tbody tr:hover {
+  background: #fafafa;
+}
+
+/* Block and lot read like numbers, lined up */
+.unit {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.checked {
+  display: block;
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+
+.checkError {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  margin-top: 2px;
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+
+.checkErrorIcon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 1px;
+}
+
+/* What the chat says is still open */
+.pendencyColumn {
+  min-width: 260px;
+}
+
+.pendencies {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pendencies li + li {
+  margin-top: 2px;
+}
+
+.pendencyLabel {
+  font-weight: 600;
+}
+
+.more {
+  display: inline;
+  color: var(--ink-secondary);
+}
+
+.more summary {
+  display: inline;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.more summary::-webkit-details-marker {
+  display: none;
+}
+
+.more summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.pendencyDetails {
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+
+.muted {
+  color: var(--ink-secondary);
+}
+
+/* Reads one contract again */
+.refreshCell {
+  width: 46px;
+}
+
+.refreshButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.refreshButton:hover:not(:disabled) {
+  background: #f3f3f3;
+}
+
+.refreshButton:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.refreshButton:disabled {
+  color: var(--ink-secondary);
+  cursor: progress;
+}
+
+.refreshIcon,
+.refreshIconBusy,
+.checkIcon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.refreshIconBusy {
+  animation: spin 0.9s linear infinite;
+}
+
+/* Refreshed: a check mark, which gives way to the refresh icon under the pointer */
+.checkIcon {
+  color: #0b4a38;
+}
+
+.done .refreshIcon {
+  display: none;
+}
+
+.done:hover .refreshIcon,
+.done:focus-visible .refreshIcon {
+  display: block;
+}
+
+.done:hover .checkIcon,
+.done:focus-visible .checkIcon {
+  display: none;
+}
+
+.checkIconPop {
+  animation: pop 0.4s ease-out;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(0.3) rotate(-90deg);
+  }
+
+  60% {
+    opacity: 1;
+    transform: scale(1.2);
+  }
+
+  to {
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .refreshIconBusy,
+  .checkIconPop {
+    animation: none;
+  }
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .chipRow {
+    flex-direction: column;
+  }
+
+  .chipLabel {
+    width: auto;
+  }
+
+  .signatures,
+  .list {
+    padding-right: 12px;
+    padding-left: 12px;
+  }
+}

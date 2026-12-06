@@ -1,0 +1,50 @@
+import database from "#infra/database.js";
+import orchestrator from "#tests/orchestrator.js";
+
+beforeAll(async () => {
+  await orchestrator.waitForAllServices();
+  await orchestrator.clearDatabase();
+  await orchestrator.runPendingMigrations();
+});
+
+describe("GET /api/v1/signature-sweeps", () => {
+  describe("Anonymous user", () => {
+    test("With no sweeps yet", async () => {
+      const response = await fetch(
+        "http://localhost:3000/api/v1/signature-sweeps",
+      );
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+
+      const responseBody = await response.json();
+
+      expect(responseBody).toEqual([]);
+    });
+
+    test("Lists the sweeps from the newest", async () => {
+      await database.query(`
+        INSERT INTO signature_sweeps (status, created_at, finished_at, checked_count)
+        VALUES
+          ('done', now() - interval '2 hours', now() - interval '1 hour', 10),
+          ('failed', now() - interval '30 minutes', now() - interval '20 minutes', 3);
+      `);
+
+      const response = await fetch(
+        "http://localhost:3000/api/v1/signature-sweeps",
+      );
+      expect(response.status).toBe(200);
+
+      const responseBody = await response.json();
+
+      expect(
+        responseBody.map(({ status, checked_count }) => [
+          status,
+          checked_count,
+        ]),
+      ).toEqual([
+        ["failed", 3],
+        ["done", 10],
+      ]);
+    });
+  });
+});

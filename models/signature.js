@@ -1,0 +1,621 @@
+import { setTimeout as sleep } from "node:timers/promises";
+import database from "#infra/database.js";
+import {
+  InternalServerError,
+  NotFoundError,
+  ServiceError,
+  SourceError,
+  ValidationError,
+} from "#infra/errors.js";
+import queue from "#infra/queue.js";
+import source from "#infra/source.js";
+import contractStatus from "#models/contract-status.js";
+
+// The team approves a contract only after the broker and the buyer signed it, so the sweep looks at the
+// approved ones, and at the ones with a pendência, which may go out for signing before it is solved
+// (the statuses "withSignature"). The list of signature requests says, for every contract at once, which request is the
+// latest and whether it finished; only the detail of an open request says who signed it, one request
+// at a time, so the sweep reads the details of the open requests that may still lack the broker or the
+// buyer. A signature never comes undone, so a request where both signed is not read again.
+const CHECKED_STATUSES = contractStatus.list
+  .filter((status) => status.withSignature)
+  .map((status) => status.id);
+// The external system answered with errors at three details at a time
+const LANES = 2;
+// After a refusal the pause between two details in the same lane grows with each refusal in a row
+const MAX_BACKOFF_MS = 30_000;
+const MAX_FAILURES_IN_A_ROW = 8;
+const RECENT_LIMIT = 20;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// States read from a request's detail: while the request is the same, a refused detail keeps them
+const DETAIL_STATES = new Set([
+  "missing_both",
+  "missing_broker",
+  "missing_buyer",
+  "company_only",
+]);
+
+const PUBLIC_COLUMNS = `
+  id, status, reading_id, reading_finished_at, contract_count, listed_count, target_count,
+  checked_count, failed_count, unknown_signers, error, created_at, started_at, finished_at
+`;
+
+const LATEST_READING =
+  "SELECT id, finished_at FROM readings WHERE status = 'done' ORDER BY finished_at DESC LIMIT 1;";
+
+const APPROVED_CONTRACTS = `
+  SELECT
+    contracts.id, contracts.source_code, contracts.broker,
+    contract_signatures.state, contract_signatures.request_code,
+    contract_signatures.broker AS broker_side, contract_signatures.buyer AS buyer_side,
+    contract_signatures.company AS company_side, contract_signatures.checked_at
+  FROM contracts
+  LEFT JOIN contract_signatures ON contract_signatures.contract_id = contracts.id
+  WHERE contracts.last_reading_id = $1 AND contracts.status = ANY($2::text[]);
+`;
+
+const SAVE_STATE = `
+  INSERT INTO contract_signatures (
+    contract_id, state, request_code, broker, buyer, company, error, checked_at, sweep_id
+  )
+  SELECT contract_id, state, request_code, broker, buyer, company, NULL, now(), $2::uuid
+  FROM jsonb_to_recordset($1::jsonb) AS saved (
+    contract_id uuid,
+    state text,
+    request_code bigint,
+    broker text,
+    buyer text,
+    company text
+  )
+  ON CONFLICT (contract_id) DO UPDATE SET
+    state = EXCLUDED.state,
+    request_code = EXCLUDED.request_code,
+    broker = EXCLUDED.broker,
+    buyer = EXCLUDED.buyer,
+    company = EXCLUDED.company,
+    error = NULL,
+    checked_at = EXCLUDED.checked_at,
+    sweep_id = EXCLUDED.sweep_id
+`;
+
+// Creates a sweep and hands it to the worker, or returns the one already queued or running
+async function request() {
+  if (!(await findLatestReading())) {
+    throw noReading();
+  }
+
+  // Between the insert and the select the active sweep can finish, so it tries again
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const inserted = await database.query(
+      `INSERT INTO signature_sweeps DEFAULT VALUES ON CONFLICT DO NOTHING RETURNING ${PUBLIC_COLUMNS};`,
+    );
+
+    if (inserted.rowCount === 1) {
+      const [sweep] = inserted.rows;
+
+      try {
+        await queue.send(queue.names.signatureSweeps, { sweepId: sweep.id });
+      } catch (error) {
+        await recordFailure(sweep.id, error);
+        throw error;
+      }
+
+      return { sweep: serialize(sweep), created: true };
+    }
+
+    const active = await database.query(
+      `SELECT ${PUBLIC_COLUMNS} FROM signature_sweeps WHERE status IN ('queued', 'running') LIMIT 1;`,
+    );
+
+    if (active.rowCount === 1) {
+      return { sweep: serialize(active.rows[0]), created: false };
+    }
+  }
+
+  throw new ServiceError({
+    message: "Não deu para pôr a verificação das assinaturas na fila.",
+  });
+}
+
+async function findRecent() {
+  const result = await database.query(
+    `SELECT ${PUBLIC_COLUMNS} FROM signature_sweeps ORDER BY created_at DESC LIMIT ${RECENT_LIMIT};`,
+  );
+
+  return result.rows.map(serialize);
+}
+
+async function findById(id) {
+  const notFound = new NotFoundError({
+    message: "Verificação de assinaturas não encontrada.",
+    action: "Verifique se o id da verificação está certo.",
+  });
+
+  if (!UUID.test(String(id))) {
+    throw notFound;
+  }
+
+  const result = await database.query({
+    text: `SELECT ${PUBLIC_COLUMNS} FROM signature_sweeps WHERE id = $1;`,
+    values: [id],
+  });
+
+  if (result.rowCount === 0) {
+    throw notFound;
+  }
+
+  return serialize(result.rows[0]);
+}
+
+// The latest sweep, whatever its status, and the latest one that finished well
+async function findLatest() {
+  const [latest, latestDone] = await Promise.all([
+    database.query(
+      `SELECT ${PUBLIC_COLUMNS} FROM signature_sweeps ORDER BY created_at DESC LIMIT 1;`,
+    ),
+    database.query(
+      `SELECT ${PUBLIC_COLUMNS} FROM signature_sweeps WHERE status = 'done' ORDER BY finished_at DESC LIMIT 1;`,
+    ),
+  ]);
+  const first = (result) => (result.rows[0] ? serialize(result.rows[0]) : null);
+
+  return { latest: first(latest), latestDone: first(latestDone) };
+}
+
+// Run by the worker for each sweep in the queue. The signal stops it between two requests when the
+// worker shuts down; whatever it saved until then stays.
+async function run(sweepId, { signal } = {}) {
+  const started = await database.query({
+    text: "UPDATE signature_sweeps SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING id;",
+    values: [sweepId],
+  });
+
+  if (started.rowCount === 0) {
+    return;
+  }
+
+  try {
+    const reading = await findLatestReading();
+
+    if (!reading) {
+      throw noReading();
+    }
+
+    const connection = await source.connect();
+    const listed = await connection.readSignatureRequests();
+    const contracts = (
+      await database.query({
+        text: APPROVED_CONTRACTS,
+        values: [reading.id, CHECKED_STATUSES],
+      })
+    ).rows;
+    const plan = planSweep(contracts, listed.contracts);
+
+    await database.query({
+      text: `
+        UPDATE signature_sweeps
+        SET reading_id = $2, reading_finished_at = $3, contract_count = $4, listed_count = $5,
+          target_count = $6
+        WHERE id = $1;
+      `,
+      values: [
+        sweepId,
+        reading.id,
+        reading.finished_at,
+        contracts.length,
+        plan.listedCount,
+        plan.targets.length,
+      ],
+    });
+    await database.query({
+      text: `${SAVE_STATE};`,
+      values: [JSON.stringify(plan.settled), sweepId],
+    });
+
+    console.log(
+      `[worker] signature sweep ${sweepId}: ${contracts.length} contracts to check, ${plan.listedCount} in the list of requests (${listed.complete ? "complete" : "incomplete"}), ${plan.settled.length} settled by the list, ${plan.targets.length} requests to read`,
+    );
+
+    const outcome = await checkTargets({
+      sweepId,
+      connection,
+      targets: plan.targets,
+      signal,
+    });
+
+    await database.query({
+      text: "UPDATE signature_sweeps SET status = 'done', finished_at = now() WHERE id = $1;",
+      values: [sweepId],
+    });
+
+    console.log(
+      `[worker] signature sweep ${sweepId}: done, ${outcome.checked} requests read, ${outcome.failed} refused, ${outcome.unknownSigners} signers the profile does not know`,
+    );
+  } catch (error) {
+    if (signal?.aborted) {
+      await saveFailure(sweepId, INTERRUPTED);
+      return;
+    }
+
+    await recordFailure(sweepId, error);
+  }
+}
+
+// One contract on its own, for the refresh button: its requests searched by its code, and the detail of
+// the latest one when it is still open. A refused detail is saved as in a sweep; any other failure goes
+// up to the refresh.
+async function checkContract(connection, contract) {
+  const requests = await connection.findSignatureRequests(contract.source_code);
+
+  // Out of the list (it covers the last 366 days), the contract keeps what was saved before
+  if (requests === null) {
+    return;
+  }
+
+  const request = latestRequest(requests);
+
+  if (!request || request.status === "finished") {
+    await database.query({
+      text: `${SAVE_STATE};`,
+      values: [
+        JSON.stringify([
+          request
+            ? settledState(contract, "signed", request.code, "signed")
+            : settledState(contract, "not_sent", null, null),
+        ]),
+        null,
+      ],
+    });
+    return;
+  }
+
+  const saved = await database.query({
+    text: "SELECT state, request_code FROM contract_signatures WHERE contract_id = $1;",
+    values: [contract.id],
+  });
+  const previous = saved.rows[0];
+  const target = {
+    contractId: contract.id,
+    hasBroker: contract.broker !== null,
+    requestCode: request.code,
+    keepsState:
+      previous !== undefined &&
+      Number(previous.request_code) === request.code &&
+      DETAIL_STATES.has(previous.state),
+  };
+
+  let signers;
+
+  try {
+    signers = await connection.readSignatureDetail(request.code);
+  } catch (error) {
+    if (!(error instanceof SourceError || error instanceof ServiceError)) {
+      throw error;
+    }
+
+    await saveRefusal(null, target, error.message);
+    return;
+  }
+
+  await saveDetail(null, target, classify(signers, target.hasBroker));
+}
+
+// Settles from the list what it can tell on its own, and leaves the open requests to read
+function planSweep(contracts, listed) {
+  const settled = [];
+  const targets = [];
+  let listedCount = 0;
+
+  for (const contract of contracts) {
+    const requests = listed.get(Number(contract.source_code));
+
+    // Out of the list (it covers the last 366 days), the contract keeps what was saved before
+    if (requests === undefined) {
+      continue;
+    }
+
+    listedCount++;
+    const request = latestRequest(requests);
+    const sameRequest =
+      request !== null &&
+      contract.state !== null &&
+      Number(contract.request_code) === request.code;
+
+    if (!request) {
+      settled.push(settledState(contract, "not_sent", null, null));
+    } else if (request.status === "finished") {
+      settled.push(settledState(contract, "signed", request.code, "signed"));
+    } else if (sameRequest && contract.state === "company_only") {
+      settled.push({
+        ...settledState(contract, "company_only", request.code, null),
+        broker: contract.broker_side,
+        buyer: contract.buyer_side,
+        company: contract.company_side,
+      });
+    } else {
+      targets.push({
+        contractId: contract.id,
+        hasBroker: contract.broker !== null,
+        requestCode: request.code,
+        keepsState: sameRequest && DETAIL_STATES.has(contract.state),
+        lastChecked: sameRequest ? contract.checked_at.getTime() : 0,
+      });
+    }
+  }
+
+  // Requests never read first, then the ones read longest ago
+  targets.sort((first, second) => first.lastChecked - second.lastChecked);
+
+  return { settled, targets, listedCount };
+}
+
+// The latest request that was not cancelled: a new request has a higher code
+function latestRequest(requests) {
+  return requests
+    .filter((request) => request.status !== "cancelled")
+    .reduce(
+      (latest, request) =>
+        latest === null || request.code > latest.code ? request : latest,
+      null,
+    );
+}
+
+function settledState(contract, state, requestCode, side) {
+  return {
+    contract_id: contract.id,
+    state,
+    request_code: requestCode,
+    broker: side,
+    buyer: side,
+    company: side,
+  };
+}
+
+// Reads the details two at a time and saves each contract as soon as its detail arrives
+async function checkTargets({ sweepId, connection, targets, signal }) {
+  const { pauseMs } = connection;
+  const outcome = { checked: 0, failed: 0, unknownSigners: 0 };
+  let next = 0;
+  let failuresInARow = 0;
+  let stopped = false;
+
+  async function lane() {
+    while (!stopped && next < targets.length) {
+      signal?.throwIfAborted();
+      const target = targets[next++];
+      let signers;
+
+      try {
+        signers = await connection.readSignatureDetail(target.requestCode);
+      } catch (error) {
+        if (!(error instanceof SourceError || error instanceof ServiceError)) {
+          throw error;
+        }
+
+        failuresInARow++;
+        outcome.failed++;
+        await saveRefusal(sweepId, target, error.message);
+
+        if (failuresInARow >= MAX_FAILURES_IN_A_ROW) {
+          throw new SourceError({
+            message: `O sistema de origem recusou ${MAX_FAILURES_IN_A_ROW} pedidos de assinatura seguidos.`,
+            action:
+              "O que já foi verificado ficou salvo. Tente de novo em alguns minutos.",
+          });
+        }
+
+        await sleep(
+          Math.min(pauseMs * 4 * failuresInARow, MAX_BACKOFF_MS),
+          undefined,
+          { signal },
+        );
+        continue;
+      }
+
+      failuresInARow = 0;
+      const result = classify(signers, target.hasBroker);
+      outcome.checked++;
+      outcome.unknownSigners += result.unknownSigners;
+      await saveDetail(sweepId, target, result);
+      await sleep(pauseMs, undefined, { signal });
+    }
+  }
+
+  const lanes = await Promise.allSettled(
+    Array.from({ length: LANES }, () =>
+      lane().catch((error) => {
+        stopped = true;
+        throw error;
+      }),
+    ),
+  );
+  const failure = lanes.find((result) => result.status === "rejected");
+
+  if (failure) {
+    throw failure.reason;
+  }
+
+  return outcome;
+}
+
+// Each side of the signature from its signers. A side missing from the request counts as unsigned,
+// so a group the profile no longer recognizes shows up as a missing signature, never as a signed one;
+// only a contract with no broker in the list needs no broker's signature.
+function classify(signers, hasBroker) {
+  const sides = { broker: [], buyer: [], company: [] };
+  let unknownSigners = 0;
+
+  for (const signer of signers) {
+    if (signer.role === "other" || signer.status === "unknown") {
+      unknownSigners++;
+    }
+
+    sides[signer.role]?.push(signer.status);
+  }
+
+  const broker = summarizeSide(sides.broker);
+  const buyer = summarizeSide(sides.buyer);
+  const company = summarizeSide(sides.company);
+  const brokerSigned =
+    broker === "signed" || (broker === "absent" && !hasBroker);
+  const buyerSigned = buyer === "signed";
+
+  let state = "company_only";
+
+  if (!brokerSigned && !buyerSigned) {
+    state = "missing_both";
+  } else if (!brokerSigned) {
+    state = "missing_broker";
+  } else if (!buyerSigned) {
+    state = "missing_buyer";
+  }
+
+  return { state, broker, buyer, company, unknownSigners };
+}
+
+function summarizeSide(statuses) {
+  if (statuses.length === 0) {
+    return "absent";
+  }
+
+  if (statuses.every((status) => status === "signed")) {
+    return "signed";
+  }
+
+  if (statuses.includes("unknown")) {
+    return "unknown";
+  }
+
+  return statuses.includes("not_found") ? "not_found" : "waiting";
+}
+
+async function saveDetail(sweepId, target, result) {
+  await database.query({
+    text: `
+      WITH saved AS (${SAVE_STATE})
+      UPDATE signature_sweeps
+      SET checked_count = checked_count + 1, unknown_signers = unknown_signers + $3
+      WHERE id = $2;
+    `,
+    values: [
+      JSON.stringify([
+        {
+          contract_id: target.contractId,
+          state: result.state,
+          request_code: target.requestCode,
+          broker: result.broker,
+          buyer: result.buyer,
+          company: result.company,
+        },
+      ]),
+      sweepId,
+      result.unknownSigners,
+    ],
+  });
+}
+
+// A refused detail keeps what the same request showed before, with the error next to it
+async function saveRefusal(sweepId, target, message) {
+  const save = target.keepsState
+    ? `
+      UPDATE contract_signatures SET error = $4, sweep_id = $1
+      WHERE contract_id = $2 AND request_code = $3
+    `
+    : `
+      INSERT INTO contract_signatures (contract_id, state, request_code, error, checked_at, sweep_id)
+      VALUES ($2, 'unavailable', $3, $4, now(), $1)
+      ON CONFLICT (contract_id) DO UPDATE SET
+        state = EXCLUDED.state,
+        request_code = EXCLUDED.request_code,
+        broker = NULL,
+        buyer = NULL,
+        company = NULL,
+        error = EXCLUDED.error,
+        checked_at = EXCLUDED.checked_at,
+        sweep_id = EXCLUDED.sweep_id
+    `;
+
+  await database.query({
+    text: `
+      WITH saved AS (${save})
+      UPDATE signature_sweeps SET failed_count = failed_count + 1 WHERE id = $1;
+    `,
+    values: [sweepId, target.contractId, target.requestCode, message],
+  });
+}
+
+async function findLatestReading() {
+  const result = await database.query(LATEST_READING);
+  return result.rows[0] ?? null;
+}
+
+async function recordFailure(sweepId, error) {
+  const publicError =
+    error instanceof SourceError ||
+    error instanceof ServiceError ||
+    error instanceof ValidationError
+      ? error
+      : new InternalServerError({ cause: error });
+
+  console.error(
+    `[worker] signature sweep ${sweepId} failed: ${publicError.message}`,
+    publicError instanceof InternalServerError ? error : "",
+  );
+
+  const { name, message, action } = publicError.toJSON();
+  await saveFailure(sweepId, { name, message, action });
+}
+
+async function saveFailure(sweepId, error) {
+  await database.query({
+    text: "UPDATE signature_sweeps SET status = 'failed', error = $2, finished_at = now() WHERE id = $1;",
+    values: [sweepId, JSON.stringify(error)],
+  });
+}
+
+const INTERRUPTED = {
+  name: "InterruptedError",
+  message:
+    "A verificação das assinaturas parou no meio porque o worker foi desligado.",
+  action:
+    "O que já foi verificado ficou salvo. Clique em Verificar assinaturas para continuar.",
+};
+
+// A sweep the worker was running when it stopped would stay "running" forever
+async function failInterrupted() {
+  await database.query({
+    text: "UPDATE signature_sweeps SET status = 'failed', error = $1, finished_at = now() WHERE status = 'running';",
+    values: [JSON.stringify(INTERRUPTED)],
+  });
+}
+
+function noReading() {
+  return new ValidationError({
+    message:
+      "Ainda não há leitura concluída para saber quais contratos verificar.",
+    action:
+      "Clique em Ler agora na conferência de contratos e verifique as assinaturas de novo.",
+  });
+}
+
+function serialize(row) {
+  return Object.fromEntries(
+    Object.entries(row).map(([key, value]) => [
+      key,
+      value instanceof Date ? value.toISOString() : value,
+    ]),
+  );
+}
+
+const signature = {
+  checkedStatuses: CHECKED_STATUSES,
+  checkContract,
+  request,
+  findRecent,
+  findById,
+  findLatest,
+  run,
+  failInterrupted,
+};
+
+export default signature;

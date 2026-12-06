@@ -1,6 +1,8 @@
 {
   "timeZone": "America/Sao_Paulo",
-  "headers": { "x-client": "terene-tests" },
+  "headers": {
+    "x-client": "terene-tests"
+  },
   "signIn": {
     "path": "/sign-in",
     "userField": "user",
@@ -15,7 +17,8 @@
       "range": "year",
       "city": "{city}",
       "page": "{page}",
-      "size": "{pageSize}"
+      "size": "{pageSize}",
+      "text": "{search}"
     },
     "pageSize": 2,
     "success": "ok",
@@ -44,6 +47,134 @@
       "107": "cancelled",
       "108": "reviewed_awaiting_broker",
       "109": "approved_by_broker"
+    }
+  },
+  "signatureList": {
+    "path": "/proposals",
+    "body": {
+      "offset": "{start}",
+      "limit": "{pageSize}",
+      "city": "{city}",
+      "days": "366",
+      "q": "{search}"
+    },
+    "bodyFormat": "form",
+    "pageSize": 2,
+    "items": "rows",
+    "totalRecords": "count",
+    "fields": {
+      "code": "id",
+      "requests": "signing.requests"
+    },
+    "requestFields": {
+      "code": "number",
+      "status": "state"
+    },
+    "requestStatuses": {
+      "Waiting for signatures": "open",
+      "Done": "finished",
+      "Dropped": "cancelled"
+    }
+  },
+  "signatureDetail": {
+    "path": "/signing-status",
+    "body": {
+      "request": "{request}"
+    },
+    "bodyFormat": "form",
+    "page": "#signing",
+    "signers": "ul.signers > li",
+    "group": ".group",
+    "status": ".state",
+    "roles": [
+      {
+        "role": "broker",
+        "pattern": "^AGENT"
+      },
+      {
+        "role": "buyer",
+        "pattern": "BUYER"
+      },
+      {
+        "role": "company",
+        "pattern": " - (WITNESS|SELLER|ANNEX)$"
+      }
+    ],
+    "statuses": {
+      "Signed": "signed",
+      "Waiting": "waiting",
+      "Not found": "not_found"
+    }
+  },
+  "chatHistory": {
+    "path": "/chat",
+    "query": {
+      "module": "1",
+      "key": "{contract}",
+      "size": "500"
+    },
+    "success": "ok",
+    "items": "messages",
+    "fields": {
+      "code": "id",
+      "type": "kind",
+      "senderProfile": "author.role",
+      "senderName": "author.name",
+      "sentAt": "at",
+      "data": "payload",
+      "text": "body"
+    },
+    "types": {
+      "10": "text",
+      "11": "request",
+      "12": "request_status"
+    },
+    "senders": {
+      "20": "reviewer",
+      "21": "admin",
+      "22": "broker"
+    },
+    "automaticSender": "^ROBO REVISOR$",
+    "request": {
+      "field": "field"
+    },
+    "requestStatus": {
+      "request": "requestId",
+      "status": "state"
+    },
+    "requestStatuses": {
+      "31": "open",
+      "32": "in_progress",
+      "33": "resolved",
+      "34": "cancelled"
+    },
+    "automaticState": {
+      "sections": [
+        {
+          "kind": "signature",
+          "header": "STILL TO SIGN:?$"
+        },
+        {
+          "kind": "missing",
+          "header": "^MISSING:?$"
+        },
+        {
+          "kind": "fix",
+          "header": "^TO FIX:?$"
+        }
+      ],
+      "item": "^\\d+\\)\\s*(.+?)\\s*\\.?$",
+      "clear": "ALL CLEAR",
+      "signers": [
+        {
+          "role": "buyer",
+          "pattern": "\\[BUYER\\]"
+        },
+        {
+          "role": "broker",
+          "pattern": "\\[AGENT\\]"
+        }
+      ]
     }
   }
 }

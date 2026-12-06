@@ -46,6 +46,60 @@ describe("Worker process", () => {
         });
         expect(Date.parse(responseBody.finished_at)).not.toBeNaN();
       });
+
+      test("Fails a comparison with the spreadsheet that a previous worker left running", async () => {
+        const inserted = await database.query(
+          "INSERT INTO sheet_syncs (mode, status, started_at) VALUES ('write', 'running', now()) RETURNING id;",
+        );
+        const [{ id }] = inserted.rows;
+
+        const worker = await orchestrator.startWorker();
+        await orchestrator.stopWorker(worker);
+
+        const response = await fetch(
+          `http://localhost:3000/api/v1/sheet-syncs/${id}`,
+        );
+        expect(response.status).toBe(200);
+
+        const responseBody = await response.json();
+
+        expect(responseBody.status).toBe("failed");
+        expect(responseBody.error).toEqual({
+          name: "InterruptedError",
+          message:
+            "A comparação com a planilha parou no meio porque o worker foi desligado.",
+          action:
+            "Simule de novo. Se era uma gravação, confira o fim da tabela: ao gravar de novo, o Terene só acrescenta o que ainda faltar.",
+        });
+        expect(Date.parse(responseBody.finished_at)).not.toBeNaN();
+      });
+
+      test("Fails a signature sweep that a previous worker left running", async () => {
+        const inserted = await database.query(
+          "INSERT INTO signature_sweeps (status, started_at) VALUES ('running', now()) RETURNING id;",
+        );
+        const [{ id }] = inserted.rows;
+
+        const worker = await orchestrator.startWorker();
+        await orchestrator.stopWorker(worker);
+
+        const response = await fetch(
+          `http://localhost:3000/api/v1/signature-sweeps/${id}`,
+        );
+        expect(response.status).toBe(200);
+
+        const responseBody = await response.json();
+
+        expect(responseBody.status).toBe("failed");
+        expect(responseBody.error).toEqual({
+          name: "InterruptedError",
+          message:
+            "A verificação das assinaturas parou no meio porque o worker foi desligado.",
+          action:
+            "O que já foi verificado ficou salvo. Clique em Verificar assinaturas para continuar.",
+        });
+        expect(Date.parse(responseBody.finished_at)).not.toBeNaN();
+      });
     });
   });
 });

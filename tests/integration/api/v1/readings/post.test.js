@@ -30,6 +30,11 @@ describe("POST /api/v1/readings", () => {
           created_at: responseBody.created_at,
           started_at: null,
           finished_at: null,
+          chat_total: null,
+          chat_read: 0,
+          chat_failed: 0,
+          chat_finished_at: null,
+          chat_error: null,
         });
         expect(responseBody.id).toMatch(
           /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,

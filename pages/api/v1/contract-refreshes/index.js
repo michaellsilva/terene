@@ -1,0 +1,15 @@
+import { createRouter } from "next-connect";
+import controller from "#infra/controller.js";
+import contractRefresh from "#models/contract-refresh.js";
+
+const router = createRouter();
+
+router.post(postHandler);
+
+export default router.handler(controller.errorHandlers);
+
+// A refresh already on its way for the same contract comes back instead of a new one
+async function postHandler(request, response) {
+  const { refresh, created } = await contractRefresh.request(request.body);
+  return response.status(created ? 201 : 200).json(refresh);
+}

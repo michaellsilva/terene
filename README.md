@@ -31,7 +31,59 @@ SOURCE_CITY=...
 
 O perfil é um JSON no formato de `tests/fake-source.profile.json`, o perfil do sistema falso dos testes.
 
-Na página, "Ler agora" põe uma leitura na fila. O worker entra com a conta do robô e lê a lista página a página, em passadas, até duas passadas completas seguidas trazerem os mesmos contratos (no máximo 4). Então grava os contratos, o histórico de status e os totais por empreendimento.
+Na página, "Ler agora" põe uma leitura na fila. O worker entra com a conta do robô e lê a lista página a página, em passadas, até duas passadas completas seguidas trazerem os mesmos contratos (no máximo 4). Então grava os contratos, o histórico de status e os totais por empreendimento. A leitura fica pronta aí, e o worker segue lendo o chat dos contratos com pendência (veja abaixo).
+
+### Leitura da madrugada
+
+Durante o dia, as leituras são pedidas na tela. Às 3h (horário de Brasília) o próprio worker pede uma leitura e, quando ela termina (lista e chats), uma varredura das assinaturas. Para isso o worker precisa estar ligado nessa hora. `NIGHTLY_REFRESH_CRON` muda o horário, em formato cron (padrão: `0 3 * * *`), e vazio desliga.
+
+### Atualizar um contrato
+
+Cada linha de `/contratos` tem o botão "Atualizar", que lê de novo só aquele contrato em poucos segundos: busca o contrato pelo código na lista do sistema de origem e, conforme o status, lê o chat e o pedido de assinatura. Os outros contratos ficam como a última leitura viu. Se o status mudou, a tela avisa ("passou de Com pendência para Aprovado") e a mudança entra no histórico. A busca usa o campo `{search}` do corpo de `contractList` e de `signatureList` no perfil.
+
+## Contratos por status
+
+Na página inicial, cada status de cada empreendimento abre a página `/contratos`, com os contratos daquele status: o código do contrato no sistema de origem (para buscar por ele lá), a unidade ("QD 150 LT 048"), corretor e atendente, por quadra e lote. O nome do cliente e os outros dados pessoais ficam fora da lista.
+
+Nos aprovados (Aprovado e Aprovado com pendência) e em Com pendência, a lista mostra também como estão as assinaturas, com filtros: falta o corretor, falta o comprador, só falta a empresa, assinados e sem verificação. "Verificar assinaturas" põe na fila uma varredura, que o worker faz em duas etapas, só leitura:
+
+1. Lê a lista de pedidos de assinatura do sistema de origem (uma consulta paginada para todos os contratos). Ela já diz quais contratos foram finalizados e quais nunca foram enviados.
+2. Lê o detalhe de cada pedido aberto, dois de cada vez, com uma pausa entre eles, e grava cada contrato assim que o detalhe chega. Do detalhe, só sai o lado de cada signatário (corretor, comprador, empresa) e se ele assinou; nomes, e-mails e telefones ficam para trás.
+
+Assinatura não se desfaz, então um pedido em que o corretor e o comprador já assinaram não é lido de novo enquanto não mudar. A primeira varredura lê uns mil pedidos (uns 30 minutos); as seguintes, só os que ainda esperam o corretor ou o comprador. Se o worker for desligado no meio, o que já foi lido fica salvo e a próxima varredura continua dali.
+
+As consultas de assinatura ficam no mesmo perfil do sistema de origem (`signatureList` e `signatureDetail`, veja `tests/fake-source.profile.json`). `SOURCE_PAUSE_MS` muda a pausa entre duas consultas feitas uma a uma, detalhes de assinatura e chats (padrão: 500).
+
+### Pendências
+
+Em Com pendência e Aprovado com pendência, a lista tem a coluna "Pendência", lida no chat de cada contrato, em linhas curtas: "Corrigir: nome e CEP", "Falta: 4 itens", "Falta assinar: comprador". Com mais de três campos ou itens, a linha só conta ("11 campos de dados pessoais") e "ver itens" abre a lista inteira. Depois de cada leitura, o worker lê o histórico do chat desses contratos, um de cada vez, com a mesma consulta do painel do chat, mas sem marcar nada como lido. De cada chat fica:
+
+- Da conferência automática, a última mensagem de estado, separada nas listas "Falta", "Corrigir" e "Falta assinar". Os cards que ela repete a cada rodada ficam de fora.
+- Das pessoas, as solicitações de correção ainda abertas ou em andamento, só pelo campo ("Endereço › CEP"). A descrição é texto livre sobre o cliente e fica para trás. Quando o mesmo campo é pedido de novo, vale o pedido mais novo.
+- Quem escreveu por último e quando, sem o texto.
+
+Nada pessoal é guardado: nem o texto da conversa, nem o nome de quem falta assinar (só se é corretor ou comprador). O nome do cliente, números e e-mails são mascarados nas listas da conferência automática. Se o sistema recusar um chat, fica o que foi visto na leitura anterior, com o aviso ao lado.
+
+A consulta fica no perfil, em `chatHistory`, com o formato das mensagens da conferência automática em `automaticState`.
+
+## Planilha da 2ª conferência
+
+A página `/planilha` compara a planilha da 2ª conferência, no Google Sheets, com a última leitura. Entram os contratos do empreendimento com status Aprovado, Aprovado com pendência ou Com pendência, com uma linha por identificador ("QD 151 LT 042" vira "QUADRA 151 LOTE 042").
+
+- **Simular** só lê a planilha. Mostra as linhas novas, na ordem em que entram (por vendedor, cliente e identificador, sem diferença de caixa e acento), as divergências e os contratos que uma pessoa precisa olhar.
+- **Gravar** acrescenta no fim da tabela as linhas da simulação, só nas colunas Empreendimento, Vendedor, Identificador e Cliente, e reescreve a aba "Divergências". Não muda, não apaga e não reordena linha que já está na planilha. Se a planilha ou a leitura mudou desde a simulação, ou se a tabela tem linha em branco no meio, não grava nada.
+
+O Terene usa a planilha com a conta Google de quem autorizou, por OAuth. Uma vez, na máquina do worker:
+
+1. No Google Cloud, num projeto com a Google Sheets API ligada, crie um cliente OAuth do tipo "App para computador" e salve o JSON em `docs/google-oauth-client.json`.
+2. Rode `npm run sheets:authorize`, entre com a conta que edita a planilha e permita o acesso. O script grava `GOOGLE_SHEETS_CLIENT_ID`, `GOOGLE_SHEETS_CLIENT_SECRET` e `GOOGLE_SHEETS_REFRESH_TOKEN` no `.env.local`, sem mostrar os valores.
+3. Aponte a planilha no `.env.local` e reinicie o `npm run dev`:
+
+```bash
+REVIEW_SHEET_ID=...           # o id no endereço da planilha
+REVIEW_SHEET_TAB=...          # a aba da tabela, que começa em A1 por Empreendimento, Vendedor, Identificador e Cliente
+REVIEW_SHEET_DEVELOPMENT=...  # o empreendimento, com o nome igual ao do sistema de origem
+```
 
 ## Testes
 
@@ -42,7 +94,7 @@ npm test                                                 # todas as suítes
 npm test -- tests/integration/api/v1/status/get.test.js  # uma suíte
 ```
 
-Os testes usam um banco próprio (`local_test_db`) e o `.env.test`, nunca o `.env.local`. O sistema de origem é um servidor falso (`tests/fake-source.js`) em `127.0.0.1:4010`. Pare o `npm run dev` antes do `npm test`: os dois usam a porta 3000.
+Os testes usam um banco próprio (`local_test_db`) e o `.env.test`, nunca o `.env.local`. O sistema de origem é um servidor falso (`tests/fake-source.js`) em `127.0.0.1:4010`, e o Google, outro (`tests/fake-google.js`) em `127.0.0.1:4020`. Pare o `npm run dev` antes do `npm test`: os dois usam a porta 3000.
 
 ## Qualidade
 
