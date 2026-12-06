@@ -406,7 +406,96 @@ describe("GET /", () => {
         // One city: no filter, and no city above the card
         expect(html).not.toContain('aria-label="Cidade"');
         expect(html).not.toContain(">Cidade Alfa</p>");
+        expect(html).toContain("Ler agora");
       });
+    });
+  });
+
+  describe("User limited to some cities", () => {
+    beforeAll(async () => {
+      const readingId = await seed.insertDoneReading({
+        cities: [seed.CITY, { code: "20", name: "Cidade Beta" }],
+        totals: [
+          {
+            city: "Cidade Alfa",
+            development: "Residencial Alfa",
+            status: "approved",
+            count: 2,
+          },
+          {
+            city: "Cidade Beta",
+            development: "Jardim Delta",
+            status: "approved",
+            count: 1,
+          },
+        ],
+      });
+      await seed.insertContracts(readingId, [
+        [
+          51,
+          "Residencial Alfa",
+          "QD 1 LT 1",
+          "Ana Corretora",
+          "Bia Atendente",
+          "approved",
+          "missing_broker",
+        ],
+      ]);
+      await seed.insertContracts(
+        readingId,
+        [
+          [
+            61,
+            "Jardim Delta",
+            "QD 2 LT 1",
+            "Caio Corretor",
+            "Edu Atendente",
+            "approved",
+            "missing_buyer",
+          ],
+        ],
+        { city: { code: "20", name: "Cidade Beta" } },
+      );
+    });
+
+    async function getAs(cookie) {
+      const response = await fetch("http://localhost:3000/", {
+        headers: { cookie },
+      });
+      expect(response.status).toBe(200);
+      return response.text();
+    }
+
+    test("Sees only the totals of its cities, without Ler agora when it may not search", async () => {
+      const { cookie } = await orchestrator.createAuthenticatedUser({
+        cities: ["20"],
+      });
+
+      const html = await getAs(cookie);
+
+      expect(html).toMatch(/· 1 contrato em 1 empreendimento</);
+      expect(html).toContain(">Jardim Delta</h2>");
+      expect(html).toContain(
+        "1 aprovado sem a assinatura do corretor ou do comprador",
+      );
+      // Not even in the data the page carries
+      expect(html).not.toContain("Residencial Alfa");
+      expect(html).not.toContain("Cidade Alfa");
+      expect(html).not.toContain("Ler agora");
+    });
+
+    test("Is told to ask an administrator when it sees no city", async () => {
+      const { cookie } = await orchestrator.createAuthenticatedUser({
+        cities: [],
+      });
+
+      const html = await getAs(cookie);
+
+      expect(html).toContain(
+        "Sua conta ainda não vê nenhuma cidade. Peça a um administrador do Terene para liberar as cidades que você confere.",
+      );
+      expect(html).not.toContain("Jardim Delta");
+      expect(html).not.toContain("Posição de");
     });
   });
 });

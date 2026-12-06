@@ -108,19 +108,26 @@ async function createSession(someUser) {
   };
 }
 
-// An activated user with a session, with extra features when asked: { user, token, cookie }
-async function createAuthenticatedUser({ features = [], ...input } = {}) {
+// An activated user with a session, with extra features when asked: { user, token, cookie }. It sees
+// every city unless cities lists the codes it sees; a real account starts with none.
+async function createAuthenticatedUser({
+  features = [],
+  cities = null,
+  ...input
+} = {}) {
   let created = await activateUser(await createUser(input));
 
   if (features.length > 0) {
     created = await addFeaturesToUser(created, features);
   }
 
+  created = await user.updatePermissions(created.username, { cities });
+
   return { user: created, ...(await createSession(created)) };
 }
 
 // The accounts the tests use to call the protected routes, made once per file: an activated reviewer
-// and an administrator
+// who sees every city and may search the source system, and an administrator
 let accounts = {};
 
 async function withSession(username, features, options) {
@@ -133,7 +140,7 @@ async function withSession(username, features, options) {
 }
 
 async function asOperator(options = {}) {
-  return withSession("operador", [], options);
+  return withSession("operador", authorization.features.search, options);
 }
 
 async function asAdministrator(options = {}) {

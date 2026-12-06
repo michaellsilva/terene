@@ -66,6 +66,25 @@ describe("GET /api/v1/contract-refreshes/[id]", () => {
       });
     });
 
+    test("With the refresh of a contract of a city the user does not see", async () => {
+      const inserted = await database.query(`
+        INSERT INTO contract_refreshes (contract_id, status, status_before, status_after, started_at, finished_at)
+        SELECT id, 'done', 'approved', 'approved', '2026-12-02T13:00:01Z', '2026-12-02T13:00:04Z'
+        FROM contracts WHERE source_code = 7
+        RETURNING id;
+      `);
+      const { cookie } = await orchestrator.createAuthenticatedUser({
+        cities: ["20"],
+      });
+
+      const response = await fetch(
+        `http://localhost:3000/api/v1/contract-refreshes/${inserted.rows[0].id}`,
+        { headers: { cookie } },
+      );
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual(notFound);
+    });
+
     test("With an id that does not exist", async () => {
       const response = await fetch(
         "http://localhost:3000/api/v1/contract-refreshes/6f1c8a52-2b0d-4c51-9a3e-0d5f1e2b7c44",

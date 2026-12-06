@@ -20,6 +20,21 @@ describe("POST /api/v1/readings", () => {
     });
   });
 
+  describe("User who may not search", () => {
+    test("Is refused", async () => {
+      const { cookie } = await orchestrator.createAuthenticatedUser();
+
+      const response = await fetch("http://localhost:3000/api/v1/readings", {
+        method: "POST",
+        headers: { cookie },
+      });
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual(
+        orchestrator.forbidden("create:reading"),
+      );
+    });
+  });
+
   describe("Default user", () => {
     describe("Requesting a reading", () => {
       test("Queues it for the worker", async () => {

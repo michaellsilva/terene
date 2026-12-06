@@ -5,11 +5,13 @@ import database from "#infra/database.js";
 // The city of SOURCE_CITIES in .env.test, with the name tests/fake-source.js gives it
 const CITY = { code: "10", name: "Cidade Alfa" };
 
-// chat: { total, read, failed, finished, error } of the chats the reading reads after the list
+// chat: { total, read, failed, finished, error } of the chats the reading reads after the list.
+// cities: the { code, name } it read; each one counts the totals with its name.
 async function insertDoneReading({
   at = new Date().toISOString(),
   totals = [],
   chat = null,
+  cities = [CITY],
 } = {}) {
   const result = await database.query({
     text: `
@@ -32,16 +34,18 @@ async function insertDoneReading({
       chat?.failed ?? 0,
       chat?.finished ?? false,
       chat?.error ? JSON.stringify(chat.error) : null,
-      JSON.stringify([
-        {
-          code: CITY.code,
+      JSON.stringify(
+        cities.map(({ code, name }) => ({
+          code,
           developments: [],
-          name: CITY.name,
+          name,
           status: "done",
           passes: 2,
-          contract_count: totals.reduce((sum, { count }) => sum + count, 0),
-        },
-      ]),
+          contract_count: totals
+            .filter((total) => (total.city ?? CITY.name) === name)
+            .reduce((sum, { count }) => sum + count, 0),
+        })),
+      ),
     ],
   });
 

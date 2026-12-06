@@ -4,7 +4,8 @@ import password from "#infra/password.js";
 import authorization from "#models/authorization.js";
 
 // Never the password hash: only authentication reads it, with findCredentialsByEmail
-const PUBLIC_COLUMNS = "id, username, email, features, created_at, updated_at";
+const PUBLIC_COLUMNS =
+  "id, username, email, features, cities, created_at, updated_at";
 const USERNAME = /^[A-Za-z0-9_.-]{3,30}$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const EMAIL_MAX_LENGTH = 254;
@@ -12,6 +13,9 @@ const PASSWORD_MIN_LENGTH = 8;
 // scrypt takes any length; the limit keeps a huge password from tying up the server
 const PASSWORD_MAX_LENGTH = 128;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// A city code of SOURCE_CITIES
+const CITY_CODE = /^[\w-]{1,20}$/;
+const MAX_CITIES = 100;
 
 // A new account can do nothing until its email is confirmed by the activation link
 async function create(input) {
@@ -149,6 +153,57 @@ async function update(username, input) {
   return result.rows[0];
 }
 
+// Every account, for the users page
+async function findAll() {
+  const result = await database.query(
+    `SELECT ${PUBLIC_COLUMNS} FROM users ORDER BY lower(username);`,
+  );
+
+  return result.rows;
+}
+
+// What an administrator changes on the users page: the cities the account sees (null for every city,
+// the ones read now and the ones that come later) and whether it may read the source system again
+// ("Pode buscar": Ler agora, Atualizar and Verificar assinaturas). What is left out stays as it was.
+async function updatePermissions(username, input) {
+  const current = await findOneByUsername(username);
+  const changesCities = input?.cities !== undefined;
+  const changesSearch = input?.search !== undefined;
+
+  if (!changesCities && !changesSearch) {
+    throw new ValidationError({
+      message: "Nada para atualizar.",
+      action: "Envie cities, search ou os dois.",
+    });
+  }
+
+  const cities = changesCities ? validCities(input.cities) : null;
+  const search = changesSearch ? validSearch(input.search) : null;
+
+  const result = await database.query({
+    text: `
+      UPDATE users SET
+        cities = CASE WHEN $2::boolean THEN $3::varchar[] ELSE cities END,
+        features = CASE
+          WHEN $4::boolean IS NULL THEN features
+          WHEN $4::boolean THEN ARRAY(SELECT DISTINCT unnest(features || $5::varchar[]) ORDER BY 1)
+          ELSE ARRAY(SELECT unnest(features) EXCEPT SELECT unnest($5::varchar[]) ORDER BY 1)
+        END,
+        updated_at = now()
+      WHERE id = $1
+      RETURNING ${PUBLIC_COLUMNS};`,
+    values: [
+      current.id,
+      changesCities,
+      cities,
+      search,
+      authorization.features.search,
+    ],
+  });
+
+  return result.rows[0];
+}
+
 async function setFeatures(userId, features) {
   const result = await database.query({
     text: `
@@ -186,6 +241,43 @@ async function removeFeatures(userId, features) {
   });
 
   return result.rows[0];
+}
+
+// null is every city; a list, only those codes, each once
+function validCities(value) {
+  if (value === null) {
+    return null;
+  }
+
+  const codes = Array.isArray(value)
+    ? value.map((code) => (Number.isSafeInteger(code) ? String(code) : code))
+    : null;
+
+  if (
+    !codes ||
+    codes.length > MAX_CITIES ||
+    !codes.every((code) => typeof code === "string" && CITY_CODE.test(code))
+  ) {
+    throw new ValidationError({
+      message:
+        "Informe as cidades como uma lista de códigos, ou null para todas.",
+      action: 'Envie, por exemplo, { "cities": ["10", "20"] }.',
+    });
+  }
+
+  return [...new Set(codes)].sort();
+}
+
+function validSearch(value) {
+  if (typeof value !== "boolean") {
+    throw new ValidationError({
+      message: "Informe search como true ou false.",
+      action:
+        "true deixa a conta pedir leituras ao sistema de origem; false tira essa permissão.",
+    });
+  }
+
+  return value;
 }
 
 function validUsername(value) {
@@ -327,6 +419,8 @@ const user = {
   findOneByEmail,
   findCredentialsByEmail,
   update,
+  findAll,
+  updatePermissions,
   setFeatures,
   addFeatures,
   removeFeatures,

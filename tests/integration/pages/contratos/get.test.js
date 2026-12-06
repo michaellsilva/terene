@@ -461,6 +461,55 @@ describe("GET /contratos", () => {
           "/contratos?cidade=Cidade+Beta",
         );
       });
+
+      test("Shows the buttons that search the source system to whoever may", async () => {
+        const html = await getPage("/contratos");
+
+        expect(html).toContain("Verificar assinaturas");
+        expect(html).toContain('aria-label="Atualizar QD 1 LT 1"');
+      });
+    });
+  });
+
+  describe("User limited to some cities", () => {
+    async function getAs(cookie, path) {
+      const response = await fetch(`http://localhost:3000${path}`, {
+        headers: { cookie },
+      });
+      expect(response.status).toBe(200);
+      return response.text();
+    }
+
+    test("Sees only the contracts of its cities, without the buttons that search when it may not", async () => {
+      const { cookie } = await orchestrator.createAuthenticatedUser({
+        cities: ["20"],
+      });
+
+      const html = await getAs(cookie, "/contratos?cidade=Cidade+Alfa");
+
+      // A city it does not see in the address shows its own
+      expect(textOf(html)).toContain("41 Jardim Delta QD 2 LT 1 Caio Corretor");
+      expect(textOf(html)).not.toContain("Cidade Alfa");
+      expect(html).not.toContain("Ana Corretora");
+      expect(html).not.toContain("Residencial Alfa");
+      expect(html).not.toContain('aria-label="Cidade"');
+      expect(html).toContain(">Assinaturas</h2>");
+      expect(html).not.toContain("Verificar assinaturas");
+      expect(html).not.toContain("Atualizar");
+    });
+
+    test("Is told to ask an administrator when it sees no city", async () => {
+      const { cookie } = await orchestrator.createAuthenticatedUser({
+        cities: [],
+      });
+
+      const html = await getAs(cookie, "/contratos");
+
+      expect(html).toContain(
+        "Sua conta ainda não vê nenhuma cidade. Peça a um administrador do Terene para liberar as cidades que você confere.",
+      );
+      expect(html).not.toContain("<table");
+      expect(html).not.toContain("Jardim Delta");
     });
   });
 });

@@ -1,5 +1,5 @@
-// What each user may do is a list of features, like "read:contract". No database here, so the
-// screens can use it too, to show only the buttons a person can use.
+// What each user may do is a list of features, like "read:contract", and the cities they see. No
+// database here, so the screens can use it too, to show only the buttons a person can use.
 
 // Someone without a session can only create an account, log in, activate the account and get a new
 // password by email
@@ -14,7 +14,8 @@ const ANONYMOUS_FEATURES = [
 // A new account waits for the link in the activation email
 const PENDING_ACTIVATION_FEATURES = ["read:activation_token"];
 
-// An activated account: logging in, its own data, and everything a reviewer does in the app
+// An activated account: logging in, its own data, and seeing what the readings saved, of the cities an
+// administrator gave it (users.cities: none at first)
 const ACTIVATED_FEATURES = [
   "create:session",
   "read:session",
@@ -23,11 +24,16 @@ const ACTIVATED_FEATURES = [
   "read:user",
   "update:user",
   "read:reading",
-  "create:reading",
   "read:contract",
-  "create:contract_refresh",
   "read:contract_refresh",
   "read:signature_sweep",
+];
+
+// "Pode buscar", given by an administrator on the users page: reading the source system again with
+// Ler agora, Atualizar and Verificar assinaturas
+const SEARCH_FEATURES = [
+  "create:reading",
+  "create:contract_refresh",
   "create:signature_sweep",
 ];
 
@@ -37,11 +43,14 @@ const PRIVILEGED_FEATURES = [
   "create:migration",
   "read:status:all",
   "update:user:others",
+  "read:user:others",
+  "update:user:permissions",
 ];
 
 const ALL_FEATURES = new Set([
   ...ANONYMOUS_FEATURES,
   ...ACTIVATED_FEATURES,
+  ...SEARCH_FEATURES,
   ...PRIVILEGED_FEATURES,
 ]);
 
@@ -68,6 +77,25 @@ function can(user, feature, resource) {
   return true;
 }
 
+// The codes of the cities the user sees, from users.cities: null is every city, the ones read now and
+// the ones that come later. Anyone else, anonymous included, sees none.
+function visibleCities(user) {
+  if (user?.cities === null) {
+    return null;
+  }
+
+  return Array.isArray(user?.cities) ? user.cities : [];
+}
+
+function canSeeCity(user, cityCode) {
+  const cities = visibleCities(user);
+  return cities === null || cities.includes(String(cityCode));
+}
+
+function canSearch(user) {
+  return SEARCH_FEATURES.every((feature) => user?.features?.includes(feature));
+}
+
 // What each kind of answer may show. Anything not listed is left out: password hashes, tokens and,
 // except for the person themselves, email addresses.
 function filterOutput(user, feature, output) {
@@ -76,6 +104,20 @@ function filterOutput(user, feature, output) {
       id: output.id,
       username: output.username,
       features: output.features,
+      cities: output.cities,
+      created_at: output.created_at,
+      updated_at: output.updated_at,
+    };
+  }
+
+  // The users page, for administrators: every account with its email
+  if (feature === "read:user:others") {
+    return {
+      id: output.id,
+      username: output.username,
+      email: output.email,
+      features: output.features,
+      cities: output.cities,
       created_at: output.created_at,
       updated_at: output.updated_at,
     };
@@ -91,8 +133,38 @@ function filterOutput(user, feature, output) {
       username: output.username,
       email: output.email,
       features: output.features,
+      cities: output.cities,
       created_at: output.created_at,
       updated_at: output.updated_at,
+    };
+  }
+
+  // A reading shows the totals of the cities the user sees. Of the others, only that they are there:
+  // the page counts "cidade 2 de 3" while a reading goes through them.
+  if (feature === "read:reading") {
+    if (visibleCities(user) === null) {
+      return output;
+    }
+
+    const cities = output.cities?.map((city) =>
+      canSeeCity(user, city.code)
+        ? city
+        : { ...city, name: null, contract_count: null },
+    );
+    const names = new Set(
+      (cities ?? []).filter((city) => city.name).map((city) => city.name),
+    );
+    const totals =
+      output.totals?.filter((total) => names.has(total.city)) ?? null;
+
+    return {
+      ...output,
+      cities: cities ?? null,
+      totals,
+      contract_count:
+        totals && output.contract_count !== null
+          ? totals.reduce((sum, total) => sum + total.count, 0)
+          : output.contract_count,
     };
   }
 
@@ -148,10 +220,14 @@ const authorization = {
     anonymous: ANONYMOUS_FEATURES,
     pendingActivation: PENDING_ACTIVATION_FEATURES,
     activated: ACTIVATED_FEATURES,
+    search: SEARCH_FEATURES,
     privileged: PRIVILEGED_FEATURES,
   },
   anonymousUser,
   can,
+  visibleCities,
+  canSeeCity,
+  canSearch,
   filterOutput,
 };
 

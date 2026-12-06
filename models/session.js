@@ -29,7 +29,7 @@ async function findValidByToken(token) {
     text: `
       SELECT
         sessions.id, sessions.user_id, sessions.expires_at, sessions.created_at, sessions.updated_at,
-        users.username, users.email, users.features,
+        users.username, users.email, users.features, users.cities,
         users.created_at AS user_created_at, users.updated_at AS user_updated_at
       FROM sessions
       JOIN users ON users.id = sessions.user_id
@@ -56,6 +56,7 @@ async function findValidByToken(token) {
       username: row.username,
       email: row.email,
       features: row.features,
+      cities: row.cities,
       created_at: row.user_created_at,
       updated_at: row.user_updated_at,
     },

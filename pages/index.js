@@ -6,9 +6,11 @@ import { formatInteger, formatMoment } from "#components/format.js";
 import AccountBar from "#components/account-bar.js";
 import ChipRow from "#components/chip-row.js";
 import ForbiddenPage from "#components/forbidden-page.js";
+import NoCities from "#components/no-cities.js";
 import { AlertIcon, Notice } from "#components/notice.js";
 import controller from "#infra/controller.js";
 import { ServiceError } from "#infra/errors.js";
+import authorization from "#models/authorization.js";
 import contract from "#models/contract.js";
 import contractStatus from "#models/contract-status.js";
 import reading from "#models/reading.js";
@@ -31,11 +33,11 @@ export const getServerSideProps = controller.guardPage(
   { summary: null, pendingSignatures: [] },
 );
 
-async function loadProps() {
+async function loadProps(context, user) {
   try {
-    const summary = await reading.getSummary();
+    const summary = await reading.getSummary(user);
     const pendingSignatures = summary.latestDone
-      ? await contract.countPendingSignatures(summary.latestDone.id)
+      ? await contract.countPendingSignatures(summary.latestDone.id, user)
       : [];
     return { props: { summary, pendingSignatures, databaseError: null } };
   } catch (error) {
@@ -157,6 +159,9 @@ function HomeContent({ user, summary, pendingSignatures, databaseError }) {
     ? allDevelopments.filter((development) => development.city === city)
     : allDevelopments;
   const busy = requesting || refreshing || activeReading !== null;
+  // "Pode buscar": Ler agora reads the source system again
+  const canRead = authorization.can(user, "create:reading");
+  const seesNoCity = authorization.visibleCities(user)?.length === 0;
 
   return (
     <>
@@ -168,18 +173,22 @@ function HomeContent({ user, summary, pendingSignatures, databaseError }) {
         <header className={layout.header}>
           <div>
             <h1 className={layout.title}>Conferência de contratos</h1>
-            <p className={layout.position}>
-              {describePosition(latestDone, developments, city)}
-            </p>
+            {!seesNoCity && (
+              <p className={layout.position}>
+                {describePosition(latestDone, developments, city)}
+              </p>
+            )}
           </div>
-          <button
-            type="button"
-            className={layout.button}
-            onClick={startReading}
-            disabled={busy}
-          >
-            {busy ? "Lendo…" : "Ler agora"}
-          </button>
+          {canRead && (
+            <button
+              type="button"
+              className={layout.button}
+              onClick={startReading}
+              disabled={busy}
+            >
+              {busy ? "Lendo…" : "Ler agora"}
+            </button>
+          )}
         </header>
 
         {databaseError && (
@@ -230,7 +239,9 @@ function HomeContent({ user, summary, pendingSignatures, databaseError }) {
           </div>
         )}
 
-        {developments.length > 0 ? (
+        {seesNoCity ? (
+          !databaseError && <NoCities />
+        ) : developments.length > 0 ? (
           <section className={styles.developments} aria-label="Empreendimentos">
             {developments.map((development) => (
               <DevelopmentCard
@@ -253,7 +264,9 @@ function HomeContent({ user, summary, pendingSignatures, databaseError }) {
               <p>
                 {latestDone
                   ? "A última leitura não trouxe contratos."
-                  : "Nenhuma leitura ainda. Clique em Ler agora para fazer a primeira."}
+                  : canRead
+                    ? "Nenhuma leitura ainda. Clique em Ler agora para fazer a primeira."
+                    : "Nenhuma leitura ainda. A leitura roda toda madrugada."}
               </p>
             </div>
           )

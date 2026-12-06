@@ -450,6 +450,44 @@ describe("GET /api/v1/contracts", () => {
         expect(body.development).toBeNull();
         expect(codes(body)).toEqual([23, 21, 22]);
       });
+
+      test("Lists for an account only the contracts of its cities", async () => {
+        const { cookie } = await orchestrator.createAuthenticatedUser({
+          cities: ["20"],
+        });
+
+        // A city it does not see is like one the reading does not have
+        const response = await fetch(
+          "http://localhost:3000/api/v1/contracts?city=Cidade+Alfa",
+          { headers: { cookie } },
+        );
+        expect(response.status).toBe(200);
+
+        const body = await response.json();
+
+        expect(body.cities).toEqual([{ name: "Cidade Beta", total: 3 }]);
+        expect(body.city).toBeNull();
+        expect(body.status_counts).toEqual({ approved: 3 });
+        expect(codes(body)).toEqual([23, 21, 22]);
+      });
+
+      test("Lists nothing for an account that sees no city", async () => {
+        const { cookie } = await orchestrator.createAuthenticatedUser({
+          cities: [],
+        });
+
+        const response = await fetch("http://localhost:3000/api/v1/contracts", {
+          headers: { cookie },
+        });
+        expect(response.status).toBe(200);
+
+        const body = await response.json();
+
+        expect(body.cities).toEqual([]);
+        expect(body.developments).toEqual([]);
+        expect(body.status_counts).toEqual({});
+        expect(body.contracts).toEqual([]);
+      });
     });
   });
 });

@@ -7,6 +7,7 @@ import {
 } from "#infra/errors.js";
 import queue from "#infra/queue.js";
 import source from "#infra/source.js";
+import authorization from "#models/authorization.js";
 import contractStatus from "#models/contract-status.js";
 import pendency from "#models/pendency.js";
 import signature from "#models/signature.js";
@@ -131,9 +132,9 @@ async function findById(id) {
   return serialize(result.rows[0]);
 }
 
-// What the home page shows: the latest reading, whatever its status, and the totals of the latest one
-// that finished well, grouped by city and development
-async function getSummary() {
+// What the home page shows the user: the latest reading, whatever its status, and the totals of the
+// latest one that finished well, grouped by city and development, of the cities the user sees
+async function getSummary(user) {
   const latestResult = await database.query(
     `SELECT ${PUBLIC_COLUMNS} FROM readings ORDER BY created_at DESC LIMIT 1;`,
   );
@@ -148,11 +149,26 @@ async function getSummary() {
     latestDone = doneResult.rows[0] ?? null;
   }
 
+  const shown = (row) =>
+    row && authorization.filterOutput(user, "read:reading", serialize(row));
+  const shownDone = shown(latestDone);
+
   return {
-    latest: latest && serialize(latest),
-    latestDone: latestDone && serialize(latestDone),
-    developments: latestDone ? groupTotals(latestDone.totals) : [],
+    latest: shown(latest),
+    latestDone: shownDone,
+    developments: shownDone ? groupTotals(shownDone.totals ?? []) : [],
   };
+}
+
+// The cities of the latest reading that finished well, { code, name }, for the users page
+async function findKnownCities() {
+  const result = await database.query(
+    "SELECT cities FROM readings WHERE status = 'done' AND cities IS NOT NULL ORDER BY finished_at DESC LIMIT 1;",
+  );
+
+  return (result.rows[0]?.cities ?? [])
+    .map(({ code, name }) => ({ code, name: name ?? code }))
+    .sort((first, second) => first.name.localeCompare(second.name, "pt-BR"));
 }
 
 // Run by the worker for each reading in the queue. Once the contracts are saved the reading is done,
@@ -505,6 +521,7 @@ const reading = {
   findRecent,
   findById,
   getSummary,
+  findKnownCities,
   collect,
   failInterrupted,
 };
