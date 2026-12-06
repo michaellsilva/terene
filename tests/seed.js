@@ -2,6 +2,9 @@ import database from "#infra/database.js";
 
 // Rows written straight to the database, for the tests of screens and routes that only read them
 
+// The city of SOURCE_CITIES in .env.test, with the name tests/fake-source.js gives it
+const CITY = { code: "10", name: "Cidade Alfa" };
+
 // chat: { total, read, failed, finished, error } of the chats the reading reads after the list
 async function insertDoneReading({
   at = new Date().toISOString(),
@@ -11,11 +14,11 @@ async function insertDoneReading({
   const result = await database.query({
     text: `
       INSERT INTO readings (
-        status, city_code, passes, contract_count, totals, unknown_statuses, created_at, started_at,
+        status, cities, passes, contract_count, totals, unknown_statuses, created_at, started_at,
         finished_at, chat_total, chat_read, chat_failed, chat_finished_at, chat_error
       )
       VALUES (
-        'done', '10', 2, $2, $3, '[]', $1, $1, $1, $4, $5, $6,
+        'done', $9, 2, $2, $3, '[]', $1, $1, $1, $4, $5, $6,
         CASE WHEN $7::boolean THEN $1::timestamptz + interval '1 minute' END, $8
       )
       RETURNING id;
@@ -29,6 +32,16 @@ async function insertDoneReading({
       chat?.failed ?? 0,
       chat?.finished ?? false,
       chat?.error ? JSON.stringify(chat.error) : null,
+      JSON.stringify([
+        {
+          code: CITY.code,
+          developments: [],
+          name: CITY.name,
+          status: "done",
+          passes: 2,
+          contract_count: totals.reduce((sum, { count }) => sum + count, 0),
+        },
+      ]),
     ],
   });
 
@@ -36,8 +49,9 @@ async function insertDoneReading({
 }
 
 // [code, development, identifier, broker, reviewer, status, signature state or null, pendency or null]
-// A pendency is { items, automatic, last_message, error }, read at 2026-12-01T16:00Z unless items is null
-async function insertContracts(readingId, rows) {
+// A pendency is { items, automatic, last_message, error }, read at 2026-12-01T16:00Z unless items is null.
+// The contracts are of city: { code, name }.
+async function insertContracts(readingId, rows, { city = CITY } = {}) {
   for (const [
     code,
     development,
@@ -51,10 +65,12 @@ async function insertContracts(readingId, rows) {
     const inserted = await database.query({
       text: `
         INSERT INTO contracts (
-          source_code, city_code, development, identifier, client_name, seller, broker, reviewer,
-          sent_at, status, last_reading_id
+          source_code, city_code, city_name, development, identifier, client_name, seller, broker,
+          reviewer, sent_at, status, last_reading_id
         )
-        VALUES ($1, '10', $2, $3, $4, 'vendedor.teste', $5, $6, '2026-12-01T13:00:00Z', $7, $8)
+        VALUES (
+          $1, $9, $10, $2, $3, $4, 'vendedor.teste', $5, $6, '2026-12-01T13:00:00Z', $7, $8
+        )
         RETURNING id;
       `,
       values: [
@@ -66,6 +82,8 @@ async function insertContracts(readingId, rows) {
         reviewer,
         status,
         readingId,
+        city.code,
+        city.name,
       ],
     });
 
@@ -101,6 +119,7 @@ async function insertContracts(readingId, rows) {
 }
 
 const seed = {
+  CITY,
   insertDoneReading,
   insertContracts,
 };

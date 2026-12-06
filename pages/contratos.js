@@ -4,6 +4,7 @@ import { useRouter } from "next/router";
 import { useEffect, useRef, useState } from "react";
 import { countOf, formatInteger, formatMoment } from "#components/format.js";
 import AccountBar from "#components/account-bar.js";
+import ChipRow from "#components/chip-row.js";
 import ForbiddenPage from "#components/forbidden-page.js";
 import { AlertIcon, Notice } from "#components/notice.js";
 import PendencyCell from "#components/pendency-cell.js";
@@ -34,6 +35,7 @@ export const getServerSideProps = controller.guardPage(
 async function loadProps({ query }) {
   try {
     const list = await contract.listLatest({
+      city: single(query.cidade),
       development: single(query.empreendimento),
       status: single(query.status),
       signature: single(query.assinatura),
@@ -45,6 +47,7 @@ async function loadProps({ query }) {
       return {
         redirect: {
           destination: hrefFor({
+            city: single(query.cidade) ?? null,
             development: single(query.empreendimento) ?? null,
           }),
           permanent: false,
@@ -293,7 +296,7 @@ function ContractsContent({ user, list, databaseError }) {
               <Link href="/">Conferência de contratos</Link>
             </p>
             <h1 className={layout.title}>
-              {list?.development ?? "Todos os empreendimentos"}
+              {list?.development ?? list?.city ?? "Todos os empreendimentos"}
             </h1>
             <p className={layout.position}>{describePosition(list)}</p>
           </div>
@@ -351,15 +354,38 @@ function ContractsContent({ user, list, databaseError }) {
   );
 }
 
-// Development and status: each choice is a link, so a filtered list can be shared and reloaded
+// City, development and status: each choice is a link, so a filtered list can be shared and reloaded.
+// Choosing a city shows only its developments.
 function Filters({ list }) {
   const counts = list.status_counts;
   const statuses = contractStatus.list.filter(
     (status) => !status.outOfTotals && (status.main || counts[status.id] > 0),
   );
+  const sum = (items) => items.reduce((total, item) => total + item.total, 0);
 
   return (
     <div className={styles.filters}>
+      {list.cities.length > 1 && (
+        <ChipRow
+          label="Cidade"
+          items={[
+            {
+              key: "all",
+              label: "Todas",
+              count: sum(list.cities),
+              href: hrefFor({ status: list.status }),
+              current: list.city === null,
+            },
+            ...list.cities.map((city) => ({
+              key: city.name,
+              label: city.name,
+              count: city.total,
+              href: hrefFor({ city: city.name, status: list.status }),
+              current: list.city === city.name,
+            })),
+          ]}
+        />
+      )}
       {list.developments.length > 1 && (
         <ChipRow
           label="Empreendimento"
@@ -367,11 +393,8 @@ function Filters({ list }) {
             {
               key: "all",
               label: "Todos",
-              count: list.developments.reduce(
-                (sum, development) => sum + development.total,
-                0,
-              ),
-              href: hrefFor({ status: list.status }),
+              count: sum(list.developments),
+              href: hrefFor({ city: list.city, status: list.status }),
               current: list.development === null,
             },
             ...list.developments.map((development) => ({
@@ -379,6 +402,7 @@ function Filters({ list }) {
               label: development.name,
               count: development.total,
               href: hrefFor({
+                city: list.city,
                 development: development.name,
                 status: list.status,
               }),
@@ -394,45 +418,15 @@ function Filters({ list }) {
           label: status.label,
           count: counts[status.id] ?? 0,
           color: status.color,
-          href: hrefFor({ development: list.development, status: status.id }),
+          href: hrefFor({
+            city: list.city,
+            development: list.development,
+            status: status.id,
+          }),
           current: list.status === status.id,
         }))}
       />
     </div>
-  );
-}
-
-function ChipRow({ label, items }) {
-  return (
-    <nav className={styles.chipRow} aria-label={label}>
-      <span className={styles.chipLabel} aria-hidden="true">
-        {label}
-      </span>
-      <ul className={styles.chips}>
-        {items.map((item) => (
-          <li key={item.key}>
-            <Link
-              href={item.href}
-              scroll={false}
-              className={styles.chip}
-              aria-current={item.current ? "page" : undefined}
-            >
-              {item.color && (
-                <span
-                  className={styles.dot}
-                  style={{ backgroundColor: item.color }}
-                  aria-hidden="true"
-                />
-              )}
-              {item.label}
-              <span className={styles.chipCount}>
-                {formatInteger(item.count)}
-              </span>
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </nav>
   );
 }
 
@@ -509,6 +503,7 @@ function Signatures({
           label: filter.label,
           count: counts[filter.id] ?? 0,
           href: hrefFor({
+            city: list.city,
             development: list.development,
             status: list.status,
             signature: filter.id,
@@ -581,6 +576,7 @@ function ChatProgress({ reading }) {
 
 function ContractTable({ list, status, refreshing, justRefreshed, onRefresh }) {
   const contracts = list.contracts;
+  const showCity = list.city === null && list.cities.length > 1;
   const showDevelopment = list.development === null;
   const showPendency = status.withChat === true;
   const showSignature = list.signature !== null;
@@ -608,6 +604,7 @@ function ContractTable({ list, status, refreshing, justRefreshed, onRefresh }) {
                 <th scope="col" className={styles.unit}>
                   Código
                 </th>
+                {showCity && <th scope="col">Cidade</th>}
                 {showDevelopment && <th scope="col">Empreendimento</th>}
                 <th scope="col" className={styles.unit}>
                   Identificador
@@ -630,6 +627,7 @@ function ContractTable({ list, status, refreshing, justRefreshed, onRefresh }) {
                 <tr key={item.source_code}>
                   {/* The contract's code in the source system, to search for it there */}
                   <td className={styles.unit}>{item.source_code}</td>
+                  {showCity && <td>{item.city ?? "–"}</td>}
                   {showDevelopment && <td>{item.development}</td>}
                   <td className={styles.unit}>{describeUnit(item)}</td>
                   <td>{item.broker ?? "–"}</td>
@@ -774,12 +772,23 @@ function describePosition(list) {
     0,
   );
 
-  return `Posição de ${formatMoment(list.latestReading.finished_at)} · ${countOf(total, "contrato", "contratos")}`;
+  const position = `Posição de ${formatMoment(list.latestReading.finished_at)} · ${countOf(total, "contrato", "contratos")}`;
+
+  // The title names the development, so the city goes here
+  return list.city && list.development
+    ? `${list.city} · ${position}`
+    : position;
 }
 
-function hrefFor({ development = null, status = null, signature = null }) {
+function hrefFor({
+  city = null,
+  development = null,
+  status = null,
+  signature = null,
+}) {
   const query = new URLSearchParams(
     Object.entries({
+      cidade: city,
       empreendimento: development,
       status,
       assinatura: signature,

@@ -34,7 +34,9 @@
       "broker": "broker.name",
       "reviewer": "reviewer.name",
       "sentAt": "sentAt",
-      "status": "review.status"
+      "status": "review.status",
+      "cityName": "city.name",
+      "developmentCode": "development.id"
     },
     "statuses": {
       "none": "awaiting",

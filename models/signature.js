@@ -241,11 +241,14 @@ async function run(sweepId, { signal } = {}) {
   }
 }
 
-// One contract on its own, for the refresh button: its requests searched by its code, and the detail of
-// the latest one when it is still open. A refused detail is saved as in a sweep; any other failure goes
-// up to the refresh.
+// One contract on its own, for the refresh button: its requests searched by its code in the list of its
+// city, and the detail of the latest one when it is still open. A refused detail is saved as in a sweep;
+// any other failure goes up to the refresh.
 async function checkContract(connection, contract) {
-  const requests = await connection.findSignatureRequests(contract.source_code);
+  const requests = await connection.findSignatureRequests(
+    contract.source_code,
+    contract.city_code,
+  );
 
   // Out of the list (it covers the last 366 days), the contract keeps what was saved before
   if (requests === null) {

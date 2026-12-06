@@ -36,6 +36,7 @@ const SAVE_CONTRACT = `
   ),
   saved AS (
     UPDATE contracts SET
+      city_name = $13,
       development = $2,
       identifier = $3,
       client_name = $4,
@@ -48,7 +49,7 @@ const SAVE_CONTRACT = `
       last_seen_at = now(),
       refreshed_at = now()
     WHERE id = $1
-    RETURNING id, source_code, status, broker, client_name
+    RETURNING id, source_code, city_code, status, broker, client_name
   ),
   changed AS (
     INSERT INTO contract_status_changes (contract_id, refresh_id, previous_status, status)
@@ -164,7 +165,7 @@ async function run(refreshId) {
 
   try {
     const { rows } = await database.query({
-      text: "SELECT id, source_code, status, broker, client_name FROM contracts WHERE id = $1;",
+      text: "SELECT id, source_code, city_code, status, broker, client_name FROM contracts WHERE id = $1;",
       values: [started.rows[0].contract_id],
     });
     const stored = rows[0];
@@ -178,7 +179,7 @@ async function run(refreshId) {
         : Promise.resolve();
     // What one of them gets is saved even when another is refused
     const [found, ...others] = await Promise.allSettled([
-      connection.findContract(stored.source_code),
+      connection.findContract(stored.source_code, stored.city_code),
       before.withChat ? readChat(stored) : null,
       before.withSignature ? signature.checkContract(connection, stored) : null,
     ]);
@@ -253,6 +254,7 @@ async function saveContract(refreshId, contractId, listed, timeZone) {
       listed.status,
       listed.sourceStatus,
       refreshId,
+      listed.cityName,
     ],
   });
 

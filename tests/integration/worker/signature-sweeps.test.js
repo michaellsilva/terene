@@ -215,6 +215,7 @@ describe("Worker process", () => {
 
       expect(contracts[1]).toEqual({
         source_code: 1,
+        city: "Cidade Alfa",
         development: "Residencial Alfa",
         identifier: "QD 01 LT 01",
         block: "01",
@@ -517,6 +518,61 @@ describe("Worker process", () => {
       const { signature_counts: counts } = await list();
 
       expect(counts.broker).toBe(result.checked_count);
+    });
+  });
+
+  describe("Sweeping the signatures of more than one city", () => {
+    const BETA = { id: "20", name: "Cidade Beta" };
+
+    beforeAll(async () => {
+      await orchestrator.stopWorker(worker);
+      worker = await orchestrator.startWorker({
+        env: { SOURCE_CITIES: "10,20:7" },
+      });
+    });
+
+    afterAll(async () => {
+      await orchestrator.stopWorker(worker);
+      worker = await orchestrator.startWorker();
+    });
+
+    test("Reads the list of requests of each city", async () => {
+      await read([
+        sourceContract(1),
+        sourceContract(2, {
+          city: BETA,
+          development: { id: 7, name: "Jardim Delta" },
+        }),
+      ]);
+      source.setProposals([
+        sourceProposal(1, [[101, REQUEST.open]]),
+        sourceProposal(2, [[102, REQUEST.open]], { city: BETA.id }),
+        // Of a development the reading leaves out: the sweep has no contract for it
+        sourceProposal(3, [[103, REQUEST.open]], { city: BETA.id }),
+      ]);
+      source.setSignatures(
+        101,
+        signersOf({ broker: SIGNATURE.waiting, buyer: SIGNATURE.signed }),
+      );
+      source.setSignatures(
+        102,
+        signersOf({ broker: SIGNATURE.signed, buyer: SIGNATURE.waiting }),
+      );
+
+      const result = await sweep();
+
+      expect(result).toMatchObject({
+        status: "done",
+        contract_count: 2,
+        listed_count: 2,
+        target_count: 2,
+      });
+      expect(source.state.signatureCities).toEqual(["10", "20"]);
+      expect(source.state.detailRequests.toSorted()).toEqual([101, 102]);
+      expect(statesOf(await list())).toEqual({
+        1: "missing_broker",
+        2: "missing_buyer",
+      });
     });
   });
 });

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { formatInteger, formatMoment } from "#components/format.js";
 import AccountBar from "#components/account-bar.js";
+import ChipRow from "#components/chip-row.js";
 import ForbiddenPage from "#components/forbidden-page.js";
 import { AlertIcon, Notice } from "#components/notice.js";
 import controller from "#infra/controller.js";
@@ -27,7 +28,7 @@ const percentFormat = new Intl.NumberFormat("pt-BR", {
 export const getServerSideProps = controller.guardPage(
   "read:reading",
   loadProps,
-  { summary: null, pendingSignatures: {} },
+  { summary: null, pendingSignatures: [] },
 );
 
 async function loadProps() {
@@ -35,7 +36,7 @@ async function loadProps() {
     const summary = await reading.getSummary();
     const pendingSignatures = summary.latestDone
       ? await contract.countPendingSignatures(summary.latestDone.id)
-      : {};
+      : [];
     return { props: { summary, pendingSignatures, databaseError: null } };
   } catch (error) {
     if (!(error instanceof ServiceError)) {
@@ -45,7 +46,7 @@ async function loadProps() {
     return {
       props: {
         summary: null,
-        pendingSignatures: {},
+        pendingSignatures: [],
         databaseError: { message: error.message, action: error.action },
       },
     };
@@ -146,7 +147,15 @@ function HomeContent({ user, summary, pendingSignatures, databaseError }) {
 
   const latest = summary?.latest ?? null;
   const latestDone = summary?.latestDone ?? null;
-  const developments = summary?.developments ?? [];
+  const allDevelopments = summary?.developments ?? [];
+  const cities = summarizeCities(allDevelopments);
+  // A city the summary does not have shows all of them
+  const city = cities.some(({ name }) => name === single(router.query.cidade))
+    ? single(router.query.cidade)
+    : null;
+  const developments = city
+    ? allDevelopments.filter((development) => development.city === city)
+    : allDevelopments;
   const busy = requesting || refreshing || activeReading !== null;
 
   return (
@@ -160,7 +169,7 @@ function HomeContent({ user, summary, pendingSignatures, databaseError }) {
           <div>
             <h1 className={layout.title}>Conferência de contratos</h1>
             <p className={layout.position}>
-              {describePosition(latestDone, developments)}
+              {describePosition(latestDone, developments, city)}
             </p>
           </div>
           <button
@@ -197,13 +206,44 @@ function HomeContent({ user, summary, pendingSignatures, databaseError }) {
           </Notice>
         )}
 
+        {cities.length > 1 && (
+          <div className={styles.filters}>
+            <ChipRow
+              label="Cidade"
+              items={[
+                {
+                  key: "all",
+                  label: "Todas",
+                  count: sumTotals(cities),
+                  href: "/",
+                  current: city === null,
+                },
+                ...cities.map((candidate) => ({
+                  key: candidate.name,
+                  label: candidate.name,
+                  count: candidate.total,
+                  href: `/?${new URLSearchParams({ cidade: candidate.name })}`,
+                  current: city === candidate.name,
+                })),
+              ]}
+            />
+          </div>
+        )}
+
         {developments.length > 0 ? (
           <section className={styles.developments} aria-label="Empreendimentos">
             {developments.map((development) => (
               <DevelopmentCard
-                key={development.name}
+                key={JSON.stringify([development.city, development.name])}
                 development={development}
-                pendingSignatures={pendingSignatures[development.name] ?? 0}
+                showCity={cities.length > 1}
+                pendingSignatures={
+                  pendingSignatures.find(
+                    (pending) =>
+                      pending.city === development.city &&
+                      pending.development === development.name,
+                  )?.count ?? 0
+                }
               />
             ))}
           </section>
@@ -225,11 +265,7 @@ function HomeContent({ user, summary, pendingSignatures, databaseError }) {
 
 function Progress({ reading, queueHint }) {
   if (reading.status === "running") {
-    return (
-      <Notice tone="info">
-        {`Lendo a lista de contratos: passada ${reading.passes + 1}.`}
-      </Notice>
-    );
+    return <Notice tone="info">{describeProgress(reading)}</Notice>;
   }
 
   return (
@@ -255,9 +291,15 @@ function LatestOutcome({ latest, hasData }) {
   }
 
   if (latest?.status === "mismatched") {
+    // The readings before the cities have none
+    const city = latest.cities?.find(
+      (candidate) => candidate.status === "mismatched",
+    );
+    const where = city?.name ? ` de ${city.name}` : "";
+
     return (
       <Notice tone="warning">
-        {`A leitura de ${formatMoment(latest.created_at)} não fechou: entraram ou saíram contratos da lista durante as ${latest.passes} passadas. Tente de novo em alguns minutos.${previousData}`}
+        {`A leitura de ${formatMoment(latest.created_at)} não fechou: entraram ou saíram contratos da lista${where} durante as ${city?.passes ?? latest.passes} passadas. Tente de novo em alguns minutos.${previousData}`}
       </Notice>
     );
   }
@@ -265,7 +307,7 @@ function LatestOutcome({ latest, hasData }) {
   return null;
 }
 
-function DevelopmentCard({ development, pendingSignatures }) {
+function DevelopmentCard({ development, showCity, pendingSignatures }) {
   const [highlight, setHighlight] = useState(null);
   const counts = new Map(
     development.statuses.map(({ status, count }) => [status, count]),
@@ -279,6 +321,9 @@ function DevelopmentCard({ development, pendingSignatures }) {
 
   return (
     <article className={styles.card}>
+      {showCity && development.city && (
+        <p className={styles.cardCity}>{development.city}</p>
+      )}
       <header className={styles.cardHeader}>
         <h2 className={styles.cardTitle}>{development.name}</h2>
         <p className={styles.cardTotal}>
@@ -333,7 +378,7 @@ function DevelopmentCard({ development, pendingSignatures }) {
                   aria-hidden="true"
                 />
                 <Link
-                  href={contractsHref(development.name, row.id)}
+                  href={contractsHref(development, row.id)}
                   className={styles.statusLink}
                 >
                   {row.label}
@@ -355,7 +400,7 @@ function DevelopmentCard({ development, pendingSignatures }) {
         <p className={styles.signatureNote}>
           <AlertIcon tone="warning" className={styles.noteIcon} />
           <Link
-            href={contractsHref(development.name, "approved", "pending")}
+            href={contractsHref(development, "approved", "pending")}
             className={styles.statusLink}
           >
             {pendingSignatures === 1
@@ -433,7 +478,26 @@ function StatusBar({ rows, total, highlight, onHighlight }) {
   );
 }
 
-function describePosition(latestDone, developments) {
+// "Lendo a lista de contratos de Cidade Beta (cidade 2 de 3): passada 1." The city's name comes with
+// its first pass.
+function describeProgress(reading) {
+  const cities = reading.cities ?? [];
+  const index = cities.findIndex((city) => city.status === "reading");
+
+  if (index === -1) {
+    return "Lendo a lista de contratos.";
+  }
+
+  const city = cities[index];
+  const where =
+    cities.length > 1
+      ? `${city.name ? ` de ${city.name}` : ""} (cidade ${index + 1} de ${cities.length})`
+      : "";
+
+  return `Lendo a lista de contratos${where}: passada ${city.passes + 1}.`;
+}
+
+function describePosition(latestDone, developments, city) {
   if (!latestDone) {
     return "Nenhuma leitura concluída ainda.";
   }
@@ -451,11 +515,37 @@ function describePosition(latestDone, developments) {
   const contracts = `${formatInteger(total)} ${total === 1 ? "contrato" : "contratos"}`;
   const places = `${developments.length} ${developments.length === 1 ? "empreendimento" : "empreendimentos"}`;
 
-  return `${moment} · ${contracts} em ${places}`;
+  return `${moment} · ${contracts} em ${places}${city ? ` de ${city}` : ""}`;
+}
+
+// The cities of the summary, by name, with their totals
+function summarizeCities(developments) {
+  const cities = new Map();
+
+  for (const development of developments.filter(({ city }) => city)) {
+    const city = cities.get(development.city) ?? {
+      name: development.city,
+      total: 0,
+    };
+    city.total += development.total;
+    cities.set(development.city, city);
+  }
+
+  return [...cities.values()].sort((first, second) =>
+    first.name.localeCompare(second.name, "pt-BR"),
+  );
+}
+
+function sumTotals(items) {
+  return items.reduce((sum, item) => sum + item.total, 0);
 }
 
 function contractsHref(development, status, signature) {
-  const query = new URLSearchParams({ empreendimento: development, status });
+  const query = new URLSearchParams({
+    ...(development.city && { cidade: development.city }),
+    empreendimento: development.name,
+    status,
+  });
 
   if (signature) {
     query.set("assinatura", signature);
@@ -466,6 +556,10 @@ function contractsHref(development, status, signature) {
 
 function formatShare(count, total) {
   return total > 0 ? percentFormat.format(count / total) : "–";
+}
+
+function single(value) {
+  return (Array.isArray(value) ? value[0] : value) || undefined;
 }
 
 function isRunning(candidate) {

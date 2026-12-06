@@ -11,7 +11,8 @@ import { ServiceError, SourceError } from "#infra/errors.js";
 // details of the queries (paths, parameters and field names) come from a profile file outside git.
 // The client knows five calls, sign in, the contract list, the list of signature requests, the detail of
 // one request and the chat history of one contract, and refuses any other path. Both lists can also be
-// searched by a contract's code, to read that one again on its own.
+// searched by a contract's code, to read that one again on its own. Both lists are read city by city,
+// for the cities of SOURCE_CITIES.
 
 const REQUEST_TIMEOUT_MS = 60_000;
 const NETWORK_ATTEMPTS = 3;
@@ -31,8 +32,10 @@ const REQUIRED_SETTINGS = [
   "SOURCE_LOGIN",
   "SOURCE_PASSWORD",
   "SOURCE_PROFILE",
-  "SOURCE_CITY",
+  "SOURCE_CITIES",
 ];
+// "10,20:7+8": the cities' codes, and after ":" the codes of the only developments read from that city
+const CITY_ENTRY = /^([\w-]+)(?::([\w-]+(?:\+[\w-]+)*))?$/;
 
 const fieldPath = z.string().min(1);
 const bodyFormat = z.enum(["form", "json"]).default("form");
@@ -64,7 +67,7 @@ const profileSchema = z.object({
   }),
   contractList: z.object({
     path: z.string().startsWith("/"),
-    // Request body: "{city}", "{page}" and "{pageSize}" are filled in for each page
+    // Request body: "{city}", "{page}", "{pageSize}" and "{search}" are filled in for each page
     body: z.record(z.string(), z.unknown()),
     pageSize: z.number().int().positive(),
     success: fieldPath,
@@ -81,6 +84,9 @@ const profileSchema = z.object({
       reviewer: fieldPath,
       sentAt: fieldPath,
       status: fieldPath,
+      // The city's name and the development's code, to keep only the developments of SOURCE_CITIES
+      cityName: fieldPath,
+      developmentCode: fieldPath,
     }),
     // The system's status code ("none" when the contract has no review yet) to the app's status
     statuses: z.record(z.string(), z.string()),
@@ -244,6 +250,8 @@ const signatureRequestsSchema = z.object({
 // Only these fields leave the answer: everything else, personal data included, is dropped here
 const contractSchema = z.object({
   code: z.number().int().positive(),
+  cityName: requiredText,
+  developmentCode: z.union([z.number().int(), requiredText]).transform(String),
   development: requiredText,
   identifier: requiredText,
   clientName: requiredText,
@@ -292,14 +300,41 @@ async function loadConfiguration() {
     url,
     login: process.env.SOURCE_LOGIN,
     password: process.env.SOURCE_PASSWORD,
-    city: process.env.SOURCE_CITY,
+    cities: parseCities(process.env.SOURCE_CITIES),
     profile,
   };
 }
 
-// Signs in and returns a session that reads the whole contract list, one pass per call
+// Each city once, in the order of the setting: { code, developments }, with no developments meaning all
+function parseCities(setting) {
+  const entries = setting
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  const cities = entries.map((entry) => CITY_ENTRY.exec(entry));
+  const codes = cities.map((city) => city?.[1]);
+
+  if (
+    cities.length === 0 ||
+    cities.includes(null) ||
+    new Set(codes).size !== codes.length
+  ) {
+    throw new SourceError({
+      message: "SOURCE_CITIES está num formato que o Terene não entende.",
+      action:
+        'Use os códigos das cidades separados por vírgula, cada cidade uma vez. Para ler só alguns empreendimentos de uma cidade, ponha os códigos deles depois de ":", separados por "+": 10,20:7+8.',
+    });
+  }
+
+  return cities.map(([, code, developments]) => ({
+    code,
+    developments: developments?.split("+") ?? [],
+  }));
+}
+
+// Signs in and returns a session that reads the contract list of one city per call, one pass each time
 async function connect() {
-  const { url, login, password, city, profile } = await loadConfiguration();
+  const { url, login, password, cities, profile } = await loadConfiguration();
   const cookies = new Map();
   const allowedPaths = new Set(
     [
@@ -417,7 +452,7 @@ async function connect() {
   }
 
   // "{search}" in the body is empty on a full read, and a contract's code when only that one is wanted
-  async function fetchPage(page, search = "") {
+  async function fetchPage(page, { city, search = "" }) {
     const { contractList } = profile;
     const answer = await call(contractList.path, {
       headers: { "content-type": "application/json" },
@@ -469,10 +504,12 @@ async function connect() {
     return parsed.data;
   }
 
-  function toContract(item) {
+  function toContract(item, cityCode) {
     const { fields, statuses } = profile.contractList;
     const parsed = contractSchema.safeParse({
       code: get(item, fields.code),
+      cityName: get(item, fields.cityName),
+      developmentCode: get(item, fields.developmentCode),
       development: get(item, fields.development),
       identifier: get(item, fields.identifier),
       clientName: get(item, fields.clientName),
@@ -491,22 +528,24 @@ async function connect() {
     const statusKey =
       contract.sourceStatus === null ? "none" : String(contract.sourceStatus);
 
-    return { ...contract, status: statuses[statusKey] ?? "unknown" };
+    return { ...contract, cityCode, status: statuses[statusKey] ?? "unknown" };
   }
 
-  // One pass over every page. The list can change while it is read, so a pass is complete only when
-  // every page reported the same total and no contract came twice.
-  async function readContracts() {
+  // One pass over every page of one city of SOURCE_CITIES. The list can change while it is read, so a
+  // pass is complete only when every page reported the same total and no contract came twice. The
+  // contracts of the developments left out of the setting are read, to tell whether the pass is
+  // complete, and then dropped.
+  async function readContracts(city) {
     const contracts = [];
     const reportedTotals = new Set();
     let totalPages = 1;
 
     for (let page = 1; page <= totalPages; page++) {
-      let result = await fetchPage(page);
+      let result = await fetchPage(page, { city: city.code });
 
       if (result === SESSION_LOST) {
         await signIn();
-        result = await fetchPage(page);
+        result = await fetchPage(page, { city: city.code });
       }
 
       if (result === SESSION_LOST) {
@@ -517,7 +556,9 @@ async function connect() {
 
       totalPages = result.totalPages;
       reportedTotals.add(result.totalRecords);
-      contracts.push(...result.items.map(toContract));
+      contracts.push(
+        ...result.items.map((item) => toContract(item, city.code)),
+      );
     }
 
     const codes = new Set(contracts.map((contract) => contract.code));
@@ -525,23 +566,33 @@ async function connect() {
       codes.size === contracts.length &&
       reportedTotals.size === 1 &&
       reportedTotals.has(contracts.length);
+    const kept =
+      city.developments.length > 0
+        ? contracts.filter((contract) =>
+            city.developments.includes(contract.developmentCode),
+          )
+        : contracts;
 
     return {
-      contracts: contracts.sort((first, second) => first.code - second.code),
+      contracts: kept.sort((first, second) => first.code - second.code),
+      // As the list writes it, even when every contract of the city is left out
+      cityName: contracts[0]?.cityName ?? null,
       complete,
       duplicates: contracts.length - codes.size,
+      leftOut: contracts.length - kept.length,
       reportedTotals: [...reportedTotals],
     };
   }
 
-  // One contract, searched by its code in the list: null when the list does not have it
-  async function findContract(code) {
+  // One contract, searched by its code in the list of its city: null when the list does not have it
+  async function findContract(code, cityCode) {
     requireSearch(profile.contractList.body, "contractList");
-    let result = await fetchPage(1, String(code));
+    const search = { city: cityCode, search: String(code) };
+    let result = await fetchPage(1, search);
 
     if (result === SESSION_LOST) {
       await renewSession();
-      result = await fetchPage(1, String(code));
+      result = await fetchPage(1, search);
     }
 
     if (result === SESSION_LOST) {
@@ -552,7 +603,7 @@ async function connect() {
 
     return (
       result.items
-        .map(toContract)
+        .map((item) => toContract(item, cityCode))
         .find((contract) => Number(contract.code) === Number(code)) ?? null
     );
   }
@@ -572,7 +623,7 @@ async function connect() {
     return settings;
   }
 
-  async function fetchSignaturePage(start, search = "") {
+  async function fetchSignaturePage(start, { city, search = "" }) {
     const settings = signatureSettings("signatureList");
     const answer = await call(
       settings.path,
@@ -651,14 +702,16 @@ async function connect() {
     };
   }
 
-  // The signature requests of one contract, searched by its code: null when the list does not have it
-  async function findSignatureRequests(code) {
+  // The signature requests of one contract, searched by its code in the list of its city: null when the
+  // list does not have it
+  async function findSignatureRequests(code, cityCode) {
     requireSearch(signatureSettings("signatureList").body, "signatureList");
-    let result = await fetchSignaturePage(0, String(code));
+    const search = { city: cityCode, search: String(code) };
+    let result = await fetchSignaturePage(0, search);
 
     if (result === SESSION_LOST) {
       await renewSession();
-      result = await fetchSignaturePage(0, String(code));
+      result = await fetchSignaturePage(0, search);
     }
 
     if (result === SESSION_LOST) {
@@ -675,20 +728,39 @@ async function connect() {
     );
   }
 
-  // One pass over the list of signature requests. Like the contract list, it can change while it is
-  // read: the pass says whether every page reported the same total and no contract came twice.
+  // One pass over the list of signature requests of every city of SOURCE_CITIES. Like the contract
+  // list, it can change while it is read: the pass says whether, in every city, every page reported the
+  // same total and no contract came twice. The sweep looks up only the contracts the reading saved, so
+  // the other developments of a city are not left out here.
   async function readSignatureRequests() {
+    const contracts = new Map();
+    let complete = true;
+
+    for (const city of cities) {
+      const read = await readSignatureRequestsOf(city.code);
+
+      for (const [code, requests] of read.contracts) {
+        contracts.set(code, requests);
+      }
+
+      complete &&= read.complete;
+    }
+
+    return { contracts, complete };
+  }
+
+  async function readSignatureRequestsOf(cityCode) {
     const contracts = new Map();
     const reportedTotals = new Set();
     let repeated = 0;
     let start = 0;
 
     for (let page = 1; page <= MAX_SIGNATURE_PAGES; page++) {
-      let result = await fetchSignaturePage(start);
+      let result = await fetchSignaturePage(start, { city: cityCode });
 
       if (result === SESSION_LOST) {
         await renewSession();
-        result = await fetchSignaturePage(start);
+        result = await fetchSignaturePage(start, { city: cityCode });
       }
 
       if (result === SESSION_LOST) {
@@ -943,7 +1015,7 @@ async function connect() {
   await signIn();
 
   return {
-    city,
+    cities,
     timeZone: profile.timeZone,
     pauseMs: readPause(),
     readsChat: Boolean(profile.chatHistory),

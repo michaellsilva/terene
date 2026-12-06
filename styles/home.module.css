@@ -1,3 +1,8 @@
+/* The city filter above the cards (components/chip-row.js) */
+.filters {
+  margin: 0 0 16px;
+}
+
 .developments {
   display: grid;
   gap: 16px;
@@ -21,6 +26,13 @@
   margin: 0;
   font-size: 18px;
   font-weight: 600;
+}
+
+/* The city above the development's name, when the page shows more than one */
+.cardCity {
+  margin: 0 0 2px;
+  color: var(--ink-secondary);
+  font-size: 13px;
 }
 
 .cardTotal {

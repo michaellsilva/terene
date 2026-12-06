@@ -36,7 +36,7 @@ describe("POST /api/v1/readings", () => {
         expect(responseBody).toEqual({
           id: responseBody.id,
           status: "queued",
-          city_code: null,
+          cities: null,
           passes: 0,
           contract_count: null,
           totals: null,

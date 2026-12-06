@@ -74,12 +74,14 @@ SOURCE_URL=https://...
 SOURCE_LOGIN=...
 SOURCE_PASSWORD=...
 SOURCE_PROFILE=docs/source-profile.json  # caminhos, campos e códigos de status do sistema
-SOURCE_CITY=...
+SOURCE_CITIES=...  # as cidades lidas; veja abaixo
 ```
 
 O perfil é um JSON no formato de `tests/fake-source.profile.json`, o perfil do sistema falso dos testes.
 
-Na página, "Ler agora" põe uma leitura na fila. O worker entra com a conta do robô e lê a lista página a página, em passadas, até duas passadas completas seguidas trazerem os mesmos contratos (no máximo 4). Então grava os contratos, o histórico de status e os totais por empreendimento. A leitura fica pronta aí, e o worker segue lendo o chat dos contratos com pendência (veja abaixo).
+`SOURCE_CITIES` diz quais cidades o Terene lê: os códigos delas no sistema de origem, separados por vírgula. Para ler só alguns empreendimentos de uma cidade, os códigos deles vêm depois de `:`, separados por `+`. Com `10,20:7+8`, entram a cidade 10 inteira e, da cidade 20, só os empreendimentos 7 e 8. O nome de cada cidade vem da própria lista.
+
+Na página, "Ler agora" põe uma leitura na fila. O worker entra com a conta do robô e lê a lista de cada cidade, uma depois da outra, página a página, em passadas, até duas passadas completas seguidas trazerem os mesmos contratos (no máximo 4 por cidade). Os contratos dos empreendimentos que ficam de fora são lidos para conferir a passada e descartados. Se uma cidade não fecha, a leitura não grava nada e a tela continua com a última completa. Quando todas fecham, o worker grava os contratos, o histórico de status e os totais por cidade e empreendimento. A leitura fica pronta aí, e o worker segue lendo o chat dos contratos com pendência (veja abaixo).
 
 ### Leitura da madrugada
 
@@ -92,6 +94,8 @@ Cada linha de `/contratos` tem o botão "Atualizar", que lê de novo só aquele 
 ## Contratos por status
 
 Na página inicial, cada status de cada empreendimento abre a página `/contratos`, com os contratos daquele status: o código do contrato no sistema de origem (para buscar por ele lá), o identificador ("QD 150 LT 048"), corretor e atendente, por quadra e lote. O nome do cliente e os outros dados pessoais ficam fora da lista.
+
+Com mais de uma cidade, as duas páginas têm o filtro "Cidade" (`?cidade=` no endereço), e escolher uma cidade deixa só os empreendimentos dela. Sem cidade escolhida, cada empreendimento aparece com o nome da sua cidade, e a lista de contratos ganha a coluna Cidade.
 
 Nos aprovados (Aprovado e Aprovado com pendência) e em Com pendência, a lista mostra também como estão as assinaturas, com filtros: falta o corretor, falta o comprador, só falta a empresa, assinados e sem verificação. "Verificar assinaturas" põe na fila uma varredura, que o worker faz em duas etapas, só leitura:
 

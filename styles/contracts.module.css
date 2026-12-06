@@ -1,67 +1,6 @@
-/* Rows of links that filter the list: development, status and signature */
+/* The rows of links that filter the list (components/chip-row.js) */
 .filters {
   margin: 0 0 16px;
-}
-
-.chipRow {
-  display: flex;
-  align-items: baseline;
-  gap: 4px 12px;
-  margin: 0 0 10px;
-}
-
-.chipLabel {
-  flex: none;
-  width: 104px;
-  color: var(--ink-secondary);
-  font-size: 13px;
-}
-
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 12px;
-  border: 1px solid var(--hairline);
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--ink);
-  font-size: 13px;
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.chip:hover {
-  background: #f3f3f3;
-}
-
-.chip:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-
-.chip[aria-current="page"] {
-  border-color: var(--ink);
-  background: var(--ink);
-  color: #ffffff;
-}
-
-.chipCount {
-  color: var(--ink-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-.chip[aria-current="page"] .chipCount {
-  color: #d9d9d9;
 }
 
 .dot {
@@ -69,11 +8,6 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-}
-
-/* A dark dot on the dark selected chip gets a light ring */
-.chip[aria-current="page"] .dot {
-  box-shadow: 0 0 0 1.5px #ffffff;
 }
 
 /* The signature panel of the approved contracts */
@@ -363,14 +297,6 @@
 }
 
 @media (max-width: 640px) {
-  .chipRow {
-    flex-direction: column;
-  }
-
-  .chipLabel {
-    width: auto;
-  }
-
   .signatures,
   .list {
     padding-right: 12px;

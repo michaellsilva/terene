@@ -12,15 +12,16 @@ import pendency from "#models/pendency.js";
 import signature from "#models/signature.js";
 
 // The list is read a page at a time while the team works on it. A contract that comes in or leaves
-// mid-pass shifts the pages, and a row is read twice or skipped. So a reading is valid only when two
-// complete passes in a row list the same contracts; statuses may change between them, and the latest
-// pass has the newest ones. The worker keeps reading until that happens or it reaches this many passes.
+// mid-pass shifts the pages, and a row is read twice or skipped. So the list of a city is valid only
+// when two complete passes in a row list the same contracts; statuses may change between them, and the
+// latest pass has the newest ones. The worker keeps reading a city until that happens or it reaches this
+// many passes, and the reading saves only when every city of SOURCE_CITIES got there.
 const MAX_PASSES = 4;
 const RECENT_LIMIT = 20;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const PUBLIC_COLUMNS = `
-  id, status, city_code, passes, contract_count, totals, unknown_statuses, error,
+  id, status, cities, passes, contract_count, totals, unknown_statuses, error,
   created_at, started_at, finished_at,
   chat_total, chat_read, chat_failed, chat_finished_at, chat_error
 `;
@@ -30,6 +31,8 @@ const SAVE_CONTRACTS = `
     SELECT *
     FROM jsonb_to_recordset($1::jsonb) AS contract (
       source_code bigint,
+      city_code text,
+      city_name text,
       development text,
       identifier text,
       client_name text,
@@ -48,15 +51,16 @@ const SAVE_CONTRACTS = `
   ),
   saved AS (
     INSERT INTO contracts (
-      source_code, city_code, development, identifier, client_name, seller, broker, reviewer,
-      sent_at, status, source_status, last_seen_at, last_reading_id
+      source_code, city_code, city_name, development, identifier, client_name, seller, broker,
+      reviewer, sent_at, status, source_status, last_seen_at, last_reading_id
     )
     SELECT
-      source_code, $2::varchar, development, identifier, client_name, seller, broker, reviewer,
-      sent_at AT TIME ZONE $4::text, status, source_status, now(), $3::uuid
+      source_code, city_code, city_name, development, identifier, client_name, seller, broker,
+      reviewer, sent_at AT TIME ZONE $3::text, status, source_status, now(), $2::uuid
     FROM incoming
     ON CONFLICT (source_code) DO UPDATE SET
       city_code = EXCLUDED.city_code,
+      city_name = EXCLUDED.city_name,
       development = EXCLUDED.development,
       identifier = EXCLUDED.identifier,
       client_name = EXCLUDED.client_name,
@@ -71,7 +75,7 @@ const SAVE_CONTRACTS = `
     RETURNING id, source_code, status
   )
   INSERT INTO contract_status_changes (contract_id, reading_id, previous_status, status)
-  SELECT saved.id, $3::uuid, previous.status, saved.status
+  SELECT saved.id, $2::uuid, previous.status, saved.status
   FROM saved
   LEFT JOIN previous USING (source_code)
   WHERE previous.status IS DISTINCT FROM saved.status;
@@ -128,7 +132,7 @@ async function findById(id) {
 }
 
 // What the home page shows: the latest reading, whatever its status, and the totals of the latest one
-// that finished well, grouped by development
+// that finished well, grouped by city and development
 async function getSummary() {
   const latestResult = await database.query(
     `SELECT ${PUBLIC_COLUMNS} FROM readings ORDER BY created_at DESC LIMIT 1;`,
@@ -181,29 +185,59 @@ async function collect(readingId, { signal, sweepAfter = false } = {}) {
   }
 }
 
-// The connection, to read the chats with, once the contracts are saved; null when the reading failed
+// The connection, to read the chats with, once the contracts are saved; null when the reading failed.
+// The cities are read one after the other, and the reading keeps where each one stands for the page:
+// its name once the list shows it, its passes, and "reading", "done" or "mismatched".
 async function readAndSave(readingId) {
   try {
     const connection = await source.connect();
-    await database.query({
-      text: "UPDATE readings SET city_code = $2 WHERE id = $1;",
-      values: [readingId, connection.city],
-    });
+    const cities = connection.cities.map((city) => ({
+      code: city.code,
+      developments: city.developments,
+      name: null,
+      status: "queued",
+      passes: 0,
+      contract_count: null,
+    }));
+    const progress = { cities, passes: 0 };
+    const contracts = [];
 
-    const pass = await readUntilTwoPassesMatch(readingId, connection);
+    for (const [index, city] of connection.cities.entries()) {
+      cities[index].status = "reading";
+      await saveProgress(readingId, progress);
 
-    if (!pass) {
-      await database.query({
-        text: "UPDATE readings SET status = 'mismatched', finished_at = now() WHERE id = $1;",
-        values: [readingId],
-      });
-      console.warn(
-        `[worker] reading ${readingId}: no two passes in a row matched after ${MAX_PASSES} passes`,
+      const pass = await readUntilTwoPassesMatch(
+        readingId,
+        connection,
+        city,
+        (current) => {
+          cities[index].passes++;
+          cities[index].name ??= current.cityName;
+          progress.passes++;
+          return saveProgress(readingId, progress);
+        },
       );
-      return null;
+
+      if (!pass) {
+        cities[index].status = "mismatched";
+        await saveProgress(readingId, progress);
+        await database.query({
+          text: "UPDATE readings SET status = 'mismatched', finished_at = now() WHERE id = $1;",
+          values: [readingId],
+        });
+        console.warn(
+          `[worker] reading ${readingId}: no two passes in a row of city ${city.code} matched after ${MAX_PASSES} passes`,
+        );
+        return null;
+      }
+
+      cities[index].status = "done";
+      cities[index].contract_count = pass.contracts.length;
+      contracts.push(...pass.contracts);
     }
 
-    await save(readingId, connection, pass.contracts);
+    await saveProgress(readingId, progress);
+    await save(readingId, connection, contracts);
     return connection;
   } catch (error) {
     await recordFailure(readingId, error);
@@ -211,18 +245,22 @@ async function readAndSave(readingId) {
   }
 }
 
-async function readUntilTwoPassesMatch(readingId, connection) {
+async function saveProgress(readingId, { cities, passes }) {
+  await database.query({
+    text: "UPDATE readings SET cities = $2, passes = $3 WHERE id = $1;",
+    values: [readingId, JSON.stringify(cities), passes],
+  });
+}
+
+async function readUntilTwoPassesMatch(readingId, connection, city, onPass) {
   let previous = null;
 
   for (let passNumber = 1; passNumber <= MAX_PASSES; passNumber++) {
-    const current = await connection.readContracts();
-    await database.query({
-      text: "UPDATE readings SET passes = $2 WHERE id = $1;",
-      values: [readingId, passNumber],
-    });
+    const current = await connection.readContracts(city);
+    await onPass(current);
 
     console.log(
-      `[worker] reading ${readingId} pass ${passNumber}: ${describePass(current, previous)}`,
+      `[worker] reading ${readingId} city ${city.code} pass ${passNumber}: ${describePass(current, previous)}`,
     );
 
     if (
@@ -251,9 +289,13 @@ function sameContracts(first, second) {
 
 // Counts and field names only: the log never carries a contract's data
 function describePass(current, previous) {
+  const leftOut =
+    current.leftOut > 0
+      ? ` (${current.leftOut} of other developments left out)`
+      : "";
   const shape = current.complete
-    ? `${current.contracts.length} contracts, complete`
-    : `${current.contracts.length} contracts, incomplete (${current.duplicates} repeated, totals reported ${current.reportedTotals.join("/")})`;
+    ? `${current.contracts.length} contracts${leftOut}, complete`
+    : `${current.contracts.length} contracts${leftOut}, incomplete (${current.duplicates} repeated, totals reported ${current.reportedTotals.join("/")})`;
 
   if (!previous) {
     return shape;
@@ -304,6 +346,8 @@ async function save(readingId, connection, contracts) {
 
   const rows = contracts.map((contract) => ({
     source_code: contract.code,
+    city_code: contract.cityCode,
+    city_name: contract.cityName,
     development: contract.development,
     identifier: contract.identifier,
     client_name: contract.clientName,
@@ -321,12 +365,7 @@ async function save(readingId, connection, contracts) {
     await client.query("BEGIN;");
     await client.query({
       text: SAVE_CONTRACTS,
-      values: [
-        JSON.stringify(rows),
-        connection.city,
-        readingId,
-        connection.timeZone,
-      ],
+      values: [JSON.stringify(rows), readingId, connection.timeZone],
     });
     await client.query({
       text: `
@@ -360,28 +399,32 @@ async function save(readingId, connection, contracts) {
 function countByDevelopmentAndStatus(contracts) {
   const counts = new Map();
 
-  for (const { development, status } of contracts) {
-    const key = JSON.stringify([development, status]);
+  for (const { cityName, development, status } of contracts) {
+    const key = JSON.stringify([cityName, development, status]);
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
 
   return [...counts]
     .map(([key, count]) => {
-      const [development, status] = JSON.parse(key);
-      return { development, status, count };
+      const [city, development, status] = JSON.parse(key);
+      return { city, development, status, count };
     })
     .sort(
       (first, second) =>
+        first.city.localeCompare(second.city) ||
         first.development.localeCompare(second.development) ||
         first.status.localeCompare(second.status),
     );
 }
 
+// By city, then the largest development first. The totals of the readings before the cities have none.
 function groupTotals(totals) {
   const developments = new Map();
 
-  for (const { development, status, count } of totals) {
-    const group = developments.get(development) ?? {
+  for (const { city = null, development, status, count } of totals) {
+    const key = JSON.stringify([city, development]);
+    const group = developments.get(key) ?? {
+      city,
       name: development,
       total: 0,
       cancelled: 0,
@@ -395,7 +438,7 @@ function groupTotals(totals) {
       group.statuses.push({ status, count });
     }
 
-    developments.set(development, group);
+    developments.set(key, group);
   }
 
   const order = contractStatus.list.map((status) => status.id);
@@ -410,7 +453,9 @@ function groupTotals(totals) {
     }))
     .sort(
       (first, second) =>
-        second.total - first.total || first.name.localeCompare(second.name),
+        (first.city ?? "").localeCompare(second.city ?? "") ||
+        second.total - first.total ||
+        first.name.localeCompare(second.name),
     );
 }
 

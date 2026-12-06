@@ -369,5 +369,98 @@ describe("GET /contratos", () => {
         expect(html).not.toContain("Lendo o chat");
       });
     });
+
+    describe("With the contracts of more than one city", () => {
+      beforeAll(async () => {
+        const readingId = await seed.insertDoneReading({
+          at: "2026-12-01T18:00:00Z",
+        });
+        await seed.insertContracts(readingId, [
+          [
+            31,
+            "Residencial Alfa",
+            "QD 1 LT 1",
+            "Ana Corretora",
+            "Bia Atendente",
+            "approved",
+            "missing_broker",
+          ],
+        ]);
+        await seed.insertContracts(
+          readingId,
+          [
+            [
+              41,
+              "Jardim Delta",
+              "QD 2 LT 1",
+              "Caio Corretor",
+              "Edu Atendente",
+              "approved",
+              "missing_buyer",
+            ],
+            [
+              42,
+              "Jardim Delta",
+              "QD 2 LT 2",
+              "Caio Corretor",
+              "Edu Atendente",
+              "pending",
+              null,
+            ],
+          ],
+          { city: { code: "20", name: "Cidade Beta" } },
+        );
+      });
+
+      test("Filters by city, with a column for the city while every city shows", async () => {
+        const all = await getPage("/contratos");
+
+        expect(all).toContain('aria-label="Cidade"');
+        expect(all).toContain(">Cidade</th>");
+        expect(textOf(all)).toContain(
+          "31 Cidade Alfa Residencial Alfa QD 1 LT 1 Ana Corretora",
+        );
+        expect(textOf(all)).toContain(
+          "41 Cidade Beta Jardim Delta QD 2 LT 1 Caio Corretor",
+        );
+        expect(all).toContain(
+          'href="/contratos?cidade=Cidade+Beta&amp;status=approved"',
+        );
+
+        const city = await getPage("/contratos?cidade=Cidade+Beta");
+
+        // The city is the title; one development, so no development filter
+        expect(city).toContain(">Cidade Beta</h1>");
+        expect(city).not.toContain(">Cidade</th>");
+        expect(city).not.toContain('aria-label="Empreendimento"');
+        expect(city).toContain("Posição de 01/12 às 15h00 · 2 contratos");
+        expect(city).toContain(
+          'href="/contratos?cidade=Cidade+Beta&amp;status=pending"',
+        );
+        expect(textOf(city)).toContain("41 Jardim Delta QD 2 LT 1");
+        expect(city).not.toContain("Ana Corretora");
+
+        const development = await getPage(
+          "/contratos?cidade=Cidade+Beta&empreendimento=Jardim+Delta",
+        );
+
+        expect(development).toContain(">Jardim Delta</h1>");
+        expect(development).toContain(
+          "Cidade Beta · Posição de 01/12 às 15h00 · 2 contratos",
+        );
+      });
+
+      test("Keeps the city when the status in the address is unknown", async () => {
+        const response = await fetch(
+          "http://localhost:3000/contratos?cidade=Cidade+Beta&status=whatever",
+          await orchestrator.asOperator({ redirect: "manual" }),
+        );
+
+        expect(response.status).toBe(307);
+        expect(response.headers.get("location")).toBe(
+          "/contratos?cidade=Cidade+Beta",
+        );
+      });
+    });
   });
 });
