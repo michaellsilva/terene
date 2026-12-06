@@ -10,6 +10,7 @@ beforeAll(async () => {
 async function get(query = {}) {
   return fetch(
     `http://localhost:3000/api/v1/contracts?${new URLSearchParams(query)}`,
+    await orchestrator.asOperator(),
   );
 }
 
@@ -51,6 +52,16 @@ const PENDENCY = {
 
 describe("GET /api/v1/contracts", () => {
   describe("Anonymous user", () => {
+    test("Is refused without the feature", async () => {
+      const response = await fetch("http://localhost:3000/api/v1/contracts");
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual(
+        orchestrator.forbidden("read:contract"),
+      );
+    });
+  });
+
+  describe("Default user", () => {
     test("With no finished reading", async () => {
       const body = await getList();
 

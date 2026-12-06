@@ -33,6 +33,7 @@ describe("Worker process", () => {
 
         const response = await fetch(
           `http://localhost:3000/api/v1/readings/${id}`,
+          await orchestrator.asOperator(),
         );
         expect(response.status).toBe(200);
 
@@ -58,6 +59,7 @@ describe("Worker process", () => {
 
         const response = await fetch(
           `http://localhost:3000/api/v1/sheet-syncs/${id}`,
+          await orchestrator.asOperator(),
         );
         expect(response.status).toBe(200);
 
@@ -85,6 +87,7 @@ describe("Worker process", () => {
 
         const response = await fetch(
           `http://localhost:3000/api/v1/signature-sweeps/${id}`,
+          await orchestrator.asOperator(),
         );
         expect(response.status).toBe(200);
 

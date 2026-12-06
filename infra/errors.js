@@ -19,10 +19,10 @@ export class InternalServerError extends BaseError {
 }
 
 export class ServiceError extends BaseError {
-  constructor({ cause, message } = {}) {
+  constructor({ cause, message, action } = {}) {
     super(message || "Serviço indisponível no momento.", { cause });
     this.name = "ServiceError";
-    this.action = "Verifique se o serviço está disponível.";
+    this.action = action || "Verifique se o serviço está disponível.";
     this.statusCode = 503;
   }
 }
@@ -66,6 +66,27 @@ export class ValidationError extends BaseError {
     this.name = "ValidationError";
     this.action = action || "Confira os dados enviados e tente de novo.";
     this.statusCode = 400;
+  }
+}
+
+// No session, or one that ended: the person has to log in
+export class UnauthorizedError extends BaseError {
+  constructor({ cause, message, action } = {}) {
+    super(message || "Usuário não autenticado.", { cause });
+    this.name = "UnauthorizedError";
+    this.action = action || "Faça login e tente de novo.";
+    this.statusCode = 401;
+  }
+}
+
+// Logged in or not, the user lacks the feature the request needs
+export class ForbiddenError extends BaseError {
+  constructor({ cause, message, action } = {}) {
+    super(message || "Você não tem permissão para fazer isto.", { cause });
+    this.name = "ForbiddenError";
+    this.action =
+      action || "Peça a um administrador do Terene a permissão necessária.";
+    this.statusCode = 403;
   }
 }
 

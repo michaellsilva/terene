@@ -9,11 +9,26 @@ beforeAll(async () => {
 
 describe("POST /api/v1/readings", () => {
   describe("Anonymous user", () => {
+    test("Is refused without the feature", async () => {
+      const response = await fetch("http://localhost:3000/api/v1/readings", {
+        method: "POST",
+      });
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual(
+        orchestrator.forbidden("create:reading"),
+      );
+    });
+  });
+
+  describe("Default user", () => {
     describe("Requesting a reading", () => {
       test("Queues it for the worker", async () => {
-        const response = await fetch("http://localhost:3000/api/v1/readings", {
-          method: "POST",
-        });
+        const response = await fetch(
+          "http://localhost:3000/api/v1/readings",
+          await orchestrator.asOperator({
+            method: "POST",
+          }),
+        );
         expect(response.status).toBe(201);
 
         const responseBody = await response.json();
@@ -60,9 +75,12 @@ describe("POST /api/v1/readings", () => {
       });
 
       test("Returns ServiceError", async () => {
-        const response = await fetch("http://localhost:3000/api/v1/readings", {
-          method: "POST",
-        });
+        const response = await fetch(
+          "http://localhost:3000/api/v1/readings",
+          await orchestrator.asOperator({
+            method: "POST",
+          }),
+        );
         expect(response.status).toBe(503);
 
         const responseBody = await response.json();

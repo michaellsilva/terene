@@ -4,7 +4,8 @@ import contract from "#models/contract.js";
 
 const router = createRouter();
 
-router.get(getHandler);
+router.use(controller.injectAnonymousOrUser);
+router.get(controller.canRequest("read:contract"), getHandler);
 
 export default router.handler(controller.errorHandlers);
 

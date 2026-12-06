@@ -9,9 +9,22 @@ beforeAll(async () => {
 
 describe("GET /api/v1/signature-sweeps", () => {
   describe("Anonymous user", () => {
+    test("Is refused without the feature", async () => {
+      const response = await fetch(
+        "http://localhost:3000/api/v1/signature-sweeps",
+      );
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual(
+        orchestrator.forbidden("read:signature_sweep"),
+      );
+    });
+  });
+
+  describe("Default user", () => {
     test("With no sweeps yet", async () => {
       const response = await fetch(
         "http://localhost:3000/api/v1/signature-sweeps",
+        await orchestrator.asOperator(),
       );
       expect(response.status).toBe(200);
       expect(response.headers.get("cache-control")).toBe("no-store");
@@ -31,6 +44,7 @@ describe("GET /api/v1/signature-sweeps", () => {
 
       const response = await fetch(
         "http://localhost:3000/api/v1/signature-sweeps",
+        await orchestrator.asOperator(),
       );
       expect(response.status).toBe(200);
 

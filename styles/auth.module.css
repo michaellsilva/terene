@@ -1,0 +1,90 @@
+/* Login, sign-up and activation: one narrow card in the middle of the page */
+.page {
+  max-width: 420px;
+  margin: 0 auto;
+  padding: 72px 24px 64px;
+}
+
+.brand {
+  margin: 0 0 12px;
+  color: var(--ink-secondary);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.card {
+  padding: 28px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.title {
+  margin: 0 0 6px;
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.lead {
+  margin: 0 0 20px;
+  color: var(--ink-secondary);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.form {
+  display: grid;
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.field {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.input {
+  padding: 10px 12px;
+  border: 1px solid #cfcfcf;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 400;
+}
+
+.input:focus-visible {
+  border-color: var(--focus);
+  outline: 2px solid var(--focus);
+  outline-offset: 0;
+}
+
+.hint {
+  color: var(--ink-secondary);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.submit {
+  width: 100%;
+  margin-top: 4px;
+}
+
+.footer {
+  margin: 20px 0 0;
+  color: var(--ink-secondary);
+  font-size: 14px;
+  text-align: center;
+}
+
+.footer a {
+  color: var(--ink);
+  text-underline-offset: 3px;
+}
+
+.footer a:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}

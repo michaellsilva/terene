@@ -7,12 +7,21 @@ beforeAll(async () => {
   await orchestrator.runPendingMigrations();
 });
 
+// Writing needs "write:review_sheet", so a write goes as the account that has it
 async function post(body) {
-  return fetch("http://localhost:3000/api/v1/sheet-syncs", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const as =
+    body?.mode === "write"
+      ? orchestrator.asSheetWriter
+      : orchestrator.asOperator;
+
+  return fetch(
+    "http://localhost:3000/api/v1/sheet-syncs",
+    await as({
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
 }
 
 async function insertSync(mode, status) {
@@ -25,6 +34,18 @@ async function insertSync(mode, status) {
 
 describe("POST /api/v1/sheet-syncs", () => {
   describe("Anonymous user", () => {
+    test("Is refused without the feature", async () => {
+      const response = await fetch("http://localhost:3000/api/v1/sheet-syncs", {
+        method: "POST",
+      });
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual(
+        orchestrator.forbidden("create:sheet_sync"),
+      );
+    });
+  });
+
+  describe("Default user", () => {
     describe("Before any finished reading", () => {
       test("Returns ValidationError", async () => {
         const response = await post({ mode: "simulation" });
@@ -106,6 +127,22 @@ describe("POST /api/v1/sheet-syncs", () => {
     });
 
     describe("Requesting a write", () => {
+      test("Without the feature to write in the spreadsheet", async () => {
+        const writeId = await insertSync("simulation", "done");
+        const response = await fetch(
+          "http://localhost:3000/api/v1/sheet-syncs",
+          await orchestrator.asOperator({
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ mode: "write", simulation_id: writeId }),
+          }),
+        );
+        expect(response.status).toBe(403);
+        expect(await response.json()).toEqual(
+          orchestrator.forbidden("write:review_sheet"),
+        );
+      });
+
       const invalidSimulation = {
         name: "ValidationError",
         message:

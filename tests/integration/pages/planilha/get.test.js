@@ -39,8 +39,9 @@ async function insertSync({ mode, status, readingId, at, ...fields }) {
   return result.rows[0].id;
 }
 
-async function getPage() {
-  const response = await fetch("http://localhost:3000/planilha");
+// The write button is only for whoever may write in the spreadsheet
+async function getPage(as = orchestrator.asSheetWriter) {
+  const response = await fetch("http://localhost:3000/planilha", await as());
   expect(response.status).toBe(200);
   return response.text();
 }
@@ -74,6 +75,17 @@ const newRows = [
 
 describe("GET /planilha", () => {
   describe("Anonymous user", () => {
+    test("Goes to the login, and back here after it", async () => {
+      const response = await fetch("http://localhost:3000/planilha", {
+        redirect: "manual",
+      });
+
+      expect(response.status).toBe(307);
+      expect(response.headers.get("location")).toBe("/login?next=%2Fplanilha");
+    });
+  });
+
+  describe("Default user", () => {
     describe("Opening the review spreadsheet page", () => {
       let readingId;
 
@@ -140,6 +152,20 @@ describe("GET /planilha", () => {
         expect(html).toContain("Fora da planilha");
         expect(html).toContain("Identificador fora do padrão QD … LT …");
         expect(html).not.toContain("Nenhuma simulação ainda.");
+        expect(html).not.toContain(
+          "Gravar na planilha é só para quem tem a permissão de gravação.",
+        );
+      });
+
+      test("With a finished simulation, without the feature to write", async () => {
+        const html = await getPage(orchestrator.asOperator);
+
+        expect(html).toContain("Simulação de 01/12 às 10h05");
+        expect(html).toContain("QUADRA 141A LOTE 004");
+        expect(html).not.toContain("Gravar 3 linhas na planilha");
+        expect(html).toContain(
+          "Gravar na planilha é só para quem tem a permissão de gravação. Peça a um administrador do Terene.",
+        );
       });
 
       test("With a write that failed after the simulation", async () => {

@@ -1,0 +1,192 @@
+import database from "#infra/database.js";
+import orchestrator from "#tests/orchestrator.js";
+
+const ACTIVATION_LINK =
+  /^http:\/\/localhost:3000\/cadastro\/ativar\/[0-9a-f-]{36}$/m;
+
+beforeAll(async () => {
+  await orchestrator.waitForAllServices();
+  await orchestrator.clearDatabase();
+  await orchestrator.runPendingMigrations();
+});
+
+beforeEach(async () => {
+  await orchestrator.deleteAllEmails();
+});
+
+async function post(body, options = {}) {
+  return fetch("http://localhost:3000/api/v1/users", {
+    ...options,
+    method: "POST",
+    headers: { "content-type": "application/json", ...options.headers },
+    body: JSON.stringify(body),
+  });
+}
+
+function invalid(message, action) {
+  return { name: "ValidationError", message, action, status_code: 400 };
+}
+
+describe("POST /api/v1/users", () => {
+  describe("Anonymous user", () => {
+    describe("With valid data", () => {
+      test("Creates the account waiting for activation and emails the link", async () => {
+        const response = await post({
+          username: "maria.silva",
+          email: "Maria.Silva@Example.com",
+          password: "senha-forte-1",
+        });
+        expect(response.status).toBe(201);
+
+        const responseBody = await response.json();
+
+        // No email and no password in the answer
+        expect(responseBody).toEqual({
+          id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+          username: "maria.silva",
+          features: ["read:activation_token"],
+          created_at: expect.any(String),
+          updated_at: expect.any(String),
+        });
+
+        const stored = await database.query({
+          text: "SELECT email, password FROM users WHERE id = $1;",
+          values: [responseBody.id],
+        });
+        expect(stored.rows[0].email).toBe("maria.silva@example.com");
+        expect(stored.rows[0].password).toMatch(/^scrypt\$32768\$8\$1\$/);
+        expect(stored.rows[0].password).not.toContain("senha-forte-1");
+
+        const email = await orchestrator.getLastEmail();
+
+        expect(email).toMatchObject({
+          from: "nao-responda@terene.test",
+          to: ["maria.silva@example.com"],
+          subject: "Ative sua conta no Terene",
+        });
+        expect(email.text).toContain("Olá, maria.silva!");
+        expect(email.text).toMatch(ACTIVATION_LINK);
+      });
+    });
+
+    describe("With invalid data", () => {
+      test("A username already in use, in other letters", async () => {
+        await orchestrator.createUser({ username: "joao" });
+
+        const response = await post({
+          username: "JOAO",
+          email: "outro.joao@example.com",
+          password: "senha-forte-1",
+        });
+        expect(response.status).toBe(400);
+
+        expect(await response.json()).toEqual(
+          invalid(
+            "O nome de usuário informado já está em uso.",
+            "Escolha outro nome de usuário.",
+          ),
+        );
+        expect(await orchestrator.getLastEmail()).toBeNull();
+      });
+
+      test("An email already in use, in other letters", async () => {
+        await orchestrator.createUser({ email: "ana@example.com" });
+
+        const response = await post({
+          username: "ana.outra",
+          email: "ANA@example.com",
+          password: "senha-forte-1",
+        });
+        expect(response.status).toBe(400);
+
+        expect(await response.json()).toEqual(
+          invalid(
+            "O email informado já está em uso.",
+            "Faça login com esse email ou use outro.",
+          ),
+        );
+      });
+
+      test("An email of a domain that is not the company's", async () => {
+        const response = await post({
+          username: "visitante",
+          email: "visitante@example.org",
+          password: "senha-forte-1",
+        });
+        expect(response.status).toBe(400);
+
+        expect(await response.json()).toEqual(
+          invalid(
+            "Use o seu email da empresa.",
+            "O cadastro aceita emails de: example.com.",
+          ),
+        );
+      });
+
+      test("An address that is not an email", async () => {
+        const response = await post({
+          username: "sem.email",
+          email: "sem-arroba",
+          password: "senha-forte-1",
+        });
+        expect(response.status).toBe(400);
+
+        expect(await response.json()).toEqual(
+          invalid(
+            "O email informado não é válido.",
+            "Confira o email e tente de novo.",
+          ),
+        );
+      });
+
+      test("A username with spaces or accents", async () => {
+        const response = await post({
+          username: "joão silva",
+          email: "joao.silva@example.com",
+          password: "senha-forte-1",
+        });
+        expect(response.status).toBe(400);
+
+        expect(await response.json()).toEqual(
+          invalid(
+            "O nome de usuário precisa ter de 3 a 30 caracteres: letras sem acento, números, ponto, hífen ou sublinhado.",
+            'Escolha um nome de usuário como "maria.silva".',
+          ),
+        );
+      });
+
+      test("A password shorter than 8 characters", async () => {
+        const response = await post({
+          username: "senha.curta",
+          email: "senha.curta@example.com",
+          password: "1234567",
+        });
+        expect(response.status).toBe(400);
+
+        expect(await response.json()).toEqual(
+          invalid(
+            "A senha precisa ter de 8 a 128 caracteres.",
+            "Escolha outra senha.",
+          ),
+        );
+      });
+    });
+  });
+
+  describe("Default user", () => {
+    test("Is refused: an account does not create others", async () => {
+      const response = await post(
+        {
+          username: "mais.um",
+          email: "mais.um@example.com",
+          password: "senha-forte-1",
+        },
+        await orchestrator.asOperator(),
+      );
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual(
+        orchestrator.forbidden("create:user"),
+      );
+    });
+  });
+});

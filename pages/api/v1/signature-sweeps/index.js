@@ -4,8 +4,9 @@ import signature from "#models/signature.js";
 
 const router = createRouter();
 
-router.get(getHandler);
-router.post(postHandler);
+router.use(controller.injectAnonymousOrUser);
+router.get(controller.canRequest("read:signature_sweep"), getHandler);
+router.post(controller.canRequest("create:signature_sweep"), postHandler);
 
 export default router.handler(controller.errorHandlers);
 

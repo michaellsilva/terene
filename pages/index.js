@@ -3,7 +3,10 @@ import { useRouter } from "next/router";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { formatInteger, formatMoment } from "#components/format.js";
+import AccountBar from "#components/account-bar.js";
+import ForbiddenPage from "#components/forbidden-page.js";
 import { AlertIcon, Notice } from "#components/notice.js";
+import controller from "#infra/controller.js";
 import { ServiceError } from "#infra/errors.js";
 import contract from "#models/contract.js";
 import contractStatus from "#models/contract-status.js";
@@ -20,7 +23,14 @@ const percentFormat = new Intl.NumberFormat("pt-BR", {
   minimumFractionDigits: 1,
   maximumFractionDigits: 1,
 });
-export async function getServerSideProps() {
+// Only for a logged-in user with "read:reading"
+export const getServerSideProps = controller.guardPage(
+  "read:reading",
+  loadProps,
+  { summary: null, pendingSignatures: {} },
+);
+
+async function loadProps() {
   try {
     const summary = await reading.getSummary();
     const pendingSignatures = summary.latestDone
@@ -42,7 +52,15 @@ export async function getServerSideProps() {
   }
 }
 
-export default function Home({ summary, pendingSignatures, databaseError }) {
+export default function Home({ user, forbidden, ...props }) {
+  if (forbidden) {
+    return <ForbiddenPage user={user} title="Conferência de contratos" />;
+  }
+
+  return <HomeContent user={user} {...props} />;
+}
+
+function HomeContent({ user, summary, pendingSignatures, databaseError }) {
   const router = useRouter();
   const [activeReading, setActiveReading] = useState(() =>
     isRunning(summary?.latest) ? summary.latest : null,
@@ -137,6 +155,7 @@ export default function Home({ summary, pendingSignatures, databaseError }) {
         <title>Terene · Conferência de contratos</title>
       </Head>
       <main className={layout.page}>
+        <AccountBar user={user} />
         <header className={layout.header}>
           <div>
             <h1 className={layout.title}>Conferência de contratos</h1>

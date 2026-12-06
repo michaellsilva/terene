@@ -1,0 +1,317 @@
+import database from "#infra/database.js";
+import { NotFoundError, ValidationError } from "#infra/errors.js";
+import password from "#infra/password.js";
+import authorization from "#models/authorization.js";
+
+// Never the password hash: only authentication reads it, with findCredentialsByEmail
+const PUBLIC_COLUMNS = "id, username, email, features, created_at, updated_at";
+const USERNAME = /^[A-Za-z0-9_.-]{3,30}$/;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL_MAX_LENGTH = 254;
+const PASSWORD_MIN_LENGTH = 8;
+// scrypt takes any length; the limit keeps a huge password from tying up the server
+const PASSWORD_MAX_LENGTH = 128;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// A new account can do nothing until its email is confirmed by the activation link
+async function create(input) {
+  const values = {
+    username: validUsername(input?.username),
+    email: validEmail(input?.email),
+    password: validPassword(input?.password),
+  };
+
+  await assertUnique(values);
+  const passwordHash = await password.hash(values.password);
+
+  const result = await withUniqueCheck(() =>
+    database.query({
+      text: `
+        INSERT INTO users (username, email, password, features)
+        VALUES ($1, $2, $3, $4)
+        RETURNING ${PUBLIC_COLUMNS};`,
+      values: [
+        values.username,
+        values.email,
+        passwordHash,
+        authorization.features.pendingActivation,
+      ],
+    }),
+  );
+
+  return result.rows[0];
+}
+
+async function findOneByUsername(username) {
+  const result = await database.query({
+    text: `SELECT ${PUBLIC_COLUMNS} FROM users WHERE lower(username) = lower($1);`,
+    values: [String(username ?? "")],
+  });
+
+  if (result.rowCount === 0) {
+    throw new NotFoundError({
+      message: "O nome de usuário informado não foi encontrado.",
+      action: "Confira se o nome de usuário está certo.",
+    });
+  }
+
+  return result.rows[0];
+}
+
+async function findOneById(id) {
+  const result = UUID.test(String(id))
+    ? await database.query({
+        text: `SELECT ${PUBLIC_COLUMNS} FROM users WHERE id = $1;`,
+        values: [id],
+      })
+    : { rowCount: 0, rows: [] };
+
+  if (result.rowCount === 0) {
+    throw new NotFoundError({
+      message: "Usuário não encontrado.",
+      action: "Confira se o id do usuário está certo.",
+    });
+  }
+
+  return result.rows[0];
+}
+
+// For authentication only: the user and the stored hash, or null
+async function findCredentialsByEmail(email) {
+  const result = await database.query({
+    text: `SELECT ${PUBLIC_COLUMNS}, password FROM users WHERE lower(email) = lower($1);`,
+    values: [String(email ?? "").trim()],
+  });
+
+  if (result.rowCount === 0) {
+    return null;
+  }
+
+  const { password: passwordHash, ...user } = result.rows[0];
+  return { user, passwordHash };
+}
+
+// Changes the username, the email or the password; whatever is left out stays as it was
+async function update(username, input) {
+  const current = await findOneByUsername(username);
+  const values = {};
+
+  if (input?.username !== undefined) {
+    values.username = validUsername(input.username);
+  }
+
+  if (input?.email !== undefined) {
+    values.email = validEmail(input.email);
+  }
+
+  if (input?.password !== undefined) {
+    values.password = await password.hash(validPassword(input.password));
+  }
+
+  if (Object.keys(values).length === 0) {
+    throw new ValidationError({
+      message: "Nada para atualizar.",
+      action: "Envie username, email ou password.",
+    });
+  }
+
+  await assertUnique(values, current.id);
+
+  const result = await withUniqueCheck(() =>
+    database.query({
+      text: `
+        UPDATE users SET
+          username = COALESCE($2, username),
+          email = COALESCE($3, email),
+          password = COALESCE($4, password),
+          updated_at = now()
+        WHERE id = $1
+        RETURNING ${PUBLIC_COLUMNS};`,
+      values: [
+        current.id,
+        values.username ?? null,
+        values.email ?? null,
+        values.password ?? null,
+      ],
+    }),
+  );
+
+  return result.rows[0];
+}
+
+async function setFeatures(userId, features) {
+  const result = await database.query({
+    text: `
+      UPDATE users SET features = $2, updated_at = now()
+      WHERE id = $1
+      RETURNING ${PUBLIC_COLUMNS};`,
+    values: [userId, features],
+  });
+
+  return result.rows[0];
+}
+
+async function addFeatures(userId, features) {
+  const result = await database.query({
+    text: `
+      UPDATE users
+      SET features = ARRAY(SELECT DISTINCT unnest(features || $2::varchar[]) ORDER BY 1), updated_at = now()
+      WHERE id = $1
+      RETURNING ${PUBLIC_COLUMNS};`,
+    values: [userId, features],
+  });
+
+  return result.rows[0];
+}
+
+async function removeFeatures(userId, features) {
+  const result = await database.query({
+    text: `
+      UPDATE users
+      SET features = ARRAY(SELECT unnest(features) EXCEPT SELECT unnest($2::varchar[]) ORDER BY 1),
+        updated_at = now()
+      WHERE id = $1
+      RETURNING ${PUBLIC_COLUMNS};`,
+    values: [userId, features],
+  });
+
+  return result.rows[0];
+}
+
+function validUsername(value) {
+  const username = typeof value === "string" ? value.trim() : "";
+
+  if (!USERNAME.test(username)) {
+    throw new ValidationError({
+      message:
+        "O nome de usuário precisa ter de 3 a 30 caracteres: letras sem acento, números, ponto, hífen ou sublinhado.",
+      action: 'Escolha um nome de usuário como "maria.silva".',
+    });
+  }
+
+  return username;
+}
+
+// Only addresses of the domains in AUTH_ALLOWED_EMAIL_DOMAINS: the app shows the company's contracts
+function validEmail(value) {
+  const email = typeof value === "string" ? value.trim().toLowerCase() : "";
+
+  if (email.length > EMAIL_MAX_LENGTH || !EMAIL.test(email)) {
+    throw new ValidationError({
+      message: "O email informado não é válido.",
+      action: "Confira o email e tente de novo.",
+    });
+  }
+
+  const domains = allowedDomains();
+
+  if (domains.length === 0) {
+    throw new ValidationError({
+      message: "O cadastro está fechado: nenhum domínio de email foi liberado.",
+      action:
+        "Quem administra o Terene precisa preencher AUTH_ALLOWED_EMAIL_DOMAINS.",
+    });
+  }
+
+  if (!domains.includes(email.split("@").at(-1))) {
+    throw new ValidationError({
+      message: "Use o seu email da empresa.",
+      action: `O cadastro aceita emails de: ${domains.join(", ")}.`,
+    });
+  }
+
+  return email;
+}
+
+function validPassword(value) {
+  if (
+    typeof value !== "string" ||
+    value.length < PASSWORD_MIN_LENGTH ||
+    value.length > PASSWORD_MAX_LENGTH
+  ) {
+    throw new ValidationError({
+      message: `A senha precisa ter de ${PASSWORD_MIN_LENGTH} a ${PASSWORD_MAX_LENGTH} caracteres.`,
+      action: "Escolha outra senha.",
+    });
+  }
+
+  return value;
+}
+
+function allowedDomains() {
+  return (process.env.AUTH_ALLOWED_EMAIL_DOMAINS ?? "")
+    .split(",")
+    .map((domain) => domain.trim().toLowerCase().replace(/^@/, ""))
+    .filter(Boolean);
+}
+
+async function assertUnique({ username, email }, exceptId = null) {
+  if (username !== undefined) {
+    const taken = await database.query({
+      text: "SELECT 1 FROM users WHERE lower(username) = lower($1) AND id IS DISTINCT FROM $2;",
+      values: [username, exceptId],
+    });
+
+    if (taken.rowCount > 0) {
+      throw usernameTaken();
+    }
+  }
+
+  if (email !== undefined) {
+    const taken = await database.query({
+      text: "SELECT 1 FROM users WHERE lower(email) = lower($1) AND id IS DISTINCT FROM $2;",
+      values: [email, exceptId],
+    });
+
+    if (taken.rowCount > 0) {
+      throw emailTaken();
+    }
+  }
+}
+
+// Two requests at the same moment both pass assertUnique; the unique indexes stop the second one
+async function withUniqueCheck(run) {
+  try {
+    return await run();
+  } catch (error) {
+    if (
+      error.code === "23505" &&
+      error.constraint === "users_username_unique"
+    ) {
+      throw usernameTaken();
+    }
+
+    if (error.code === "23505" && error.constraint === "users_email_unique") {
+      throw emailTaken();
+    }
+
+    throw error;
+  }
+}
+
+function usernameTaken() {
+  return new ValidationError({
+    message: "O nome de usuário informado já está em uso.",
+    action: "Escolha outro nome de usuário.",
+  });
+}
+
+function emailTaken() {
+  return new ValidationError({
+    message: "O email informado já está em uso.",
+    action: "Faça login com esse email ou use outro.",
+  });
+}
+
+const user = {
+  create,
+  findOneByUsername,
+  findOneById,
+  findCredentialsByEmail,
+  update,
+  setFeatures,
+  addFeatures,
+  removeFeatures,
+};
+
+export default user;

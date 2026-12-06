@@ -20,5 +20,17 @@ services:
       # Named, so the readings and the status history survive `npm run services:down`
       - database:/var/lib/postgresql
 
+  # Catches every email the app sends in development and in the tests, with an API to read them
+  email:
+    image: axllent/mailpit:v1.34.1
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+
 volumes:
   database:

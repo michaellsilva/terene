@@ -3,27 +3,64 @@ import orchestrator from "#tests/orchestrator.js";
 beforeAll(async () => {
   await orchestrator.waitForAllServices();
   await orchestrator.clearDatabase();
+  await orchestrator.runPendingMigrations();
 });
 
 describe("GET /api/v1/migrations", () => {
   describe("Anonymous user", () => {
-    describe("Retrieving pending migrations", () => {
-      test("Lists them without running", async () => {
-        const response = await fetch("http://localhost:3000/api/v1/migrations");
-        expect(response.status).toBe(200);
+    test("Is refused", async () => {
+      const response = await fetch("http://localhost:3000/api/v1/migrations");
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual(
+        orchestrator.forbidden("read:migration"),
+      );
+    });
+  });
 
-        const responseBody = await response.json();
+  describe("Default user", () => {
+    test("Is refused", async () => {
+      const response = await fetch(
+        "http://localhost:3000/api/v1/migrations",
+        await orchestrator.asOperator(),
+      );
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual(
+        orchestrator.forbidden("read:migration"),
+      );
+    });
+  });
 
-        expect(Array.isArray(responseBody)).toBe(true);
-        expect(responseBody.length).toBeGreaterThan(0);
+  describe("Admin user", () => {
+    test("With nothing pending", async () => {
+      const response = await fetch(
+        "http://localhost:3000/api/v1/migrations",
+        await orchestrator.asAdministrator(),
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual([]);
+    });
 
-        const secondResponse = await fetch(
-          "http://localhost:3000/api/v1/migrations",
-        );
-        const secondResponseBody = await secondResponse.json();
+    test("Lists a pending migration without running it", async () => {
+      await orchestrator.rollbackLastMigration();
 
-        expect(secondResponseBody).toEqual(responseBody);
-      });
+      const response = await fetch(
+        "http://localhost:3000/api/v1/migrations",
+        await orchestrator.asAdministrator(),
+      );
+      expect(response.status).toBe(200);
+
+      const responseBody = await response.json();
+
+      expect(responseBody).toEqual([
+        { name: expect.stringMatching(/^\d+_/), timestamp: expect.any(Number) },
+      ]);
+
+      const secondResponse = await fetch(
+        "http://localhost:3000/api/v1/migrations",
+        await orchestrator.asAdministrator(),
+      );
+
+      expect(await secondResponse.json()).toEqual(responseBody);
     });
   });
 });

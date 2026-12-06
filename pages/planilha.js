@@ -8,8 +8,12 @@ import {
   formatMoment,
   listNames,
 } from "#components/format.js";
+import AccountBar from "#components/account-bar.js";
+import ForbiddenPage from "#components/forbidden-page.js";
 import { Notice } from "#components/notice.js";
+import controller from "#infra/controller.js";
 import { ServiceError } from "#infra/errors.js";
+import authorization from "#models/authorization.js";
 import contractStatus from "#models/contract-status.js";
 import reviewSheet from "#models/review-sheet.js";
 import layout from "../styles/layout.module.css";
@@ -19,7 +23,14 @@ const POLL_INTERVAL_MS = 1_000;
 // A comparison still queued after this long means the worker is probably off
 const QUEUE_HINT_MS = 10_000;
 
-export async function getServerSideProps() {
+// Only for a logged-in user with "read:sheet_sync"
+export const getServerSideProps = controller.guardPage(
+  "read:sheet_sync",
+  loadProps,
+  { overview: null },
+);
+
+async function loadProps() {
   try {
     const overview = await reviewSheet.getOverview();
     return { props: { overview, databaseError: null } };
@@ -37,7 +48,15 @@ export async function getServerSideProps() {
   }
 }
 
-export default function ReviewSheet({ overview, databaseError }) {
+export default function ReviewSheet({ user, forbidden, ...props }) {
+  if (forbidden) {
+    return <ForbiddenPage user={user} title="Planilha da 2ª conferência" />;
+  }
+
+  return <ReviewSheetContent user={user} {...props} />;
+}
+
+function ReviewSheetContent({ user, overview, databaseError }) {
   const router = useRouter();
   const [activeSync, setActiveSync] = useState(() =>
     isRunning(overview?.latestSync) ? overview.latestSync : null,
@@ -138,6 +157,7 @@ export default function ReviewSheet({ overview, databaseError }) {
         <title>Terene · Planilha da 2ª conferência</title>
       </Head>
       <main className={layout.page}>
+        <AccountBar user={user} />
         <header className={layout.header}>
           <div>
             <p className={layout.back}>
@@ -196,6 +216,7 @@ export default function ReviewSheet({ overview, databaseError }) {
             result={latestResult}
             latestReading={latestReading}
             canWrite={ready && !busy}
+            mayWrite={authorization.can(user, "write:review_sheet")}
             onWrite={() =>
               requestSync({ mode: "write", simulation_id: latestResult.id })
             }
@@ -252,7 +273,7 @@ function LatestOutcome({ latestSync, hasResult }) {
   );
 }
 
-function Result({ result, latestReading, canWrite, onWrite }) {
+function Result({ result, latestReading, canWrite, mayWrite, onWrite }) {
   const isWrite = result.mode === "write";
   const newRows = result.new_rows ?? [];
   const divergences = result.divergences ?? [];
@@ -300,12 +321,19 @@ function Result({ result, latestReading, canWrite, onWrite }) {
         </Notice>
       )}
 
-      {writable && (
+      {writable && mayWrite && (
         <WriteControl
           count={newRows.length}
           disabled={!canWrite}
           onWrite={onWrite}
         />
+      )}
+
+      {writable && !mayWrite && (
+        <p className={styles.resultNote}>
+          Gravar na planilha é só para quem tem a permissão de gravação. Peça a
+          um administrador do Terene.
+        </p>
       )}
 
       <DataTable

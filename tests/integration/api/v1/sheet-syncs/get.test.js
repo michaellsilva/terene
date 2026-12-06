@@ -9,10 +9,21 @@ beforeAll(async () => {
 
 describe("GET /api/v1/sheet-syncs", () => {
   describe("Anonymous user", () => {
+    test("Is refused without the feature", async () => {
+      const response = await fetch("http://localhost:3000/api/v1/sheet-syncs");
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual(
+        orchestrator.forbidden("read:sheet_sync"),
+      );
+    });
+  });
+
+  describe("Default user", () => {
     describe("Listing the comparisons with the spreadsheet", () => {
       test("With none yet", async () => {
         const response = await fetch(
           "http://localhost:3000/api/v1/sheet-syncs",
+          await orchestrator.asOperator(),
         );
         expect(response.status).toBe(200);
         expect(response.headers.get("cache-control")).toBe("no-store");
@@ -29,6 +40,7 @@ describe("GET /api/v1/sheet-syncs", () => {
 
         const response = await fetch(
           "http://localhost:3000/api/v1/sheet-syncs",
+          await orchestrator.asOperator(),
         );
         expect(response.status).toBe(200);
 
