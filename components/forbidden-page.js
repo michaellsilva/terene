@@ -23,7 +23,7 @@ export default function ForbiddenPage({ user, title }) {
         </header>
         <Notice tone="warning">
           Sua conta não tem permissão para ver esta tela. Peça a um
-          administrador do Terene.
+          administrador.
         </Notice>
       </main>
     </>

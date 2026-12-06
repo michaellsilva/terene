@@ -5,8 +5,8 @@ export default function NoCities() {
   return (
     <div className={layout.empty}>
       <p>
-        Sua conta ainda não vê nenhuma cidade. Peça a um administrador do Terene
-        para liberar as cidades que você confere.
+        Sua conta ainda não vê nenhuma cidade. Peça a um administrador para
+        liberar as cidades que você confere.
       </p>
     </div>
   );

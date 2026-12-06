@@ -52,7 +52,7 @@ describe("GET /usuarios", () => {
       const html = await getPage(orchestrator.asOperator);
 
       expect(html).toContain(
-        "Sua conta não tem permissão para ver esta tela. Peça a um administrador do Terene.",
+        "Sua conta não tem permissão para ver esta tela. Peça a um administrador.",
       );
       expect(html).not.toContain("<table");
       expect(html).not.toContain('href="/usuarios"');

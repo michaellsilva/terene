@@ -492,7 +492,7 @@ describe("GET /", () => {
       const html = await getAs(cookie);
 
       expect(html).toContain(
-        "Sua conta ainda não vê nenhuma cidade. Peça a um administrador do Terene para liberar as cidades que você confere.",
+        "Sua conta ainda não vê nenhuma cidade. Peça a um administrador para liberar as cidades que você confere.",
       );
       expect(html).not.toContain("Jardim Delta");
       expect(html).not.toContain("Posição de");

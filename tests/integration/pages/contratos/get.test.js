@@ -146,7 +146,7 @@ describe("GET /contratos", () => {
       const html = await response.text();
 
       expect(html).toContain(
-        "Sua conta não tem permissão para ver esta tela. Peça a um administrador do Terene.",
+        "Sua conta não tem permissão para ver esta tela. Peça a um administrador.",
       );
       expect(html).not.toContain("<table");
     });
@@ -506,7 +506,7 @@ describe("GET /contratos", () => {
       const html = await getAs(cookie, "/contratos");
 
       expect(html).toContain(
-        "Sua conta ainda não vê nenhuma cidade. Peça a um administrador do Terene para liberar as cidades que você confere.",
+        "Sua conta ainda não vê nenhuma cidade. Peça a um administrador para liberar as cidades que você confere.",
       );
       expect(html).not.toContain("<table");
       expect(html).not.toContain("Jardim Delta");

@@ -72,8 +72,7 @@ export class ForbiddenError extends BaseError {
   constructor({ cause, message, action } = {}) {
     super(message || "Você não tem permissão para fazer isto.", { cause });
     this.name = "ForbiddenError";
-    this.action =
-      action || "Peça a um administrador do Terene a permissão necessária.";
+    this.action = action || "Peça a um administrador a permissão necessária.";
     this.statusCode = 403;
   }
 }
