@@ -1,5 +1,6 @@
 import { createRouter } from "next-connect";
 import controller from "#infra/controller.js";
+import authorization from "#models/authorization.js";
 import reading from "#models/reading.js";
 
 const router = createRouter();
@@ -12,5 +13,13 @@ export default router.handler(controller.errorHandlers);
 async function getHandler(request, response) {
   const foundReading = await reading.findById(request.query.id);
   response.setHeader("Cache-Control", "no-store");
-  return response.status(200).json(foundReading);
+  return response
+    .status(200)
+    .json(
+      authorization.filterOutput(
+        request.context.user,
+        "read:reading",
+        foundReading,
+      ),
+    );
 }

@@ -37,6 +37,7 @@ describe("GET /api/v1/users/[username]", () => {
         username: "Proprio",
         email: "proprio@example.com",
         features: user.features,
+        cities: null,
         created_at: user.created_at.toISOString(),
         updated_at: user.updated_at.toISOString(),
       });
@@ -57,6 +58,7 @@ describe("GET /api/v1/users/[username]", () => {
         id: other.id,
         username: "outra.pessoa",
         features: ["read:activation_token"],
+        cities: [],
         created_at: other.created_at.toISOString(),
         updated_at: other.updated_at.toISOString(),
       });

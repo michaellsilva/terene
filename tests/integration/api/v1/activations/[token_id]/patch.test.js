@@ -51,9 +51,15 @@ describe("PATCH /api/v1/activations/[token_id]", () => {
           created_at: token.created_at.toISOString(),
           updated_at: expect.any(String),
         });
+        // No city and no search until an administrator gives them
         expect(await featuresOf(created.id)).toEqual(
           authorization.features.activated.toSorted(),
         );
+        const account = await database.query({
+          text: "SELECT cities FROM users WHERE id = $1;",
+          values: [created.id],
+        });
+        expect(account.rows[0].cities).toEqual([]);
 
         // The second click finds the link used
         const secondResponse = await patch(token.id);

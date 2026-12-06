@@ -11,6 +11,7 @@ export default router.handler(controller.errorHandlers);
 
 async function getHandler(request, response) {
   const list = await contract.listLatest({
+    user: request.context.user,
     city: single(request.query.city),
     development: single(request.query.development),
     status: single(request.query.status),

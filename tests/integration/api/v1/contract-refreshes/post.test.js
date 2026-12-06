@@ -1,3 +1,4 @@
+import authorization from "#models/authorization.js";
 import orchestrator from "#tests/orchestrator.js";
 import seed from "#tests/seed.js";
 
@@ -112,6 +113,51 @@ describe("POST /api/v1/contract-refreshes", () => {
           source_code: 7,
           status: "queued",
         });
+      });
+    });
+  });
+
+  describe("User who may not search", () => {
+    test("Is refused", async () => {
+      const { cookie } = await orchestrator.createAuthenticatedUser();
+
+      const response = await fetch(
+        "http://localhost:3000/api/v1/contract-refreshes",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", cookie },
+          body: JSON.stringify({ source_code: 7 }),
+        },
+      );
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual(
+        orchestrator.forbidden("create:contract_refresh"),
+      );
+    });
+  });
+
+  describe("User limited to some cities", () => {
+    test("Does not find a contract of a city it does not see", async () => {
+      const { cookie } = await orchestrator.createAuthenticatedUser({
+        features: authorization.features.search,
+        cities: ["20"],
+      });
+
+      const response = await fetch(
+        "http://localhost:3000/api/v1/contract-refreshes",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", cookie },
+          body: JSON.stringify({ source_code: 7 }),
+        },
+      );
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({
+        name: "NotFoundError",
+        message: "Contrato não encontrado.",
+        action:
+          "Confira o código: o contrato precisa ter aparecido numa leitura.",
+        status_code: 404,
       });
     });
   });

@@ -45,6 +45,7 @@ describe("POST /api/v1/users", () => {
           id: expect.stringMatching(/^[0-9a-f-]{36}$/),
           username: "maria.silva",
           features: ["read:activation_token"],
+          cities: [],
           created_at: expect.any(String),
           updated_at: expect.any(String),
         });

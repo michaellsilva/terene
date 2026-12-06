@@ -8,6 +8,7 @@ import {
 } from "#infra/errors.js";
 import queue from "#infra/queue.js";
 import source from "#infra/source.js";
+import authorization from "#models/authorization.js";
 import contractStatus from "#models/contract-status.js";
 import pendency from "#models/pendency.js";
 import signature from "#models/signature.js";
@@ -69,8 +70,9 @@ const INTERRUPTED = {
   action: "Clique em Atualizar de novo.",
 };
 
-// Creates a refresh and hands it to the worker, or returns the one already on its way for the contract
-async function request(input) {
+// Creates a refresh and hands it to the worker, or returns the one already on its way for the contract.
+// A contract of a city the user does not see is not found, as if it were not there.
+async function request(input, user) {
   const sourceCode = Number(input?.source_code);
 
   if (!Number.isSafeInteger(sourceCode) || sourceCode <= 0) {
@@ -81,11 +83,14 @@ async function request(input) {
   }
 
   const found = await database.query({
-    text: "SELECT id FROM contracts WHERE source_code = $1;",
+    text: "SELECT id, city_code FROM contracts WHERE source_code = $1;",
     values: [sourceCode],
   });
 
-  if (found.rowCount === 0) {
+  if (
+    found.rowCount === 0 ||
+    !authorization.canSeeCity(user, found.rows[0].city_code)
+  ) {
     throw new NotFoundError({
       message: "Contrato não encontrado.",
       action:
@@ -112,7 +117,7 @@ async function request(input) {
         throw error;
       }
 
-      return { refresh: await findById(id), created: true };
+      return { refresh: await findById(id, user), created: true };
     }
 
     const active = await database.query({
@@ -121,7 +126,10 @@ async function request(input) {
     });
 
     if (active.rowCount === 1) {
-      return { refresh: await findById(active.rows[0].id), created: false };
+      return {
+        refresh: await findById(active.rows[0].id, user),
+        created: false,
+      };
     }
   }
 
@@ -130,7 +138,7 @@ async function request(input) {
   });
 }
 
-async function findById(id) {
+async function findById(id, user) {
   const notFound = new NotFoundError({
     message: "Atualização de contrato não encontrada.",
     action: "Verifique se o id da atualização está certo.",
@@ -141,8 +149,11 @@ async function findById(id) {
   }
 
   const result = await database.query({
-    text: `SELECT ${PUBLIC_COLUMNS} ${FROM} WHERE contract_refreshes.id = $1;`,
-    values: [id],
+    text: `
+      SELECT ${PUBLIC_COLUMNS} ${FROM}
+      WHERE contract_refreshes.id = $1
+        AND ($2::text[] IS NULL OR contracts.city_code = ANY($2::text[]));`,
+    values: [id, authorization.visibleCities(user)],
   });
 
   if (result.rowCount === 0) {

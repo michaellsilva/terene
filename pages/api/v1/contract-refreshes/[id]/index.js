@@ -10,7 +10,10 @@ router.get(controller.canRequest("read:contract_refresh"), getHandler);
 export default router.handler(controller.errorHandlers);
 
 async function getHandler(request, response) {
-  const refresh = await contractRefresh.findById(request.query.id);
+  const refresh = await contractRefresh.findById(
+    request.query.id,
+    request.context.user,
+  );
   response.setHeader("Cache-Control", "no-store");
   return response.status(200).json(refresh);
 }

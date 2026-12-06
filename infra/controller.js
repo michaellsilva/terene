@@ -165,7 +165,11 @@ async function protectPage({ req, res, resolvedUrl }, feature) {
   setSessionCookie(res, token);
 
   return {
-    user: { username: found.user.username, features: found.user.features },
+    user: {
+      username: found.user.username,
+      features: found.user.features,
+      cities: found.user.cities,
+    },
     allowed: authorization.can(found.user, feature),
   };
 }
@@ -201,7 +205,7 @@ function guardPage(feature, getProps, emptyProps) {
       return { props: { user: access.user, forbidden: true } };
     }
 
-    const result = await getProps(context);
+    const result = await getProps(context, access.user);
 
     return result.props
       ? {

@@ -6,10 +6,12 @@ import { countOf, formatInteger, formatMoment } from "#components/format.js";
 import AccountBar from "#components/account-bar.js";
 import ChipRow from "#components/chip-row.js";
 import ForbiddenPage from "#components/forbidden-page.js";
+import NoCities from "#components/no-cities.js";
 import { AlertIcon, Notice } from "#components/notice.js";
 import PendencyCell from "#components/pendency-cell.js";
 import controller from "#infra/controller.js";
 import { ServiceError, ValidationError } from "#infra/errors.js";
+import authorization from "#models/authorization.js";
 import contract from "#models/contract.js";
 import contractStatus from "#models/contract-status.js";
 import signatureStatus from "#models/signature-status.js";
@@ -32,9 +34,10 @@ export const getServerSideProps = controller.guardPage(
   { list: null },
 );
 
-async function loadProps({ query }) {
+async function loadProps({ query }, user) {
   try {
     const list = await contract.listLatest({
+      user,
       city: single(query.cidade),
       development: single(query.empreendimento),
       status: single(query.status),
@@ -97,6 +100,10 @@ function ContractsContent({ user, list, databaseError }) {
   // Refreshed by a click on this page, so their check mark comes in with a little animation
   const [justRefreshed, setJustRefreshed] = useState(() => new Set());
   const mounted = useRef(true);
+  // "Pode buscar": the buttons that read the source system again
+  const canRefresh = authorization.can(user, "create:contract_refresh");
+  const canSweep = authorization.can(user, "create:signature_sweep");
+  const seesNoCity = authorization.visibleCities(user)?.length === 0;
 
   useEffect(() => {
     mounted.current = true;
@@ -308,16 +315,19 @@ function ContractsContent({ user, list, databaseError }) {
           </Notice>
         )}
 
-        {list && !list.latestReading && (
+        {list && seesNoCity && <NoCities />}
+
+        {list && !seesNoCity && !list.latestReading && (
           <div className={layout.empty}>
             <p>
-              Nenhuma leitura concluída ainda. Clique em Ler agora na
-              conferência de contratos.
+              {authorization.can(user, "create:reading")
+                ? "Nenhuma leitura concluída ainda. Clique em Ler agora na conferência de contratos."
+                : "Nenhuma leitura concluída ainda. A leitura roda toda madrugada."}
             </p>
           </div>
         )}
 
-        {list?.latestReading && (
+        {list?.latestReading && !seesNoCity && (
           <>
             <Filters list={list} />
 
@@ -328,7 +338,7 @@ function ContractsContent({ user, list, databaseError }) {
                 queueHint={queueHint}
                 busy={requesting || refreshing || sweepRunning}
                 requestError={requestError}
-                onSweep={startSweep}
+                onSweep={canSweep ? startSweep : null}
               />
             )}
 
@@ -345,7 +355,7 @@ function ContractsContent({ user, list, databaseError }) {
               status={status}
               refreshing={refreshingContracts}
               justRefreshed={justRefreshed}
-              onRefresh={refreshContract}
+              onRefresh={canRefresh ? refreshContract : null}
             />
           </>
         )}
@@ -430,7 +440,8 @@ function Filters({ list }) {
   );
 }
 
-// Approved contracts: where their signatures stand, and the button that looks again
+// Approved contracts: where their signatures stand, and the button that looks again, for whoever may
+// search (onSweep)
 function Signatures({
   list,
   activeSweep,
@@ -457,14 +468,16 @@ function Signatures({
               : "Ainda não verificadas"}
           </p>
         </div>
-        <button
-          type="button"
-          className={layout.secondaryButton}
-          onClick={onSweep}
-          disabled={busy}
-        >
-          {activeSweep ? "Verificando…" : "Verificar assinaturas"}
-        </button>
+        {onSweep && (
+          <button
+            type="button"
+            className={layout.secondaryButton}
+            onClick={onSweep}
+            disabled={busy}
+          >
+            {activeSweep ? "Verificando…" : "Verificar assinaturas"}
+          </button>
+        )}
       </div>
 
       {requestError && (
@@ -485,8 +498,9 @@ function Signatures({
 
       {!activeSweep && neverChecked && (
         <Notice tone="warning">
-          Clique em Verificar assinaturas. A primeira verificação leva uns 20
-          minutos, e a lista vai se preenchendo enquanto isso.
+          {onSweep
+            ? "Clique em Verificar assinaturas. A primeira verificação leva uns 20 minutos, e a lista vai se preenchendo enquanto isso."
+            : "As assinaturas ainda não foram verificadas. A verificação roda toda madrugada, depois da leitura."}
         </Notice>
       )}
 
@@ -574,6 +588,7 @@ function ChatProgress({ reading }) {
   return null;
 }
 
+// The refresh button of each row is there for whoever may search (onRefresh)
 function ContractTable({ list, status, refreshing, justRefreshed, onRefresh }) {
   const contracts = list.contracts;
   const showCity = list.city === null && list.cities.length > 1;
@@ -617,9 +632,11 @@ function ContractTable({ list, status, refreshing, justRefreshed, onRefresh }) {
                   </th>
                 )}
                 {showSignature && <th scope="col">Assinatura</th>}
-                <th scope="col">
-                  <span className={styles.visuallyHidden}>Atualizar</span>
-                </th>
+                {onRefresh && (
+                  <th scope="col">
+                    <span className={styles.visuallyHidden}>Atualizar</span>
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody>
@@ -642,15 +659,17 @@ function ContractTable({ list, status, refreshing, justRefreshed, onRefresh }) {
                       <SignatureCell signature={item.signature} />
                     </td>
                   )}
-                  <td className={styles.refreshCell}>
-                    <RefreshButton
-                      item={item}
-                      busy={refreshing.has(item.source_code)}
-                      animate={justRefreshed.has(item.source_code)}
-                      readingAt={list.latestReading.finished_at}
-                      onRefresh={onRefresh}
-                    />
-                  </td>
+                  {onRefresh && (
+                    <td className={styles.refreshCell}>
+                      <RefreshButton
+                        item={item}
+                        busy={refreshing.has(item.source_code)}
+                        animate={justRefreshed.has(item.source_code)}
+                        readingAt={list.latestReading.finished_at}
+                        onRefresh={onRefresh}
+                      />
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

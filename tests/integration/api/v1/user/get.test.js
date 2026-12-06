@@ -51,6 +51,7 @@ describe("GET /api/v1/user", () => {
           username: "logado",
           email: "logado@example.com",
           features: user.features,
+          cities: null,
           created_at: user.created_at.toISOString(),
           updated_at: user.updated_at.toISOString(),
         });

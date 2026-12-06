@@ -23,8 +23,15 @@ Toda tela e toda rota da API pedem login, menos as de criar conta, entrar, ativa
 
 1. Em `/cadastro`, a pessoa escolhe um nome de usuário e informa o email da empresa e uma senha. Só entram emails dos domínios de `AUTH_ALLOWED_EMAIL_DOMAINS`, no `.env.local` e separados por vírgula; sem ele, o cadastro fica fechado.
 2. O Terene manda um link de ativação, que vale 24 horas e funciona uma vez. Quem tenta entrar antes de ativar recebe um link novo.
-3. Com a conta ativada, a pessoa entra em `/login` e usa as telas: ler, ver os contratos, atualizar um contrato e verificar as assinaturas. A sessão fica num cookie HttpOnly e dura 30 dias desde o último uso; o banco guarda só o hash do token.
+3. Com a conta ativada, a pessoa entra em `/login`, mas ainda não vê nenhuma cidade: um administrador libera na tela de usuários (`/usuarios`) as cidades que ela confere e diz se ela pode buscar. A sessão fica num cookie HttpOnly e dura 30 dias desde o último uso; o banco guarda só o hash do token.
 4. Quem esqueceu a senha clica em "Esqueci a senha" no login (`/recuperar-senha`) e recebe um link que vale 1 hora e funciona uma vez. A senha nova encerra todas as sessões da conta e faz os outros links pararem de valer. A resposta é a mesma para um email com ou sem conta; um email da empresa sem conta recebe um aviso de que não há conta, com o link do cadastro. O banco guarda só o hash do token do link.
+
+Na tela de usuários, o administrador escolhe para cada conta:
+
+- **Cidades**: o que ela vê no resumo, nos contratos e nas leituras. "Todas" inclui as cidades que entrarem depois em `SOURCE_CITIES`; uma lista vale só para aquelas. De uma cidade que não vê, a leitura mostra só que ela existe, sem nome nem números, e o "Atualizar" responde que o contrato não existe.
+- **Pode buscar**: Ler agora, Atualizar e Verificar assinaturas, que consultam o sistema de origem de novo (`create:reading`, `create:contract_refresh` e `create:signature_sweep`). Sem isso, a conta só vê o que as leituras já gravaram, e os botões somem.
+
+A mudança vale a partir do próximo clique da conta, sem precisar entrar de novo. As contas ativadas antes da tela de usuários continuaram vendo todas as cidades e podendo buscar.
 
 O que é de administrador se dá no servidor, a uma conta já ativada:
 
@@ -39,6 +46,8 @@ npm run users:grant -- <usuario> --revoke                      # tira as de admi
 | `read:migration`, `create:migration` | Ver e rodar as migrations pela API                                                             |
 | `read:status:all`                    | Ver a versão do banco no status                                                                |
 | `update:user:others`                 | Mudar a conta de outra pessoa, como a senha de quem esqueceu (`PATCH /api/v1/users/<usuario>`) |
+| `read:user:others`                   | Abrir a tela de usuários e listar as contas, com o email (`GET /api/v1/users`)                 |
+| `update:user:permissions`            | Mudar as cidades e o "Pode buscar" de uma conta (`PATCH /api/v1/users/<usuario>/permissions`)  |
 
 As permissões de cada tipo de conta ficam em `models/authorization.js`.
 

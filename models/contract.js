@@ -1,12 +1,13 @@
 import database from "#infra/database.js";
 import { ValidationError } from "#infra/errors.js";
+import authorization from "#models/authorization.js";
 import contractStatus from "#models/contract-status.js";
 import pendency from "#models/pendency.js";
 import signatureStatus from "#models/signature-status.js";
 import signature from "#models/signature.js";
 
-// The contracts of the latest reading, one status at a time, of one city and development or of all,
-// with what the team needs to find and chase each one: block and lot, broker and attendant. The client's name and every other personal field stay
+// The contracts of the latest reading, one status at a time, of one city and development or of all
+// the cities the user sees, with what the team needs to find and chase each one: block and lot, broker and attendant. The client's name and every other personal field stay
 // out of the list. Approved contracts also carry where their signatures stand, and contracts with a
 // pendência what their chat says is still open.
 const SIGNED_STATUSES = new Set(
@@ -34,7 +35,8 @@ const LATEST_CONTRACTS = `
   FROM contracts
   LEFT JOIN contract_signatures ON contract_signatures.contract_id = contracts.id
   LEFT JOIN contract_pendencies ON contract_pendencies.contract_id = contracts.id
-  WHERE contracts.last_reading_id = $1 AND contracts.status <> 'cancelled';
+  WHERE contracts.last_reading_id = $1 AND contracts.status <> 'cancelled'
+    AND ($2::text[] IS NULL OR contracts.city_code = ANY($2::text[]));
 `;
 
 const PENDING_SIGNATURES = `
@@ -44,6 +46,7 @@ const PENDING_SIGNATURES = `
   WHERE contracts.last_reading_id = $1
     AND contracts.status = $2
     AND contract_signatures.state = ANY($3::text[])
+    AND ($4::text[] IS NULL OR contracts.city_code = ANY($4::text[]))
   GROUP BY contracts.city_name, contracts.development
   ORDER BY contracts.city_name, contracts.development;
 `;
@@ -54,6 +57,7 @@ const collator = new Intl.Collator("pt-BR", {
 });
 
 async function listLatest({
+  user,
   city = null,
   development = null,
   status = DEFAULT_STATUS,
@@ -91,7 +95,10 @@ async function listLatest({
   ]);
   const contracts = reading
     ? (
-        await database.query({ text: LATEST_CONTRACTS, values: [reading.id] })
+        await database.query({
+          text: LATEST_CONTRACTS,
+          values: [reading.id, authorization.visibleCities(user)],
+        })
       ).rows.map(toContract)
     : [];
 
@@ -150,15 +157,17 @@ async function listLatest({
   };
 }
 
-// Approved contracts lacking the broker's or the buyer's signature, per city and development, for the
-// home page: { city, development, count }. Empty until a sweep looked at the signatures.
-async function countPendingSignatures(readingId) {
+// Approved contracts lacking the broker's or the buyer's signature, per city and development, of the
+// cities the user sees, for the home page: { city, development, count }. Empty until a sweep looked at
+// the signatures.
+async function countPendingSignatures(readingId, user) {
   const result = await database.query({
     text: PENDING_SIGNATURES,
     values: [
       readingId,
       DEFAULT_STATUS,
       signatureStatus.findFilter(signatureStatus.defaultFilter).states,
+      authorization.visibleCities(user),
     ],
   });
 
