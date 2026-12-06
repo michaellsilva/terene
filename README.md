@@ -109,7 +109,7 @@ Com mais de uma cidade, as duas páginas têm o filtro "Cidade" (`?cidade=` no e
 Nos aprovados (Aprovado e Aprovado com pendência) e em Com pendência, a lista mostra também como estão as assinaturas, com filtros: falta o corretor, falta o comprador, só falta a empresa, assinados e sem verificação. "Verificar assinaturas" põe na fila uma varredura, que o worker faz em duas etapas, só leitura:
 
 1. Lê a lista de pedidos de assinatura do sistema de origem (uma consulta paginada para todos os contratos). Ela já diz quais contratos foram finalizados e quais nunca foram enviados.
-2. Lê o detalhe de cada pedido aberto, dois de cada vez, com uma pausa entre eles, e grava cada contrato assim que o detalhe chega. Do detalhe, só sai o lado de cada signatário (corretor, comprador, empresa) e se ele assinou; nomes, e-mails e telefones ficam para trás.
+2. Lê o detalhe de cada pedido aberto, dois de cada vez, com uma pausa entre eles, e grava cada contrato assim que o detalhe chega. Do detalhe, só sai o lado de cada signatário (corretor, comprador, empresa) e se ele assinou; nomes, e-mails e telefones ficam para trás. O corretor assina antes do comprador, então, se algum comprador já assinou, o corretor conta como assinado, mesmo que o pedido o mostre como "Não encontrado" ou "Aguardando": quando o link não chega ao corretor, a equipe marca a assinatura direto no serviço de assinatura.
 
 Assinatura não se desfaz, então um pedido em que o corretor e o comprador já assinaram não é lido de novo enquanto não mudar. A primeira varredura lê uns mil pedidos (uns 30 minutos); as seguintes, só os que ainda esperam o corretor ou o comprador. Se o worker for desligado no meio, o que já foi lido fica salvo e a próxima varredura continua dali.
 

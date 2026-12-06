@@ -27,7 +27,9 @@ const MAX_BACKOFF_MS = 30_000;
 const MAX_FAILURES_IN_A_ROW = 8;
 const RECENT_LIMIT = 20;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-// States read from a request's detail: while the request is the same, a refused detail keeps them
+// States read from a request's detail: while the request is the same, a refused detail keeps them.
+// "missing_broker" is only in the sweeps before the broker counted as signed after the buyer; the next
+// sweep reads those again.
 const DETAIL_STATES = new Set([
   "missing_both",
   "missing_broker",
@@ -444,6 +446,11 @@ async function checkTargets({ sweepId, connection, targets, signal }) {
 // Each side of the signature from its signers. A side missing from the request counts as unsigned,
 // so a group the profile no longer recognizes shows up as a missing signature, never as a signed one;
 // only a contract with no broker in the list needs no broker's signature.
+//
+// The broker signs before the buyers, so a buyer who signed means the broker signed too. When the link
+// does not reach the broker, the team marks the broker's signature straight in the signing service, and
+// the request keeps the broker as not found or waiting: the broker counts as signed all the same, and a
+// contract never lacks only the broker.
 function classify(signers, hasBroker) {
   const sides = { broker: [], buyer: [], company: [] };
   let unknownSigners = 0;
@@ -460,17 +467,15 @@ function classify(signers, hasBroker) {
   const buyer = summarizeSide(sides.buyer);
   const company = summarizeSide(sides.company);
   const brokerSigned =
-    broker === "signed" || (broker === "absent" && !hasBroker);
+    broker === "signed" ||
+    (broker === "absent" && !hasBroker) ||
+    sides.buyer.includes("signed");
   const buyerSigned = buyer === "signed";
 
   let state = "company_only";
 
-  if (!brokerSigned && !buyerSigned) {
-    state = "missing_both";
-  } else if (!brokerSigned) {
-    state = "missing_broker";
-  } else if (!buyerSigned) {
-    state = "missing_buyer";
+  if (!buyerSigned) {
+    state = brokerSigned ? "missing_buyer" : "missing_both";
   }
 
   return { state, broker, buyer, company, unknownSigners };
