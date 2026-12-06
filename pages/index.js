@@ -162,9 +162,6 @@ function HomeContent({ user, summary, pendingSignatures, databaseError }) {
             <p className={layout.position}>
               {describePosition(latestDone, developments)}
             </p>
-            <p className={layout.links}>
-              <Link href="/planilha">Planilha da 2ª conferência</Link>
-            </p>
           </div>
           <button
             type="button"

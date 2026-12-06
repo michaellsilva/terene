@@ -1,6 +1,6 @@
 # terene
 
-Automação da conferência de contratos: coleta os dados, mantém a planilha da conferência e gera os resumos.
+Automação da conferência de contratos: coleta os dados e gera os resumos.
 
 ## Requisitos
 
@@ -23,19 +23,18 @@ Toda tela e toda rota da API pedem login, menos as de criar conta, entrar e ativ
 
 1. Em `/cadastro`, a pessoa escolhe um nome de usuário e informa o email da empresa e uma senha. Só entram emails dos domínios de `AUTH_ALLOWED_EMAIL_DOMAINS`, no `.env.local` e separados por vírgula; sem ele, o cadastro fica fechado.
 2. O Terene manda um link de ativação, que vale 24 horas e funciona uma vez. Quem tenta entrar antes de ativar recebe um link novo.
-3. Com a conta ativada, a pessoa entra em `/login` e usa as telas: ler, ver os contratos, atualizar um contrato, verificar as assinaturas e simular a planilha. A sessão fica num cookie HttpOnly e dura 30 dias desde o último uso; o banco guarda só o hash do token.
+3. Com a conta ativada, a pessoa entra em `/login` e usa as telas: ler, ver os contratos, atualizar um contrato e verificar as assinaturas. A sessão fica num cookie HttpOnly e dura 30 dias desde o último uso; o banco guarda só o hash do token.
 
 O que é de administrador se dá no servidor, a uma conta já ativada:
 
 ```bash
 npm run users:grant -- <usuario>                               # todas as permissões de administrador
-npm run users:grant -- <usuario> --feature write:review_sheet  # só uma (repita --feature para mais)
+npm run users:grant -- <usuario> --feature read:migration  # só uma (repita --feature para mais)
 npm run users:grant -- <usuario> --revoke                      # tira as de administrador
 ```
 
 | Permissão                            | Para quê                                                                                       |
 | ------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| `write:review_sheet`                 | Gravar na planilha da 2ª conferência, que usa a conta Google de quem autorizou                 |
 | `read:migration`, `create:migration` | Ver e rodar as migrations pela API                                                             |
 | `read:status:all`                    | Ver a versão do banco no status                                                                |
 | `update:user:others`                 | Mudar a conta de outra pessoa, como a senha de quem esqueceu (`PATCH /api/v1/users/<usuario>`) |
@@ -104,25 +103,6 @@ Nada pessoal é guardado: nem o texto da conversa, nem o nome de quem falta assi
 
 A consulta fica no perfil, em `chatHistory`, com os campos da solicitação em `request` (`field` e `description`) e o formato das mensagens da conferência automática em `automaticState`.
 
-## Planilha da 2ª conferência
-
-A página `/planilha` compara a planilha da 2ª conferência, no Google Sheets, com a última leitura. Entram os contratos do empreendimento com status Aprovado, Aprovado com pendência ou Com pendência, com uma linha por identificador ("QD 151 LT 042" vira "QUADRA 151 LOTE 042").
-
-- **Simular** só lê a planilha. Mostra as linhas novas, na ordem em que entram (por vendedor, cliente e identificador, sem diferença de caixa e acento), as divergências e os contratos que uma pessoa precisa olhar.
-- **Gravar** acrescenta no fim da tabela as linhas da simulação, só nas colunas Empreendimento, Vendedor, Identificador e Cliente, e reescreve a aba "Divergências". Não muda, não apaga e não reordena linha que já está na planilha. Se a planilha ou a leitura mudou desde a simulação, ou se a tabela tem linha em branco no meio, não grava nada.
-
-O Terene usa a planilha com a conta Google de quem autorizou, por OAuth. Uma vez, na máquina do worker:
-
-1. No Google Cloud, num projeto com a Google Sheets API ligada, crie um cliente OAuth do tipo "App para computador" e salve o JSON em `docs/google-oauth-client.json`.
-2. Rode `npm run sheets:authorize`, entre com a conta que edita a planilha e permita o acesso. O script grava `GOOGLE_SHEETS_CLIENT_ID`, `GOOGLE_SHEETS_CLIENT_SECRET` e `GOOGLE_SHEETS_REFRESH_TOKEN` no `.env.local`, sem mostrar os valores.
-3. Aponte a planilha no `.env.local` e reinicie o `npm run dev`:
-
-```bash
-REVIEW_SHEET_ID=...           # o id no endereço da planilha
-REVIEW_SHEET_TAB=...          # a aba da tabela, que começa em A1 por Empreendimento, Vendedor, Identificador e Cliente
-REVIEW_SHEET_DEVELOPMENT=...  # o empreendimento, com o nome igual ao do sistema de origem
-```
-
 ## Produção
 
 O app roda na Vercel, o banco no Neon, e o worker numa máquina sempre ligada, que hoje é a de quem opera o Terene: a Vercel não mantém um processo ligado, e o worker precisa ficar.
@@ -138,7 +118,7 @@ Na Vercel (Settings › Environment Variables, ambiente Production):
 | `AUTH_ALLOWED_EMAIL_DOMAINS`                                                                                      | Os domínios aceitos no cadastro                                                             |
 | `EMAIL_SMTP_HOST`, `EMAIL_SMTP_PORT`, `EMAIL_SMTP_SECURE`, `EMAIL_SMTP_USER`, `EMAIL_SMTP_PASSWORD`, `EMAIL_FROM` | O serviço de envio (no Resend: `smtp.resend.com`, `465`, `true`, `resend` e a chave de API) |
 
-Deixe as funções na mesma região do banco (Settings › Functions). Na máquina do worker, as duas conexões vão no `.env.production.local`, que só os comandos `*:production` leem; o resto (`SOURCE_*`, `GOOGLE_SHEETS_*`, `REVIEW_SHEET_*`) continua no `.env.local`:
+Deixe as funções na mesma região do banco (Settings › Functions). Na máquina do worker, as duas conexões vão no `.env.production.local`, que só os comandos `*:production` leem; o resto (`SOURCE_*`) continua no `.env.local`:
 
 ```bash
 npm run migrations:up:production                # antes do primeiro uso e a cada migration nova
@@ -155,7 +135,7 @@ npm test                                                 # todas as suítes
 npm test -- tests/integration/api/v1/status/get.test.js  # uma suíte
 ```
 
-Os testes usam um banco próprio (`local_test_db`) e o `.env.test`, nunca o `.env.local`. O sistema de origem é um servidor falso (`tests/fake-source.js`) em `127.0.0.1:4010`, e o Google, outro (`tests/fake-google.js`) em `127.0.0.1:4020`. Os emails vão para o Mailpit, e os testes os leem pela API dele. Pare o `npm run dev` antes do `npm test`: os dois usam a porta 3000.
+Os testes usam um banco próprio (`local_test_db`) e o `.env.test`, nunca o `.env.local`. O sistema de origem é um servidor falso (`tests/fake-source.js`) em `127.0.0.1:4010`. Os emails vão para o Mailpit, e os testes os leem pela API dele. Pare o `npm run dev` antes do `npm test`: os dois usam a porta 3000.
 
 ## Qualidade
 

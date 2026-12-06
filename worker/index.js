@@ -5,7 +5,6 @@ import queue from "#infra/queue.js";
 import contractRefresh from "#models/contract-refresh.js";
 import pendency from "#models/pendency.js";
 import reading from "#models/reading.js";
-import reviewSheet from "#models/review-sheet.js";
 import signature from "#models/signature.js";
 
 // The worker's queue lives for hours, with its maintenance and schedules: it takes the direct connection
@@ -21,7 +20,6 @@ await boss.start();
 await queue.createQueues(boss);
 await reading.failInterrupted();
 await pendency.failInterrupted();
-await reviewSheet.failInterrupted();
 await signature.failInterrupted();
 await contractRefresh.failInterrupted();
 
@@ -33,14 +31,6 @@ await boss.work(
       signal: AbortSignal.any([job.signal, shutdown.signal]),
       sweepAfter: job.data.sweepAfter === true,
     });
-  },
-);
-
-await boss.work(
-  queue.names.sheetSyncs,
-  { pollingIntervalSeconds: 1 },
-  async ([job]) => {
-    await reviewSheet.run(job.data.syncId);
   },
 );
 

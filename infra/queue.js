@@ -7,8 +7,6 @@ const QUEUES = {
   // A reading makes its own passes and retries, so pg-boss never runs it a second time. After the list it
   // reads the chat of each contract with a pendência, one at a time.
   readings: { retryLimit: 0, expireInSeconds: 1_800 },
-  // A write must never run twice on its own: the person checks the spreadsheet and asks again
-  "sheet-syncs": { retryLimit: 0, expireInSeconds: 600 },
   // The first sweep reads about a thousand requests, two at a time; it saves as it goes, and a new sweep
   // picks up where a stopped one left off
   "signature-sweeps": { retryLimit: 0, expireInSeconds: 7_200 },
@@ -82,7 +80,6 @@ async function send(name, data) {
 const queue = {
   names: {
     readings: "readings",
-    sheetSyncs: "sheet-syncs",
     signatureSweeps: "signature-sweeps",
     contractRefreshes: "contract-refreshes",
     nightlyRefresh: "nightly-refresh",

@@ -2,7 +2,7 @@
   "name": "terene",
   "version": "0.1.0",
   "private": true,
-  "description": "Contract review automation: data collection, review spreadsheet and summaries.",
+  "description": "Contract review automation: data collection and summaries.",
   "license": "MIT",
   "type": "module",
   "engines": {
@@ -30,7 +30,6 @@
     "migrations:create": "node-pg-migrate create --migrations-dir infra/migrations --migration-file-language js",
     "migrations:up": "node infra/scripts/run-migrations.js",
     "migrations:up:production": "NODE_ENV=production node infra/scripts/run-migrations.js",
-    "sheets:authorize": "node infra/scripts/authorize-sheets.js",
     "users:grant": "node infra/scripts/grant-features.js",
     "users:grant:production": "NODE_ENV=production node infra/scripts/grant-features.js",
     "prepare": "husky",

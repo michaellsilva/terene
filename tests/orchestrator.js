@@ -119,8 +119,8 @@ async function createAuthenticatedUser({ features = [], ...input } = {}) {
   return { user: created, ...(await createSession(created)) };
 }
 
-// The accounts the tests use to call the protected routes, made once per file: an activated reviewer,
-// one who may also write in the review spreadsheet, and an administrator
+// The accounts the tests use to call the protected routes, made once per file: an activated reviewer
+// and an administrator
 let accounts = {};
 
 async function withSession(username, features, options) {
@@ -134,10 +134,6 @@ async function withSession(username, features, options) {
 
 async function asOperator(options = {}) {
   return withSession("operador", [], options);
-}
-
-async function asSheetWriter(options = {}) {
-  return withSession("gravador", ["write:review_sheet"], options);
 }
 
 async function asAdministrator(options = {}) {
@@ -223,47 +219,6 @@ async function waitForReading(id) {
     }
 
     return reading;
-  }
-}
-
-async function requestSheetSync(body) {
-  const response = await fetch(
-    "http://localhost:3000/api/v1/sheet-syncs",
-    // Writing needs its own feature
-    await (body?.mode === "write" ? asSheetWriter : asOperator)({
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    }),
-  );
-
-  if (response.status !== 201) {
-    throw new Error(`Sheet sync request returned ${response.status}`);
-  }
-
-  return response.json();
-}
-
-// Waits until the worker finishes the comparison with the spreadsheet, however it ends
-async function waitForSheetSync(id) {
-  return retry(fetchSheetSync, {
-    retries: 120,
-    minTimeout: 250,
-    factor: 1,
-  });
-
-  async function fetchSheetSync() {
-    const response = await fetch(
-      `http://localhost:3000/api/v1/sheet-syncs/${id}`,
-      await asOperator(),
-    );
-    const sync = await response.json();
-
-    if (["queued", "running"].includes(sync.status)) {
-      throw new Error(`Sheet sync is still ${sync.status}`);
-    }
-
-    return sync;
   }
 }
 
@@ -410,15 +365,12 @@ const orchestrator = {
   createSession,
   createAuthenticatedUser,
   asOperator,
-  asSheetWriter,
   asAdministrator,
   forbidden,
   deleteAllEmails,
   getLastEmail,
   requestReading,
   waitForReading,
-  requestSheetSync,
-  waitForSheetSync,
   requestSignatureSweep,
   waitForSignatureSweep,
   requestContractRefresh,
