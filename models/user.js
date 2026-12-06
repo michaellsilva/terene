@@ -76,6 +76,16 @@ async function findOneById(id) {
   return result.rows[0];
 }
 
+// The account with this email, or null
+async function findOneByEmail(email) {
+  const result = await database.query({
+    text: `SELECT ${PUBLIC_COLUMNS} FROM users WHERE lower(email) = lower($1);`,
+    values: [String(email ?? "").trim()],
+  });
+
+  return result.rows[0] ?? null;
+}
+
 // For authentication only: the user and the stored hash, or null
 async function findCredentialsByEmail(email) {
   const result = await database.query({
@@ -303,10 +313,18 @@ function emailTaken() {
   });
 }
 
+// The new password's hash, after the same checks as at sign-up
+async function hashNewPassword(value) {
+  return password.hash(validPassword(value));
+}
+
 const user = {
   create,
+  hashNewPassword,
+  validEmail,
   findOneByUsername,
   findOneById,
+  findOneByEmail,
   findCredentialsByEmail,
   update,
   setFeatures,

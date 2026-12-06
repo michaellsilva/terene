@@ -1,3 +1,4 @@
+import { isIPv4, isIPv6 } from "node:net";
 import cookies from "#infra/cookies.js";
 import {
   ForbiddenError,
@@ -5,6 +6,7 @@ import {
   MethodNotAllowedError,
   NotFoundError,
   ServiceError,
+  TooManyRequestsError,
   UnauthorizedError,
   ValidationError,
 } from "#infra/errors.js";
@@ -28,6 +30,13 @@ function onErrorHandler(error, request, response) {
     return response.status(error.statusCode).json(error);
   }
 
+  if (error instanceof TooManyRequestsError) {
+    if (error.retryAfterSeconds) {
+      response.setHeader("Retry-After", String(error.retryAfterSeconds));
+    }
+    return response.status(error.statusCode).json(error);
+  }
+
   if (
     error instanceof NotFoundError ||
     error instanceof ValidationError ||
@@ -39,6 +48,44 @@ function onErrorHandler(error, request, response) {
   const publicErrorObject = new InternalServerError({ cause: error });
   console.error(publicErrorObject);
   response.status(publicErrorObject.statusCode).json(publicErrorObject);
+}
+
+// Where the request came from, to count attempts by. On Vercel the leftmost x-forwarded-for is the
+// client: Vercel writes the header itself and drops what the client sent. Outside Vercel (npm run dev)
+// the client could write it, which is fine on a developer's machine. An IPv6 address counts by its
+// /64 network, the block one connection usually gets.
+function clientAddress(request) {
+  const forwarded = String(request.headers["x-forwarded-for"] ?? "")
+    .split(",")[0]
+    .trim();
+  return networkOf(forwarded || request.socket?.remoteAddress || "");
+}
+
+function networkOf(address) {
+  const ip = address.replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, "");
+
+  if (isIPv4(ip)) {
+    return ip;
+  }
+
+  if (!isIPv6(ip)) {
+    return null;
+  }
+
+  const [head, tail] = ip.toLowerCase().split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  // An IPv4 address at the end ("64:ff9b::1.2.3.4") takes the room of two groups
+  const tailSize = right.length + (right.at(-1)?.includes(".") ? 1 : 0);
+  const groups =
+    tail === undefined
+      ? left
+      : [...left, ...Array(8 - left.length - tailSize).fill("0"), ...right];
+
+  return `${groups
+    .slice(0, 4)
+    .map((group) => group.replace(/^0+(?=.)/, ""))
+    .join(":")}::/64`;
 }
 
 // First middleware of every route: request.context.user is the session's user, or the anonymous
@@ -177,6 +224,7 @@ const controller = {
   clearSessionCookie,
   protectPage,
   guardPage,
+  clientAddress,
 };
 
 export default controller;

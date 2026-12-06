@@ -18,6 +18,7 @@ async function postHandler(request, response) {
   const authenticatedUser = await authentication.getAuthenticatedUser(
     request.body?.email,
     request.body?.password,
+    { address: controller.clientAddress(request) },
   );
 
   // The right password proves the account is theirs, so a new link goes out

@@ -72,16 +72,28 @@
   margin-top: 4px;
 }
 
+.aside {
+  margin: 16px 0 0;
+  font-size: 14px;
+  text-align: center;
+}
+
+.aside a,
+.footer a {
+  color: var(--ink);
+  text-underline-offset: 3px;
+}
+
+.aside a:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .footer {
   margin: 20px 0 0;
   color: var(--ink-secondary);
   font-size: 14px;
   text-align: center;
-}
-
-.footer a {
-  color: var(--ink);
-  text-underline-offset: 3px;
 }
 
 .footer a:focus-visible {

@@ -1,11 +1,14 @@
 // What each user may do is a list of features, like "read:contract". No database here, so the
 // screens can use it too, to show only the buttons a person can use.
 
-// Someone without a session can only create an account, log in and activate the account
+// Someone without a session can only create an account, log in, activate the account and get a new
+// password by email
 const ANONYMOUS_FEATURES = [
   "create:user",
   "create:session",
   "read:activation_token",
+  "create:password_reset",
+  "update:password_reset",
 ];
 
 // A new account waits for the link in the activation email
@@ -15,6 +18,8 @@ const PENDING_ACTIVATION_FEATURES = ["read:activation_token"];
 const ACTIVATED_FEATURES = [
   "create:session",
   "read:session",
+  "create:password_reset",
+  "update:password_reset",
   "read:user",
   "update:user",
   "read:reading",
@@ -104,6 +109,16 @@ function filterOutput(user, feature, output) {
     return {
       id: output.id,
       user_id: output.user_id,
+      used_at: output.used_at,
+      expires_at: output.expires_at,
+      created_at: output.created_at,
+      updated_at: output.updated_at,
+    };
+  }
+
+  // The token itself never goes back: it only travels in the email's link
+  if (feature === "read:password_reset") {
+    return {
       used_at: output.used_at,
       expires_at: output.expires_at,
       created_at: output.created_at,

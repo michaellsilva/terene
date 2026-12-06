@@ -13,12 +13,39 @@ beforeEach(async () => {
   await orchestrator.deleteAllEmails();
 });
 
-async function post(body) {
+// The address is the one Vercel would put in x-forwarded-for: each test of the limits comes from its own
+async function post(body, { address } = {}) {
   return fetch("http://localhost:3000/api/v1/sessions", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      ...(address && { "x-forwarded-for": address }),
+    },
     body: JSON.stringify(body),
   });
+}
+
+async function createActivatedUser(email) {
+  return orchestrator.activateUser(
+    await orchestrator.createUser({ email, password: "senha-certa-1" }),
+  );
+}
+
+// The counted attempts get older, as if the minutes had passed
+async function passMinutes(minutes) {
+  await database.query({
+    text: "UPDATE rate_limit_hits SET hit_at = hit_at - make_interval(mins => $1);",
+    values: [minutes],
+  });
+}
+
+function tooManyAttempts(minutes) {
+  return {
+    name: "TooManyRequestsError",
+    message: "Muitas tentativas de login seguidas.",
+    action: `Espere ${minutes} minutos e tente de novo.`,
+    status_code: 429,
+  };
 }
 
 const wrongCredentials = {
@@ -172,6 +199,165 @@ describe("POST /api/v1/sessions", () => {
         expect(await response.json()).toEqual(
           orchestrator.forbidden("create:session"),
         );
+      });
+    });
+
+    describe("Too many failed attempts", () => {
+      test("Five wrong passwords block the email for 15 minutes, even with the right password and from elsewhere", async () => {
+        await createActivatedUser("chutado@example.com");
+
+        for (let attempt = 1; attempt <= 5; attempt++) {
+          const response = await post(
+            { email: "chutado@example.com", password: `chute-${attempt}` },
+            { address: "203.0.113.10" },
+          );
+          expect(response.status).toBe(401);
+        }
+
+        const blocked = await post(
+          { email: "Chutado@example.com", password: "senha-certa-1" },
+          { address: "203.0.113.10" },
+        );
+        expect(blocked.status).toBe(429);
+
+        const retryAfter = Number(blocked.headers.get("retry-after"));
+
+        expect(retryAfter).toBeGreaterThan(14 * 60);
+        expect(retryAfter).toBeLessThanOrEqual(15 * 60);
+        expect(await blocked.json()).toEqual(tooManyAttempts(15));
+
+        const elsewhere = await post(
+          { email: "chutado@example.com", password: "senha-certa-1" },
+          { address: "198.51.100.10" },
+        );
+        expect(elsewhere.status).toBe(429);
+
+        // Once the window passed, the attempts no longer count
+        await passMinutes(15);
+
+        const later = await post(
+          { email: "chutado@example.com", password: "senha-certa-1" },
+          { address: "203.0.113.10" },
+        );
+        expect(later.status).toBe(201);
+      });
+
+      test("An email without an account is blocked the same way, so the limit does not tell them apart", async () => {
+        for (let attempt = 1; attempt <= 5; attempt++) {
+          const response = await post(
+            { email: "fantasma@example.com", password: `chute-${attempt}` },
+            { address: "203.0.113.11" },
+          );
+          expect(response.status).toBe(401);
+        }
+
+        const blocked = await post(
+          { email: "fantasma@example.com", password: "chute-6" },
+          { address: "203.0.113.11" },
+        );
+        expect(blocked.status).toBe(429);
+        expect(await blocked.json()).toEqual(tooManyAttempts(15));
+      });
+
+      test("The right password clears the count of the email", async () => {
+        await createActivatedUser("distraido@example.com");
+
+        async function wrong(times) {
+          for (let attempt = 1; attempt <= times; attempt++) {
+            const response = await post(
+              { email: "distraido@example.com", password: "senha-errada-1" },
+              { address: "203.0.113.20" },
+            );
+            expect(response.status).toBe(401);
+          }
+        }
+
+        await wrong(4);
+
+        const right = await post(
+          { email: "distraido@example.com", password: "senha-certa-1" },
+          { address: "203.0.113.20" },
+        );
+        expect(right.status).toBe(201);
+
+        await wrong(4);
+      });
+
+      test("Twenty failures from one address block it for any email, while other addresses still get in", async () => {
+        await createActivatedUser("vizinho@example.com");
+
+        for (let attempt = 1; attempt <= 20; attempt++) {
+          const response = await post(
+            {
+              email: `tentativa.${attempt}@example.com`,
+              password: "senha-qualquer-1",
+            },
+            { address: "203.0.113.30" },
+          );
+          expect(response.status).toBe(401);
+        }
+
+        for (const address of ["203.0.113.30", "::ffff:203.0.113.30"]) {
+          const blocked = await post(
+            { email: "vizinho@example.com", password: "senha-certa-1" },
+            { address },
+          );
+          expect(blocked.status).toBe(429);
+          expect(await blocked.json()).toEqual(tooManyAttempts(15));
+        }
+
+        const elsewhere = await post(
+          { email: "vizinho@example.com", password: "senha-certa-1" },
+          { address: "203.0.113.31" },
+        );
+        expect(elsewhere.status).toBe(201);
+      });
+
+      test("An IPv6 address counts by its /64 network", async () => {
+        await createActivatedUser("ipv6@example.com");
+
+        for (let attempt = 1; attempt <= 20; attempt++) {
+          const response = await post(
+            {
+              email: `ipv6.${attempt}@example.com`,
+              password: "senha-qualquer-1",
+            },
+            { address: `2001:db8:1:2::${attempt.toString(16)}` },
+          );
+          expect(response.status).toBe(401);
+        }
+
+        const sameNetwork = await post(
+          { email: "ipv6@example.com", password: "senha-certa-1" },
+          { address: "2001:0db8:0001:0002:abcd::9" },
+        );
+        expect(sameNetwork.status).toBe(429);
+
+        const otherNetwork = await post(
+          { email: "ipv6@example.com", password: "senha-certa-1" },
+          { address: "2001:db8:1:3::1" },
+        );
+        expect(otherNetwork.status).toBe(201);
+      });
+
+      test("Keeps neither the emails nor the addresses, only their hashes", async () => {
+        const columns = await database.query(
+          "SELECT column_name FROM information_schema.columns WHERE table_name = 'rate_limit_hits' ORDER BY column_name;",
+        );
+        expect(columns.rows.map((row) => row.column_name)).toEqual([
+          "hit_at",
+          "id",
+          "key_hash",
+        ]);
+
+        const stored = await database.query(
+          "SELECT key_hash FROM rate_limit_hits;",
+        );
+        expect(stored.rows.length).toBeGreaterThan(0);
+
+        for (const row of stored.rows) {
+          expect(row.key_hash).toMatch(/^[0-9a-f]{64}$/);
+        }
       });
     });
   });

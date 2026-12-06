@@ -89,6 +89,9 @@ export default function Login({ next }) {
           {sending ? "Entrando…" : "Entrar"}
         </button>
       </form>
+      <p className={styles.aside}>
+        <Link href="/recuperar-senha">Esqueci a senha</Link>
+      </p>
     </AuthPage>
   );
 }
