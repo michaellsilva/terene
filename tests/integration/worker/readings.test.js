@@ -68,6 +68,7 @@ describe("Worker process", () => {
             {
               code: "10",
               developments: [],
+              launch_date: null,
               name: "Cidade Alfa",
               status: "done",
               passes: 2,
@@ -259,6 +260,7 @@ describe("Worker process", () => {
           {
             code: "10",
             developments: [],
+            launch_date: null,
             name: "Cidade Alfa",
             status: "mismatched",
             passes: 4,
@@ -469,9 +471,9 @@ describe("Worker process", () => {
         worker = await orchestrator.startWorker();
       });
 
-      async function readWith(cities) {
+      async function readWith(cities, env = {}) {
         const cityWorker = await orchestrator.startWorker({
-          env: { SOURCE_CITIES: cities },
+          env: { SOURCE_CITIES: cities, ...env },
         });
 
         try {
@@ -511,6 +513,7 @@ describe("Worker process", () => {
             {
               code: "10",
               developments: [],
+              launch_date: null,
               name: CITY.name,
               status: "done",
               passes: 2,
@@ -519,6 +522,7 @@ describe("Worker process", () => {
             {
               code: "20",
               developments: ["7", "8"],
+              launch_date: null,
               name: "Cidade Beta",
               status: "done",
               passes: 2,
@@ -603,6 +607,7 @@ describe("Worker process", () => {
           {
             code: "10",
             developments: [],
+            launch_date: null,
             name: "Cidade Alfa",
             status: "done",
             passes: 2,
@@ -611,6 +616,7 @@ describe("Worker process", () => {
           {
             code: "20",
             developments: [],
+            launch_date: null,
             name: "Cidade Beta",
             status: "mismatched",
             passes: 4,
@@ -631,6 +637,52 @@ describe("Worker process", () => {
             message: "SOURCE_CITIES está num formato que o Terene não entende.",
             action:
               'Use os códigos das cidades separados por vírgula, cada cidade uma vez. Para ler só alguns empreendimentos de uma cidade, ponha os códigos deles depois de ":", separados por "+": 10,20:7+8.',
+          });
+        }
+
+        expect(source.state.signIns).toBe(0);
+      });
+
+      test("Keeps the launch date of each city, where the reports start", async () => {
+        source.setContracts([
+          sourceContract(101),
+          sourceContract(201, { city: BETA }),
+        ]);
+
+        const reading = await readWith("10,20", {
+          SOURCE_LAUNCH_DATES: " 20:2026-11-24 ",
+        });
+
+        expect(reading.status).toBe("done");
+        expect(
+          reading.cities.map(({ code, launch_date }) => ({
+            code,
+            launch_date,
+          })),
+        ).toEqual([
+          { code: "10", launch_date: null },
+          { code: "20", launch_date: "2026-11-24" },
+        ]);
+      });
+
+      test("Fails when SOURCE_LAUNCH_DATES is not in the format", async () => {
+        // A day the calendar does not have, a city out of SOURCE_CITIES, and a city without its date
+        for (const dates of [
+          "20:2026-02-30",
+          "30:2026-12-01",
+          "10,20:2026-12-01",
+        ]) {
+          const reading = await readWith("10,20", {
+            SOURCE_LAUNCH_DATES: dates,
+          });
+
+          expect(reading.status).toBe("failed");
+          expect(reading.error).toEqual({
+            name: "SourceError",
+            message:
+              "SOURCE_LAUNCH_DATES está num formato que o Terene não entende.",
+            action:
+              'Para cada cidade de SOURCE_CITIES que tem lançamento, ponha o código, ":" e a data do lançamento, separados por vírgula: 10:2026-12-01,20:2026-11-24.',
           });
         }
 

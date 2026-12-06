@@ -2,7 +2,11 @@ import Head from "next/head";
 import { useRouter } from "next/router";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { formatInteger, formatMoment } from "#components/format.js";
+import {
+  formatInteger,
+  formatMoment,
+  formatShare,
+} from "#components/format.js";
 import AccountBar from "#components/account-bar.js";
 import ChipRow from "#components/chip-row.js";
 import ForbiddenPage from "#components/forbidden-page.js";
@@ -21,11 +25,6 @@ const POLL_INTERVAL_MS = 1_000;
 // A reading still queued after this long means the worker is probably off
 const QUEUE_HINT_MS = 10_000;
 
-const percentFormat = new Intl.NumberFormat("pt-BR", {
-  style: "percent",
-  minimumFractionDigits: 1,
-  maximumFractionDigits: 1,
-});
 // Only for a logged-in user with "read:reading"
 export const getServerSideProps = controller.guardPage(
   "read:reading",
@@ -177,6 +176,17 @@ function HomeContent({ user, summary, pendingSignatures, databaseError }) {
               <p className={layout.position}>
                 {describePosition(latestDone, developments, city)}
               </p>
+            )}
+            {!seesNoCity && latestDone && (
+              <nav className={styles.reports} aria-label="Relatórios">
+                <Link href={reportHref("/relatorio", city)}>Relatório</Link>
+                <Link href={reportHref("/pendencias", city)}>
+                  Pendências por corretor
+                </Link>
+                <Link href={reportHref("/assinaturas", city)}>
+                  Aprovados sem assinatura
+                </Link>
+              </nav>
             )}
           </div>
           {canRead && (
@@ -567,8 +577,9 @@ function contractsHref(development, status, signature) {
   return `/contratos?${query}`;
 }
 
-function formatShare(count, total) {
-  return total > 0 ? percentFormat.format(count / total) : "–";
+// The reports of the city chosen here, or of all of them
+function reportHref(path, city) {
+  return city ? `${path}?${new URLSearchParams({ cidade: city })}` : path;
 }
 
 function single(value) {

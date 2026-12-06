@@ -89,32 +89,12 @@ async function listLatest({
     });
   }
 
-  const [reading, sweeps] = await Promise.all([
-    findLatestReading(),
+  const [{ reading, contracts }, sweeps] = await Promise.all([
+    findLatest(user),
     signature.findLatest(),
   ]);
-  const contracts = reading
-    ? (
-        await database.query({
-          text: LATEST_CONTRACTS,
-          values: [reading.id, authorization.visibleCities(user)],
-        })
-      ).rows.map(toContract)
-    : [];
-
-  // A city or development the list does not have falls back to all of them
-  const cities = summarizeCities(contracts);
-  const chosenCity = cities.some(({ name }) => name === city) ? city : null;
-  const inCity = chosenCity
-    ? contracts.filter((contract) => contract.city === chosenCity)
-    : contracts;
-  const developments = summarizeDevelopments(inCity);
-  const chosen = developments.some(({ name }) => name === development)
-    ? development
-    : null;
-  const scope = chosen
-    ? inCity.filter((contract) => contract.development === chosen)
-    : inCity;
+  const place = narrow(contracts, { city, development });
+  const scope = place.contracts;
   const inStatus = scope.filter(
     (contract) => contract.status === selectedStatus.id,
   );
@@ -136,10 +116,10 @@ async function listLatest({
     },
     latestSweep: sweeps.latest,
     latestDoneSweep: sweeps.latestDone,
-    cities,
-    city: chosenCity,
-    developments,
-    development: chosen,
+    cities: place.cities,
+    city: place.city,
+    developments: place.developments,
+    development: place.development,
     status: selectedStatus.id,
     signature: selectedFilter?.id ?? null,
     status_counts: countBy(scope, (contract) => contract.status),
@@ -154,6 +134,47 @@ async function listLatest({
         )
       : null,
     contracts: shown.sort(byUnit),
+  };
+}
+
+// The latest finished reading and its contracts in the cities the user sees: { reading, contracts }, with
+// reading null before the first one
+async function findLatest(user) {
+  const reading = await findLatestReading();
+  const contracts = reading
+    ? (
+        await database.query({
+          text: LATEST_CONTRACTS,
+          values: [reading.id, authorization.visibleCities(user)],
+        })
+      ).rows.map(toContract)
+    : [];
+
+  return { reading, contracts };
+}
+
+// The contracts of one city and development, with the chips to choose them: { cities, city,
+// developments, development, contracts }. A city or development the contracts do not have falls back
+// to all of them, and choosing a city leaves only its developments.
+function narrow(contracts, { city = null, development = null } = {}) {
+  const cities = summarizeCities(contracts);
+  const chosenCity = cities.some(({ name }) => name === city) ? city : null;
+  const inCity = chosenCity
+    ? contracts.filter((contract) => contract.city === chosenCity)
+    : contracts;
+  const developments = summarizeDevelopments(inCity);
+  const chosen = developments.some(({ name }) => name === development)
+    ? development
+    : null;
+
+  return {
+    cities,
+    city: chosenCity,
+    developments,
+    development: chosen,
+    contracts: chosen
+      ? inCity.filter((contract) => contract.development === chosen)
+      : inCity,
   };
 }
 
@@ -276,7 +297,7 @@ function listIds(items) {
 async function findLatestReading() {
   const result = await database.query(
     `
-      SELECT id, finished_at, chat_total, chat_read, chat_failed, chat_finished_at, chat_error
+      SELECT id, finished_at, cities, chat_total, chat_read, chat_failed, chat_finished_at, chat_error
       FROM readings WHERE status = 'done' ORDER BY finished_at DESC LIMIT 1;
     `,
   );
@@ -286,6 +307,9 @@ async function findLatestReading() {
 
 const contract = {
   listLatest,
+  findLatest,
+  narrow,
+  byUnit,
   countPendingSignatures,
 };
 

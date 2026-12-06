@@ -126,7 +126,7 @@ function assertCan(user, feature, resource) {
   if (!authorization.can(user, feature, resource)) {
     throw new ForbiddenError({
       message: "Você não tem permissão para fazer isto.",
-      action: `É preciso a permissão "${feature}". Peça a um administrador do Terene.`,
+      action: `É preciso a permissão "${feature}". Peça a um administrador.`,
     });
   }
 }

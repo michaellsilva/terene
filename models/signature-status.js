@@ -1,18 +1,33 @@
 // Where an approved contract stands with its signatures. The rule of the review team: a contract is
 // approved only after the broker and the buyer signed, so the first four states are the ones to chase.
-// The color is decoration next to the text, which always says the state in words.
+// The broker signs first, so a sweep counts the broker as signed once a buyer signed: "missing_broker"
+// is left only in contracts read before that, until the next sweep.
+// The color is decoration next to the text, which always says the state in words. The hint says, in the
+// report of approved contracts without signatures, what each missing state means.
 const STATES = [
   {
     id: "missing_both",
     label: "Falta corretor e comprador",
     color: "#dc3c3d",
+    hint: "nenhum dos dois assinou",
   },
-  { id: "missing_broker", label: "Falta o corretor", color: "#c47913" },
-  { id: "missing_buyer", label: "Falta o comprador", color: "#e3c05a" },
+  {
+    id: "missing_broker",
+    label: "Falta o corretor",
+    color: "#c47913",
+    hint: "o comprador já assinou",
+  },
+  {
+    id: "missing_buyer",
+    label: "Falta o comprador",
+    color: "#e3c05a",
+    hint: "o corretor já assinou",
+  },
   {
     id: "not_sent",
     label: "Não enviado para assinatura",
     color: "#6a4ce2",
+    hint: "sem pedido de assinatura",
   },
   { id: "company_only", label: "Só falta a empresa", color: "#9ba6a2" },
   { id: "signed", label: "Assinado", color: "#0b4a38" },

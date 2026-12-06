@@ -371,9 +371,7 @@ describe("Worker process", () => {
       expect(Date.parse(sweep.created_at)).toBeGreaterThanOrEqual(
         Date.parse(reading.chat_finished_at),
       );
-      expect((await listed("pending"))[1].signature.state).toBe(
-        "missing_broker",
-      );
+      expect((await listed("pending"))[1].signature.state).toBe("company_only");
       expect((await listed("approved"))[2].signature.state).toBe("signed");
     });
 

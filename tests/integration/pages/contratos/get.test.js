@@ -104,6 +104,11 @@ async function getPage(path) {
   return response.text();
 }
 
+// The rows of the list, as text
+function rowsOf(html) {
+  return textOf(html.slice(html.indexOf("<tbody"), html.indexOf("</tbody>")));
+}
+
 // The text a person reads, without tags and the markers React leaves between pieces of text
 function textOf(html) {
   return html
@@ -146,7 +151,7 @@ describe("GET /contratos", () => {
       const html = await response.text();
 
       expect(html).toContain(
-        "Sua conta não tem permissão para ver esta tela. Peça a um administrador do Terene.",
+        "Sua conta não tem permissão para ver esta tela. Peça a um administrador.",
       );
       expect(html).not.toContain("<table");
     });
@@ -506,10 +511,139 @@ describe("GET /contratos", () => {
       const html = await getAs(cookie, "/contratos");
 
       expect(html).toContain(
-        "Sua conta ainda não vê nenhuma cidade. Peça a um administrador do Terene para liberar as cidades que você confere.",
+        "Sua conta ainda não vê nenhuma cidade. Peça a um administrador para liberar as cidades que você confere.",
       );
       expect(html).not.toContain("<table");
       expect(html).not.toContain("Jardim Delta");
+    });
+  });
+
+  describe("Searching the list", () => {
+    const pendency = {
+      items: [
+        {
+          kind: "request",
+          field: "Dados Pessoais › Estado Civil",
+          description: "ANEXAR CERTIDÃO DE NASCIMENTO",
+          status: "open",
+          from: "reviewer",
+          at: "2026-12-03T15:00:00.000Z",
+        },
+      ],
+      automatic: null,
+      last_message: null,
+    };
+
+    beforeAll(async () => {
+      const readingId = await seed.insertDoneReading({
+        at: "2026-12-03T18:00:00Z",
+      });
+      await seed.insertContracts(readingId, [
+        [
+          71,
+          "Residencial Alfa",
+          "QD 069 LT 030",
+          "Ana Corretora",
+          "Lúcia Atendente",
+          "pending",
+          null,
+          pendency,
+        ],
+        [
+          72,
+          "Residencial Alfa",
+          "QD 069 LT 031",
+          "Bruno Corretor",
+          "Bia Atendente",
+          "pending",
+          null,
+          { ...pendency, items: [] },
+        ],
+        [
+          73,
+          "Residencial Alfa",
+          "QD 069 LT 300",
+          "Ana Corretora",
+          "Bia Atendente",
+          "pending",
+          null,
+          { ...pendency, items: [] },
+        ],
+        [
+          74,
+          "Residencial Alfa",
+          "QD 070 LT 030",
+          "Ana Corretora",
+          "Bia Atendente",
+          "approved",
+          "missing_broker",
+        ],
+      ]);
+    });
+
+    test("Finds a word in any column, whatever its capitals and accents", async () => {
+      const attendant = await getPage("/contratos?status=pending&busca=LUCIA");
+
+      expect(rowsOf(attendant)).toContain("71 Residencial Alfa QD 069 LT 030");
+      expect(rowsOf(attendant)).not.toContain("72 Residencial Alfa");
+      expect(attendant).toContain(">1 de 3 contratos<");
+      expect(attendant).toMatch(
+        /<input(?=[^>]*type="search")(?=[^>]*value="LUCIA")/,
+      );
+
+      // What the reviewer asked, without the accent
+      const asked = await getPage("/contratos?status=pending&busca=certidao");
+      expect(rowsOf(asked)).toContain("71 Residencial Alfa");
+      expect(rowsOf(asked)).not.toContain("73 Residencial Alfa");
+
+      // Every word must be in the row: the broker and a number of the unit
+      const words = await getPage("/contratos?status=pending&busca=ana+300");
+      expect(rowsOf(words)).toContain("73 Residencial Alfa QD 069 LT 300");
+      expect(rowsOf(words)).not.toContain("71 Residencial Alfa");
+    });
+
+    test("Finds a block and lot exactly, with or without their zeros", async () => {
+      const html = await getPage("/contratos?status=pending&busca=qd69+lt+30");
+
+      expect(rowsOf(html)).toContain("71 Residencial Alfa QD 069 LT 030");
+      expect(rowsOf(html)).not.toContain("QD 069 LT 300");
+      expect(rowsOf(html)).not.toContain("QD 069 LT 031");
+    });
+
+    test("Keeps the search through the filters, and says when nothing has it", async () => {
+      const html = await getPage("/contratos?status=pending&busca=zzz");
+
+      expect(html).toContain("Nenhum contrato da lista tem o que foi buscado.");
+      expect(html).toContain(">0 de 3 contratos<");
+      expect(html).toContain('href="/contratos?status=approved&amp;busca=zzz"');
+
+      const response = await fetch(
+        "http://localhost:3000/contratos?status=whatever&busca=zzz",
+        await orchestrator.asOperator({ redirect: "manual" }),
+      );
+      expect(response.status).toBe(307);
+      expect(response.headers.get("location")).toBe("/contratos?busca=zzz");
+    });
+
+    test("Asks for the first signature check only until a sweep finished", async () => {
+      const path = "/contratos?status=pending&busca=ana";
+      const firstCheck = "A primeira verificação leva uns 20 minutos";
+
+      expect(await getPage(path)).toContain(firstCheck);
+
+      await database.query(`
+        INSERT INTO signature_sweeps (status, created_at, started_at, finished_at, reading_finished_at)
+        VALUES (
+          'done', now() - interval '1 hour', now() - interval '1 hour', now() - interval '50 minutes',
+          '2026-12-03T18:00:00Z'
+        );
+      `);
+
+      // The contracts of the list were never checked, but a sweep already ran
+      const html = await getPage(path);
+
+      expect(rowsOf(html)).toContain("Ainda não verificado");
+      expect(html).not.toContain(firstCheck);
     });
   });
 });

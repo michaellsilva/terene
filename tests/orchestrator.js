@@ -156,7 +156,7 @@ function forbidden(feature) {
   return {
     name: "ForbiddenError",
     message: "Você não tem permissão para fazer isto.",
-    action: `É preciso a permissão "${feature}". Peça a um administrador do Terene.`,
+    action: `É preciso a permissão "${feature}". Peça a um administrador.`,
     status_code: 403,
   };
 }

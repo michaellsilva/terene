@@ -1,0 +1,363 @@
+import database from "#infra/database.js";
+import orchestrator from "#tests/orchestrator.js";
+import seed from "#tests/seed.js";
+
+const BETA = { code: "20", name: "Cidade Beta" };
+
+beforeAll(async () => {
+  await orchestrator.waitForAllServices();
+  await orchestrator.clearDatabase();
+  await orchestrator.runPendingMigrations();
+});
+
+async function getPage(path) {
+  const response = await fetch(
+    `http://localhost:3000${path}`,
+    await orchestrator.asOperator(),
+  );
+  expect(response.status).toBe(200);
+  return response.text();
+}
+
+// The text a person reads, without tags and the markers React leaves between pieces of text
+function textOf(html) {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/g, " ")
+    .replace(/<!-- -->/g, "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
+}
+
+// What the chat of a contract still has open: requests from the reviewer and lists of the automatic one
+function pendency(...items) {
+  return { items, automatic: null, last_message: null };
+}
+
+function request(at) {
+  return {
+    kind: "request",
+    field: "Dados Pessoais › Estado Civil",
+    description: "ANEXAR CERTIDÃO DE NASCIMENTO",
+    status: "open",
+    from: "reviewer",
+    at,
+  };
+}
+
+describe("GET /pendencias", () => {
+  describe("Anonymous user", () => {
+    test("Goes to the login, and back here after it", async () => {
+      const response = await fetch(
+        "http://localhost:3000/pendencias?cidade=Cidade+Beta",
+        { redirect: "manual" },
+      );
+
+      expect(response.status).toBe(307);
+      expect(response.headers.get("location")).toBe(
+        "/login?next=%2Fpendencias%3Fcidade%3DCidade%2BBeta",
+      );
+    });
+  });
+
+  describe("User without the feature", () => {
+    test("Sees that the account may not open the screen", async () => {
+      const { user, cookie } = await orchestrator.createAuthenticatedUser();
+      await database.query({
+        text: "UPDATE users SET features = array_remove(features, 'read:contract') WHERE id = $1;",
+        values: [user.id],
+      });
+
+      const response = await fetch("http://localhost:3000/pendencias", {
+        headers: { cookie },
+      });
+      expect(response.status).toBe(200);
+
+      const html = await response.text();
+
+      expect(html).toContain(
+        "Sua conta não tem permissão para ver esta tela. Peça a um administrador.",
+      );
+      expect(html).not.toContain("Baixar PDF");
+    });
+  });
+
+  describe("Default user", () => {
+    test("With no finished reading", async () => {
+      const html = await getPage("/pendencias");
+
+      expect(html).toContain("Nenhuma leitura concluída ainda.");
+      expect(html).not.toContain("Baixar PDF");
+    });
+
+    describe("With the contracts of a reading", () => {
+      beforeAll(async () => {
+        const readingId = await seed.insertDoneReading({
+          at: "2026-12-05T18:00:00Z",
+          cities: [seed.CITY, BETA],
+        });
+        await seed.insertContracts(readingId, [
+          [
+            1,
+            "Residencial Alfa",
+            "QD 01 LT 01",
+            "Ana Corretora",
+            "Lia Atendente",
+            "pending",
+            null,
+            pendency(request("2026-12-01T15:00:00.000Z"), {
+              kind: "missing",
+              text: "Comprovante de endereço",
+              from: "automatic",
+              at: "2026-12-04T12:00:00.000Z",
+            }),
+          ],
+          [
+            2,
+            "Residencial Alfa",
+            "QD 01 LT 02",
+            "Ana Corretora",
+            "Lia Atendente",
+            "approved_with_pending",
+            null,
+            pendency({
+              kind: "signature",
+              role: "buyer",
+              from: "automatic",
+              at: "2026-12-05T10:00:00.000Z",
+            }),
+          ],
+          [
+            3,
+            "Residencial Alfa",
+            "QD 01 LT 03",
+            "Ana Corretora",
+            "Bia Atendente",
+            "pending",
+            null,
+            pendency(),
+          ],
+          [
+            4,
+            "Residencial Alfa",
+            "QD 02 LT 01",
+            "Bruno Corretor",
+            "Bia Atendente",
+            "pending",
+            null,
+            { items: null },
+          ],
+          // 22h30 of 04/12 in Brasília, already 05/12 in UTC
+          [
+            5,
+            "Residencial Alfa",
+            "QD 02 LT 02",
+            null,
+            "Bia Atendente",
+            "pending",
+            null,
+            pendency(request("2026-12-05T01:30:00.000Z")),
+          ],
+          [
+            6,
+            "Residencial Alfa",
+            "QD 03 LT 01",
+            "Caio Corretor",
+            "Bia Atendente",
+            "approved",
+            "signed",
+          ],
+        ]);
+        await seed.insertContracts(
+          readingId,
+          [
+            [
+              7,
+              "Jardim Delta",
+              "QD 9 LT 9",
+              "Dani Corretora",
+              "Lia Atendente",
+              "pending",
+              null,
+              pendency(request("2026-12-03T15:00:00.000Z")),
+            ],
+          ],
+          { city: BETA },
+        );
+      });
+
+      test("Says what the contracts wait for, per broker, from the one with the most", async () => {
+        const html = await getPage("/pendencias");
+        const text = textOf(html);
+
+        // 18:00 UTC is 15:00 in Brasília, and the approved contract stays out
+        expect(text).toContain(
+          "Todas as cidades · 6 contratos de 3 corretores · posição de 05/12 às 15h00",
+        );
+        expect(text).toContain(
+          "Cadastro ou documento 3 50,0% · corrigir e reenviar",
+        );
+        expect(text).toContain("Só assinatura 1 16,7% · colher assinaturas");
+        expect(text).toContain(
+          "Nada em aberto no chat 1 16,7% · conferir o card",
+        );
+        expect(text).toContain(
+          "Chat não lido 1 16,7% · esperando a leitura do chat",
+        );
+
+        // The most contracts first, then the one open the longest, and the ones without a broker last
+        expect(text).toContain("Ana Corretora 3 1 1 1 4 dias");
+        expect(text).toContain("Dani Corretora 1 1 2 dias");
+        expect(text).toContain("Bruno Corretor 1 1 –");
+        expect(text).toContain("Sem corretor 1 1 1 dia");
+        const order = [
+          "Ana Corretora 3",
+          "Dani Corretora 1",
+          "Bruno Corretor 1",
+          "Sem corretor 1",
+        ].map((row) => text.indexOf(row));
+        expect(order).toEqual(
+          order.toSorted((first, second) => first - second),
+        );
+
+        expect(html).not.toContain("Caio Corretor");
+        expect(html).not.toContain("Cliente Secreto");
+        expect(html).toContain('href="/api/v1/report-images/pendencies"');
+      });
+
+      test("Opens each broker to their contracts, from the one open the longest", async () => {
+        const text = textOf(await getPage("/pendencias"));
+
+        // Days as Brasília counts them, since the oldest request still open in the chat
+        expect(text).toContain(
+          "1 Residencial Alfa QD 01 LT 01 Com pend. Lia Atendente 4 dias",
+        );
+        expect(text).toContain(
+          "2 Residencial Alfa QD 01 LT 02 Aprov. c/ pend. Lia Atendente hoje",
+        );
+        expect(text).toContain(
+          "3 Residencial Alfa QD 01 LT 03 Com pend. Bia Atendente –",
+        );
+        expect(text).toContain(
+          "5 Residencial Alfa QD 02 LT 02 Com pend. Bia Atendente 1 dia",
+        );
+        expect(text.indexOf("1 Residencial Alfa QD 01 LT 01")).toBeLessThan(
+          text.indexOf("2 Residencial Alfa QD 01 LT 02"),
+        );
+        expect(text.indexOf("2 Residencial Alfa QD 01 LT 02")).toBeLessThan(
+          text.indexOf("3 Residencial Alfa QD 01 LT 03"),
+        );
+
+        // The PDF lists every broker's contracts after the overview
+        expect(text).toContain("Contratos por corretor");
+        expect(text).toContain(
+          "Ana Corretora · 3 contratos · mais antiga há 4 dias",
+        );
+        expect(text).toContain("Bruno Corretor · 1 contrato");
+      });
+
+      test("Keeps the contracts of one city", async () => {
+        const html = await getPage("/pendencias?cidade=Cidade+Beta");
+        const text = textOf(html);
+
+        expect(text).toContain(
+          "Cidade Beta · 1 contrato de 1 corretor · posição de 05/12 às 15h00",
+        );
+        expect(text).toContain("Dani Corretora 1 1 2 dias");
+        // One development: no column for it
+        expect(text).toContain("7 QD 9 LT 9 Lia Atendente 2 dias");
+        expect(text).not.toContain("Ana Corretora");
+        expect(html).toContain(
+          'href="/api/v1/report-images/pendencies?city=Cidade+Beta"',
+        );
+      });
+    });
+  });
+
+  describe("User limited to some cities", () => {
+    test("Sees only the contracts of its cities", async () => {
+      const { cookie } = await orchestrator.createAuthenticatedUser({
+        cities: ["20"],
+      });
+
+      const response = await fetch("http://localhost:3000/pendencias", {
+        headers: { cookie },
+      });
+      expect(response.status).toBe(200);
+
+      const text = textOf(await response.text());
+
+      expect(text).toContain("Todas as cidades · 1 contrato de 1 corretor");
+      expect(text).toContain("Dani Corretora");
+      expect(text).not.toContain("Ana Corretora");
+      expect(text).not.toContain("Cidade Alfa");
+    });
+
+    test("Is told to ask an administrator when it sees no city", async () => {
+      const { cookie } = await orchestrator.createAuthenticatedUser({
+        cities: [],
+      });
+
+      const response = await fetch("http://localhost:3000/pendencias", {
+        headers: { cookie },
+      });
+      const html = await response.text();
+
+      expect(html).toContain(
+        "Sua conta ainda não vê nenhuma cidade. Peça a um administrador para liberar as cidades que você confere.",
+      );
+      expect(html).not.toContain("Dani Corretora");
+    });
+  });
+
+  describe("Starting at the launch of each city", () => {
+    beforeAll(async () => {
+      const readingId = await seed.insertDoneReading({
+        at: "2026-12-06T18:00:00Z",
+        cities: [{ ...seed.CITY, launchDate: "2026-12-04" }],
+      });
+      await seed.insertContracts(
+        readingId,
+        [
+          [
+            81,
+            "Residencial Alfa",
+            "QD 1 LT 1",
+            "Ana Corretora",
+            null,
+            "pending",
+            null,
+            pendency(request("2026-12-05T15:00:00.000Z")),
+          ],
+        ],
+        { sentAt: "2026-12-03T13:00:00Z" },
+      );
+      await seed.insertContracts(
+        readingId,
+        [
+          [
+            82,
+            "Residencial Alfa",
+            "QD 1 LT 2",
+            "Caio Corretor",
+            null,
+            "pending",
+            null,
+            pendency(request("2026-12-05T15:00:00.000Z")),
+          ],
+        ],
+        { sentAt: "2026-12-04T13:00:00Z" },
+      );
+    });
+
+    test("Leaves out the contracts sent before the launch", async () => {
+      const text = textOf(await getPage("/pendencias"));
+
+      expect(text).toContain(
+        "Todas as cidades · 1 contrato de 1 corretor · posição de 06/12 às 15h00",
+      );
+      expect(text).toContain("Caio Corretor");
+      expect(text).not.toContain("Ana Corretora");
+      expect(text).not.toContain("lançamento");
+    });
+  });
+});

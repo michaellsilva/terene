@@ -6,7 +6,7 @@ import database from "#infra/database.js";
 const CITY = { code: "10", name: "Cidade Alfa" };
 
 // chat: { total, read, failed, finished, error } of the chats the reading reads after the list.
-// cities: the { code, name } it read; each one counts the totals with its name.
+// cities: the { code, name, launchDate } it read; each one counts the totals with its name.
 async function insertDoneReading({
   at = new Date().toISOString(),
   totals = [],
@@ -35,9 +35,10 @@ async function insertDoneReading({
       chat?.finished ?? false,
       chat?.error ? JSON.stringify(chat.error) : null,
       JSON.stringify(
-        cities.map(({ code, name }) => ({
+        cities.map(({ code, name, launchDate = null }) => ({
           code,
           developments: [],
+          launch_date: launchDate,
           name,
           status: "done",
           passes: 2,
@@ -54,8 +55,12 @@ async function insertDoneReading({
 
 // [code, development, identifier, broker, reviewer, status, signature state or null, pendency or null]
 // A pendency is { items, automatic, last_message, error }, read at 2026-12-01T16:00Z unless items is null.
-// The contracts are of city: { code, name }.
-async function insertContracts(readingId, rows, { city = CITY } = {}) {
+// The contracts are of city: { code, name }, sent at sentAt.
+async function insertContracts(
+  readingId,
+  rows,
+  { city = CITY, sentAt = "2026-12-01T13:00:00Z" } = {},
+) {
   for (const [
     code,
     development,
@@ -73,7 +78,7 @@ async function insertContracts(readingId, rows, { city = CITY } = {}) {
           reviewer, sent_at, status, last_reading_id
         )
         VALUES (
-          $1, $9, $10, $2, $3, $4, 'vendedor.teste', $5, $6, '2026-12-01T13:00:00Z', $7, $8
+          $1, $9, $10, $2, $3, $4, 'vendedor.teste', $5, $6, $11, $7, $8
         )
         RETURNING id;
       `,
@@ -88,6 +93,7 @@ async function insertContracts(readingId, rows, { city = CITY } = {}) {
         readingId,
         city.code,
         city.name,
+        sentAt,
       ],
     });
 

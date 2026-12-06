@@ -120,9 +120,10 @@ describe("Worker process", () => {
         sourceProposal(10, [[110, REQUEST.open]]),
         sourceProposal(12, [[112, REQUEST.open]]),
       ]);
+      // The link never reached the broker, and the team marked the signature in the signing service
       source.setSignatures(
         101,
-        signersOf({ broker: SIGNATURE.waiting, buyer: SIGNATURE.signed }),
+        signersOf({ broker: SIGNATURE.notFound, buyer: SIGNATURE.signed }),
       );
       source.setSignatures(
         102,
@@ -146,9 +147,15 @@ describe("Worker process", () => {
           ["ALFA - WITNESS", SIGNATURE.signed],
         ),
       );
+      // One buyer signed, so the broker did before; the spouse still has to
       source.setSignatures(
         108,
-        signersOf({ broker: SIGNATURE.waiting, buyer: SIGNATURE.signed }),
+        signers(
+          ["AGENT", SIGNATURE.waiting],
+          ["BUYER", SIGNATURE.signed],
+          ["SPOUSE OF BUYER", SIGNATURE.waiting],
+          ["ALFA - WITNESS", SIGNATURE.waiting],
+        ),
       );
       source.setSignatures(
         109,
@@ -190,7 +197,7 @@ describe("Worker process", () => {
       const approved = await list();
 
       expect(statesOf(approved)).toEqual({
-        1: "missing_broker",
+        1: "company_only",
         2: "missing_buyer",
         3: "missing_both",
         4: "company_only",
@@ -202,10 +209,10 @@ describe("Worker process", () => {
         12: "company_only",
       });
       expect(approved.signature_counts).toEqual({
-        pending: 5,
-        broker: 3,
+        pending: 4,
+        broker: 2,
         buyer: 4,
-        company: 2,
+        company: 3,
         signed: 1,
         unchecked: 2,
         all: 10,
@@ -226,7 +233,7 @@ describe("Worker process", () => {
         sent_at: "2026-12-01T13:00:00.000Z",
         refreshed_at: null,
         signature: {
-          state: "missing_broker",
+          state: "company_only",
           error: null,
           checked_at: expect.stringMatching(ISO),
         },
@@ -244,7 +251,7 @@ describe("Worker process", () => {
       });
 
       expect(statesOf(await list({ status: "approved_with_pending" }))).toEqual(
-        { 8: "missing_broker" },
+        { 8: "missing_buyer" },
       );
       expect(statesOf(await list({ status: "pending" }))).toEqual({
         9: "missing_buyer",
@@ -301,7 +308,7 @@ describe("Worker process", () => {
     test("Reads again only the requests that may still lack the broker or the buyer", async () => {
       await read([1, 2, 3, 4].map((id) => sourceContract(id)));
       openRequests([
-        [1, SIGNATURE.waiting, SIGNATURE.signed],
+        [1, SIGNATURE.notFound, SIGNATURE.waiting],
         [2, SIGNATURE.signed, SIGNATURE.signed],
         [3, SIGNATURE.waiting, SIGNATURE.waiting],
         [4, SIGNATURE.signed, SIGNATURE.waiting],
@@ -309,10 +316,11 @@ describe("Worker process", () => {
 
       await sweep();
 
-      // The broker of 1 signs, 2 finishes, and 3 is cancelled and sent again, already signed by both
+      // The buyer of 1 signs, with the broker still not found; 2 finishes, and 3 is cancelled and sent
+      // again, already signed by both
       source.setSignatures(
         101,
-        signersOf({ broker: SIGNATURE.signed, buyer: SIGNATURE.signed }),
+        signersOf({ broker: SIGNATURE.notFound, buyer: SIGNATURE.signed }),
       );
       source.setProposals([
         sourceProposal(1, [[101, REQUEST.open]]),
@@ -355,7 +363,7 @@ describe("Worker process", () => {
     test("Keeps what a request showed before when its detail is refused, with the error next to it", async () => {
       await read([sourceContract(1), sourceContract(2)]);
       openRequests([
-        [1, SIGNATURE.waiting, SIGNATURE.signed],
+        [1, SIGNATURE.waiting, SIGNATURE.waiting],
         [2, SIGNATURE.signed, SIGNATURE.waiting],
       ]);
 
@@ -385,7 +393,7 @@ describe("Worker process", () => {
       const after = bySourceCode(await list());
 
       expect(after[1].signature).toEqual({
-        state: "missing_broker",
+        state: "missing_both",
         error: HTTP_500,
         checked_at: before[1].signature.checked_at,
       });
@@ -430,7 +438,7 @@ describe("Worker process", () => {
         101,
         signers(
           ["AGENT", "Maybe later"],
-          ["BUYER", SIGNATURE.signed],
+          ["BUYER", SIGNATURE.waiting],
           ["STRANGER", SIGNATURE.signed],
         ),
       );
@@ -438,7 +446,7 @@ describe("Worker process", () => {
       const result = await sweep();
 
       expect(result).toMatchObject({ status: "done", unknown_signers: 2 });
-      expect(statesOf(await list())).toEqual({ 1: "missing_broker" });
+      expect(statesOf(await list())).toEqual({ 1: "missing_both" });
     });
 
     test("Stops after 8 refusals in a row, keeping what it saved", async () => {
@@ -477,7 +485,7 @@ describe("Worker process", () => {
     test("Stops between two requests when the worker shuts down, keeping what it saved", async () => {
       const ids = [1, 2, 3, 4, 5, 6, 7, 8];
       await read(ids.map((id) => sourceContract(id)));
-      openRequests(ids.map((id) => [id, SIGNATURE.waiting, SIGNATURE.signed]));
+      openRequests(ids.map((id) => [id, SIGNATURE.waiting, SIGNATURE.waiting]));
       source.state.detailDelay = 300;
 
       const { id } = await orchestrator.requestSignatureSweep();
@@ -570,7 +578,7 @@ describe("Worker process", () => {
       expect(source.state.signatureCities).toEqual(["10", "20"]);
       expect(source.state.detailRequests.toSorted()).toEqual([101, 102]);
       expect(statesOf(await list())).toEqual({
-        1: "missing_broker",
+        1: "company_only",
         2: "missing_buyer",
       });
     });
