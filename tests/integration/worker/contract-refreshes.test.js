@@ -388,6 +388,57 @@ describe("Worker process", () => {
       expect(result.rows).toEqual([]);
     });
   });
+
+  describe("Reading again a contract of another city", () => {
+    const BETA = { id: "20", name: "Cidade Beta" };
+
+    beforeAll(async () => {
+      await orchestrator.stopWorker(worker);
+      worker = await orchestrator.startWorker({
+        env: { SOURCE_CITIES: "10,20" },
+      });
+    });
+
+    afterAll(async () => {
+      await orchestrator.stopWorker(worker);
+      worker = await orchestrator.startWorker();
+    });
+
+    test("Searches it in the lists of its own city", async () => {
+      await read([sourceContract(1), sourceContract(2, { city: BETA })]);
+      source.setContracts([
+        sourceContract(1),
+        sourceContract(2, {
+          city: BETA,
+          review: { status: STATUS.approvedWithPending },
+        }),
+      ]);
+      source.setProposals([
+        sourceProposal(2, [[102, REQUEST.open]], { city: BETA.id }),
+      ]);
+      source.setSignatures(
+        102,
+        signersOf({ broker: SIGNATURE.signed, buyer: SIGNATURE.waiting }),
+      );
+      source.state.listBodies.length = 0;
+      source.state.signatureCities.length = 0;
+      forgetRequests();
+
+      const result = await refresh(2);
+
+      expect(result).toMatchObject({
+        status: "done",
+        status_before: "approved",
+        status_after: "approved_with_pending",
+      });
+      expect(source.state.listBodies.map((body) => body.city)).toEqual(["20"]);
+      expect(source.state.signatureCities).toEqual(["20"]);
+      expect((await listed("approved_with_pending"))[2]).toMatchObject({
+        city: "Cidade Beta",
+        signature: { state: "missing_buyer" },
+      });
+    });
+  });
 });
 
 // The job pg-boss sends on its own when the cron comes, since a test cannot wait for 3:00. pg-boss

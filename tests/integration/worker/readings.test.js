@@ -2,7 +2,7 @@ import database from "#infra/database.js";
 import fakeSource from "#tests/fake-source.js";
 import orchestrator from "#tests/orchestrator.js";
 
-const { STATUS, sourceContract } = fakeSource;
+const { CITY, STATUS, sourceContract } = fakeSource;
 
 let source;
 let worker;
@@ -49,12 +49,12 @@ describe("Worker process", () => {
           }),
           sourceContract(3, { review: { status: STATUS.pending } }),
           sourceContract(4, {
-            development: { name: "Jardim Beta" },
+            development: { id: 2, name: "Jardim Beta" },
             review: null,
             broker: null,
           }),
           sourceContract(5, {
-            development: { name: "Jardim Beta" },
+            development: { id: 2, name: "Jardim Beta" },
             review: { status: STATUS.cancelled },
           }),
         ]);
@@ -64,19 +64,49 @@ describe("Worker process", () => {
         expect(reading).toEqual({
           id: reading.id,
           status: "done",
-          city_code: "10",
+          cities: [
+            {
+              code: "10",
+              developments: [],
+              name: "Cidade Alfa",
+              status: "done",
+              passes: 2,
+              contract_count: 5,
+            },
+          ],
           passes: 2,
           contract_count: 5,
           totals: [
-            { development: "Jardim Beta", status: "awaiting", count: 1 },
-            { development: "Jardim Beta", status: "cancelled", count: 1 },
-            { development: "Residencial Alfa", status: "approved", count: 1 },
             {
+              city: "Cidade Alfa",
+              development: "Jardim Beta",
+              status: "awaiting",
+              count: 1,
+            },
+            {
+              city: "Cidade Alfa",
+              development: "Jardim Beta",
+              status: "cancelled",
+              count: 1,
+            },
+            {
+              city: "Cidade Alfa",
+              development: "Residencial Alfa",
+              status: "approved",
+              count: 1,
+            },
+            {
+              city: "Cidade Alfa",
               development: "Residencial Alfa",
               status: "approved_with_pending",
               count: 1,
             },
-            { development: "Residencial Alfa", status: "pending", count: 1 },
+            {
+              city: "Cidade Alfa",
+              development: "Residencial Alfa",
+              status: "pending",
+              count: 1,
+            },
           ],
           unknown_statuses: [],
           error: null,
@@ -104,6 +134,7 @@ describe("Worker process", () => {
           id: contracts[3].id,
           source_code: "4",
           city_code: "10",
+          city_name: "Cidade Alfa",
           development: "Jardim Beta",
           identifier: "QD 01 LT 04",
           client_name: "Cliente 4",
@@ -224,6 +255,16 @@ describe("Worker process", () => {
 
         expect(reading.status).toBe("mismatched");
         expect(reading.passes).toBe(4);
+        expect(reading.cities).toEqual([
+          {
+            code: "10",
+            developments: [],
+            name: "Cidade Alfa",
+            status: "mismatched",
+            passes: 4,
+            contract_count: null,
+          },
+        ]);
         expect(reading.totals).toBeNull();
         expect(reading.error).toBeNull();
         expect(await savedContracts([31, 32, 33, 34, 35, 36])).toEqual([]);
@@ -284,6 +325,7 @@ describe("Worker process", () => {
 
         expect(reading.status).toBe("failed");
         expect(reading.passes).toBe(0);
+        expect(reading.cities).toBeNull();
         expect(reading.error).toEqual({
           name: "SourceError",
           message: "O sistema de origem recusou o login do robô.",
@@ -315,7 +357,7 @@ describe("Worker process", () => {
       test("Saves the text with single spaces, as the source's screen shows it", async () => {
         source.setContracts([
           sourceContract(65, {
-            development: { name: " Residencial   Alfa " },
+            development: { id: 1, name: " Residencial   Alfa " },
             unit: "QD 032                            LT 008",
             broker: { name: "Corretor   Teste" },
           }),
@@ -344,8 +386,18 @@ describe("Worker process", () => {
         expect(reading.status).toBe("done");
         expect(reading.unknown_statuses).toEqual([999]);
         expect(reading.totals).toEqual([
-          { development: "Residencial Alfa", status: "approved", count: 1 },
-          { development: "Residencial Alfa", status: "unknown", count: 1 },
+          {
+            city: "Cidade Alfa",
+            development: "Residencial Alfa",
+            status: "approved",
+            count: 1,
+          },
+          {
+            city: "Cidade Alfa",
+            development: "Residencial Alfa",
+            status: "unknown",
+            count: 1,
+          },
         ]);
 
         const [unknown] = await savedContracts([71]);
@@ -402,6 +454,187 @@ describe("Worker process", () => {
         expect(contract.first_seen_at.getTime()).toBeLessThan(
           contract.last_seen_at.getTime(),
         );
+      });
+    });
+
+    // Each test runs a worker of its own, with the SOURCE_CITIES it needs
+    describe("With more than one city", () => {
+      const BETA = { id: "20", name: "Cidade Beta" };
+
+      beforeAll(async () => {
+        await orchestrator.stopWorker(worker);
+      });
+
+      afterAll(async () => {
+        worker = await orchestrator.startWorker();
+      });
+
+      async function readWith(cities) {
+        const cityWorker = await orchestrator.startWorker({
+          env: { SOURCE_CITIES: cities },
+        });
+
+        try {
+          return await read();
+        } finally {
+          await orchestrator.stopWorker(cityWorker);
+        }
+      }
+
+      test("Reads each city in turn, and of a city with developments only those", async () => {
+        source.setContracts([
+          sourceContract(101),
+          sourceContract(102, { review: { status: STATUS.inReview } }),
+          sourceContract(201, {
+            city: BETA,
+            development: { id: 7, name: "Jardim Delta" },
+          }),
+          // Out of the developments of the city in SOURCE_CITIES
+          sourceContract(202, {
+            city: BETA,
+            development: { id: 9, name: "Vila Épsilon" },
+          }),
+          sourceContract(203, {
+            city: BETA,
+            development: { id: 8, name: "Jardim Oeste" },
+            review: { status: STATUS.pending },
+          }),
+          // A city out of SOURCE_CITIES
+          sourceContract(301, { city: { id: "30", name: "Cidade Gama" } }),
+        ]);
+
+        const reading = await readWith(" 10 , 20:7+8 ");
+
+        expect(reading).toMatchObject({
+          status: "done",
+          cities: [
+            {
+              code: "10",
+              developments: [],
+              name: CITY.name,
+              status: "done",
+              passes: 2,
+              contract_count: 2,
+            },
+            {
+              code: "20",
+              developments: ["7", "8"],
+              name: "Cidade Beta",
+              status: "done",
+              passes: 2,
+              contract_count: 2,
+            },
+          ],
+          passes: 4,
+          contract_count: 4,
+          totals: [
+            {
+              city: "Cidade Alfa",
+              development: "Residencial Alfa",
+              status: "approved",
+              count: 1,
+            },
+            {
+              city: "Cidade Alfa",
+              development: "Residencial Alfa",
+              status: "in_review",
+              count: 1,
+            },
+            {
+              city: "Cidade Beta",
+              development: "Jardim Delta",
+              status: "approved",
+              count: 1,
+            },
+            {
+              city: "Cidade Beta",
+              development: "Jardim Oeste",
+              status: "pending",
+              count: 1,
+            },
+          ],
+          // The chat of the contract with a pendência, in Cidade Beta
+          chat_total: 1,
+          chat_read: 1,
+        });
+
+        const contracts = await savedContracts([101, 102, 201, 202, 203, 301]);
+
+        expect(
+          contracts.map(({ source_code, city_code, city_name }) => [
+            source_code,
+            city_code,
+            city_name,
+          ]),
+        ).toEqual([
+          ["101", "10", "Cidade Alfa"],
+          ["102", "10", "Cidade Alfa"],
+          ["201", "20", "Cidade Beta"],
+          ["203", "20", "Cidade Beta"],
+        ]);
+        // One city after the other, two passes each: one page of two contracts in Cidade Alfa, two pages
+        // in Cidade Beta, where the contract left out is read too
+        expect(source.state.listBodies.map((body) => body.city)).toEqual([
+          ...Array(2).fill("10"),
+          ...Array(4).fill("20"),
+        ]);
+      });
+
+      test("Saves nothing when one city does not close", async () => {
+        source.setContracts([
+          sourceContract(111),
+          sourceContract(211, { city: BETA }),
+        ]);
+        source.state.onPage = ({ page, city }) => {
+          // A new contract comes into Cidade Beta before each of its passes
+          if (city === BETA.id && page === 1) {
+            source.setContracts([
+              ...source.state.contracts,
+              sourceContract(212 + source.state.passes, { city: BETA }),
+            ]);
+          }
+        };
+
+        const reading = await readWith("10,20");
+
+        expect(reading.status).toBe("mismatched");
+        expect(reading.passes).toBe(6);
+        expect(reading.cities).toEqual([
+          {
+            code: "10",
+            developments: [],
+            name: "Cidade Alfa",
+            status: "done",
+            passes: 2,
+            contract_count: 1,
+          },
+          {
+            code: "20",
+            developments: [],
+            name: "Cidade Beta",
+            status: "mismatched",
+            passes: 4,
+            contract_count: null,
+          },
+        ]);
+        expect(reading.totals).toBeNull();
+        expect(await savedContracts([111, 211])).toEqual([]);
+      });
+
+      test("Fails when SOURCE_CITIES is not in the format", async () => {
+        for (const cities of ["10,20,10", "10;20", "10:"]) {
+          const reading = await readWith(cities);
+
+          expect(reading.status).toBe("failed");
+          expect(reading.error).toEqual({
+            name: "SourceError",
+            message: "SOURCE_CITIES está num formato que o Terene não entende.",
+            action:
+              'Use os códigos das cidades separados por vírgula, cada cidade uma vez. Para ler só alguns empreendimentos de uma cidade, ponha os códigos deles depois de ":", separados por "+": 10,20:7+8.',
+          });
+        }
+
+        expect(source.state.signIns).toBe(0);
       });
     });
   });

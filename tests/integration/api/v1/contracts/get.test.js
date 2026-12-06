@@ -69,6 +69,8 @@ describe("GET /api/v1/contracts", () => {
         latestReading: null,
         latestSweep: null,
         latestDoneSweep: null,
+        cities: [],
+        city: null,
         developments: [],
         development: null,
         status: "approved",
@@ -206,6 +208,7 @@ describe("GET /api/v1/contracts", () => {
         expect(codes(body)).toEqual([6, 3, 1, 4]);
         expect(body.contracts[1]).toEqual({
           source_code: 3,
+          city: "Cidade Alfa",
           development: "Residencial Alfa",
           identifier: "QD 9 LT 2",
           block: "9",
@@ -302,6 +305,14 @@ describe("GET /api/v1/contracts", () => {
         });
       });
 
+      test("With a city that is not in the reading", async () => {
+        const body = await getList({ city: "Cidade Gama" });
+
+        expect(body.cities).toEqual([{ name: "Cidade Alfa", total: 7 }]);
+        expect(body.city).toBeNull();
+        expect(codes(body)).toEqual([6, 3, 1, 4]);
+      });
+
       test("With an unknown signature filter", async () => {
         const response = await get({ signature: "maybe" });
         expect(response.status).toBe(400);
@@ -313,6 +324,131 @@ describe("GET /api/v1/contracts", () => {
           action: "Confira os dados enviados e tente de novo.",
           status_code: 400,
         });
+      });
+    });
+
+    describe("With the contracts of more than one city", () => {
+      beforeAll(async () => {
+        const readingId = await seed.insertDoneReading({
+          at: "2026-12-02T16:00:00Z",
+        });
+        await seed.insertContracts(readingId, [
+          [
+            11,
+            "Residencial Alfa",
+            "QD 1 LT 1",
+            "Ana Corretora",
+            "Bia Atendente",
+            "approved",
+            "missing_broker",
+          ],
+          [
+            12,
+            "Jardim Beta",
+            "QD 1 LT 2",
+            "Ana Corretora",
+            "Bia Atendente",
+            "pending",
+            null,
+          ],
+        ]);
+        await seed.insertContracts(
+          readingId,
+          [
+            [
+              21,
+              "Jardim Delta",
+              "QD 5 LT 2",
+              "Caio Corretor",
+              "Edu Atendente",
+              "approved",
+              "missing_buyer",
+            ],
+            [
+              22,
+              "Jardim Delta",
+              "QD 5 LT 10",
+              "Caio Corretor",
+              "Edu Atendente",
+              "approved",
+              "missing_both",
+            ],
+            // A development with the name of one in the other city
+            [
+              23,
+              "Jardim Beta",
+              "QD 7 LT 1",
+              "Caio Corretor",
+              "Edu Atendente",
+              "approved",
+              "missing_broker",
+            ],
+          ],
+          { city: { code: "20", name: "Cidade Beta" } },
+        );
+      });
+
+      test("Lists the contracts of every city, by city", async () => {
+        const body = await getList();
+
+        expect(body.cities).toEqual([
+          { name: "Cidade Alfa", total: 2 },
+          { name: "Cidade Beta", total: 3 },
+        ]);
+        expect(body.city).toBeNull();
+        expect(body.developments).toEqual([
+          { name: "Jardim Beta", total: 2 },
+          { name: "Jardim Delta", total: 2 },
+          { name: "Residencial Alfa", total: 1 },
+        ]);
+        expect(body.status_counts).toEqual({ approved: 4, pending: 1 });
+        // By city, then development, block and lot
+        expect(codes(body)).toEqual([11, 23, 21, 22]);
+        expect(body.contracts.map((contract) => contract.city)).toEqual([
+          "Cidade Alfa",
+          "Cidade Beta",
+          "Cidade Beta",
+          "Cidade Beta",
+        ]);
+      });
+
+      test("Filters by city, and then by one of its developments", async () => {
+        const body = await getList({ city: "Cidade Beta" });
+
+        expect(body).toMatchObject({
+          city: "Cidade Beta",
+          development: null,
+          status_counts: { approved: 3 },
+        });
+        expect(body.developments).toEqual([
+          { name: "Jardim Beta", total: 1 },
+          { name: "Jardim Delta", total: 2 },
+        ]);
+        expect(codes(body)).toEqual([23, 21, 22]);
+
+        // The development of the same name in the other city stays out
+        const named = await getList({
+          city: "Cidade Beta",
+          development: "Jardim Beta",
+        });
+
+        expect(named).toMatchObject({
+          city: "Cidade Beta",
+          development: "Jardim Beta",
+          status_counts: { approved: 1 },
+        });
+        expect(codes(named)).toEqual([23]);
+      });
+
+      test("A development of another city than the one chosen shows the whole city", async () => {
+        const body = await getList({
+          city: "Cidade Beta",
+          development: "Residencial Alfa",
+        });
+
+        expect(body.city).toBe("Cidade Beta");
+        expect(body.development).toBeNull();
+        expect(codes(body)).toEqual([23, 21, 22]);
       });
     });
   });

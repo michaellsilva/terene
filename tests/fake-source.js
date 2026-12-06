@@ -21,11 +21,15 @@ const STATUS = {
   approvedByBroker: 109,
 };
 
+// The city of SOURCE_CITIES in .env.test
+const CITY = { id: "10", name: "Cidade Alfa" };
+
 // A contract as the external system lists it
 function sourceContract(id, overrides = {}) {
   return {
     id,
-    development: { name: "Residencial Alfa" },
+    city: CITY,
+    development: { id: 1, name: "Residencial Alfa" },
     unit: `QD 01 LT ${String(id).padStart(2, "0")}`,
     client: `Cliente ${id}`,
     seller: "vendedor.teste",
@@ -51,9 +55,10 @@ const SIGNATURE = {
 
 // A contract in the list of signature requests, with the attendant's personal data around it like the
 // real one: the app keeps only the codes and statuses
-function sourceProposal(id, requests = []) {
+function sourceProposal(id, requests = [], { city = CITY.id } = {}) {
   return {
     id,
+    city,
     client: `Cliente ${id}`,
     attendant: {
       name: "Conferente Teste",
@@ -218,7 +223,7 @@ async function start() {
       sessions: new Set(),
       // Requests to drop at the socket level, as a network failure
       requestsToDrop: 0,
-      // Runs before each page is served: ({ pass, page }) => void
+      // Runs before each page is served: ({ pass, page, city }) => void. The passes count every city.
       onPage: null,
       passes: 0,
       signIns: 0,
@@ -227,6 +232,8 @@ async function start() {
       // Codes searched in the contract list and in the list of signature requests
       searches: [],
       proposals: [],
+      // The city of each page of the list of signature requests
+      signatureCities: [],
       // Request number to its signers
       signatures: new Map(),
       // Request numbers whose detail answers with an error, and the HTTP status of it
@@ -343,7 +350,7 @@ async function start() {
 
     if (
       search === null ||
-      form.get("city") !== process.env.SOURCE_CITY ||
+      !form.get("city") ||
       form.get("days") !== "366" ||
       !Number.isInteger(offset) ||
       !Number.isInteger(limit) ||
@@ -352,11 +359,15 @@ async function start() {
       return send(response, 400, "text/plain", "Bad request");
     }
 
+    state.signatureCities.push(form.get("city"));
+
+    // Each city has its own list, as in the real one
+    const inCity = state.proposals.filter(
+      (proposal) => proposal.city === form.get("city"),
+    );
     const found = search
-      ? state.proposals.filter((proposal) =>
-          String(proposal.id).includes(search),
-        )
-      : state.proposals;
+      ? inCity.filter((proposal) => String(proposal.id).includes(search))
+      : inCity;
 
     if (search) {
       state.searches.push(search);
@@ -482,7 +493,8 @@ async function start() {
 
     if (
       query.range !== "year" ||
-      query.city !== process.env.SOURCE_CITY ||
+      typeof query.city !== "string" ||
+      query.city === "" ||
       typeof query.text !== "string" ||
       !Number.isInteger(query.page) ||
       !Number.isInteger(query.size)
@@ -503,15 +515,20 @@ async function start() {
       }
 
       // It may change the list, so the page is cut after it
-      state.onPage?.({ pass: state.passes, page: query.page });
+      state.onPage?.({
+        pass: state.passes,
+        page: query.page,
+        city: query.city,
+      });
     }
 
-    // Like the real one, the search finds the code inside other numbers too
+    // Each city has its own list. Like the real one, the search finds the code inside other numbers too.
+    const inCity = state.contracts.filter(
+      (contract) => contract.city.id === query.city,
+    );
     const found = query.text
-      ? state.contracts.filter((contract) =>
-          String(contract.id).includes(query.text),
-        )
-      : state.contracts;
+      ? inCity.filter((contract) => String(contract.id).includes(query.text))
+      : inCity;
 
     const total = found.length;
     const items = found.slice(
@@ -574,6 +591,7 @@ async function start() {
 }
 
 const fakeSource = {
+  CITY,
   STATUS,
   REQUEST,
   SIGNATURE,

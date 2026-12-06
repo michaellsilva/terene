@@ -5,8 +5,8 @@ import pendency from "#models/pendency.js";
 import signatureStatus from "#models/signature-status.js";
 import signature from "#models/signature.js";
 
-// The contracts of the latest reading, one status at a time, with what the team needs to find and chase
-// each one: block and lot, broker and attendant. The client's name and every other personal field stay
+// The contracts of the latest reading, one status at a time, of one city and development or of all,
+// with what the team needs to find and chase each one: block and lot, broker and attendant. The client's name and every other personal field stay
 // out of the list. Approved contracts also carry where their signatures stand, and contracts with a
 // pendência what their chat says is still open.
 const SIGNED_STATUSES = new Set(
@@ -22,7 +22,8 @@ const UNIT = /^QD\s*(\S+)\s+LT\s*(\S+)$/i;
 
 const LATEST_CONTRACTS = `
   SELECT
-    contracts.source_code, contracts.development, contracts.identifier, contracts.broker,
+    contracts.source_code, contracts.city_name, contracts.development, contracts.identifier,
+    contracts.broker,
     contracts.reviewer, contracts.status, contracts.sent_at, contracts.refreshed_at,
     contract_signatures.state AS signature_state, contract_signatures.error AS signature_error,
     contract_signatures.checked_at AS signature_checked_at,
@@ -37,13 +38,14 @@ const LATEST_CONTRACTS = `
 `;
 
 const PENDING_SIGNATURES = `
-  SELECT contracts.development, count(*)::integer AS count
+  SELECT contracts.city_name AS city, contracts.development, count(*)::integer AS count
   FROM contracts
   JOIN contract_signatures ON contract_signatures.contract_id = contracts.id
   WHERE contracts.last_reading_id = $1
     AND contracts.status = $2
     AND contract_signatures.state = ANY($3::text[])
-  GROUP BY contracts.development;
+  GROUP BY contracts.city_name, contracts.development
+  ORDER BY contracts.city_name, contracts.development;
 `;
 
 const collator = new Intl.Collator("pt-BR", {
@@ -52,6 +54,7 @@ const collator = new Intl.Collator("pt-BR", {
 });
 
 async function listLatest({
+  city = null,
   development = null,
   status = DEFAULT_STATUS,
   signature: signatureFilter = null,
@@ -92,13 +95,19 @@ async function listLatest({
       ).rows.map(toContract)
     : [];
 
-  const developments = summarizeDevelopments(contracts);
+  // A city or development the list does not have falls back to all of them
+  const cities = summarizeCities(contracts);
+  const chosenCity = cities.some(({ name }) => name === city) ? city : null;
+  const inCity = chosenCity
+    ? contracts.filter((contract) => contract.city === chosenCity)
+    : contracts;
+  const developments = summarizeDevelopments(inCity);
   const chosen = developments.some(({ name }) => name === development)
     ? development
     : null;
   const scope = chosen
-    ? contracts.filter((contract) => contract.development === chosen)
-    : contracts;
+    ? inCity.filter((contract) => contract.development === chosen)
+    : inCity;
   const inStatus = scope.filter(
     (contract) => contract.status === selectedStatus.id,
   );
@@ -120,6 +129,8 @@ async function listLatest({
     },
     latestSweep: sweeps.latest,
     latestDoneSweep: sweeps.latestDone,
+    cities,
+    city: chosenCity,
     developments,
     development: chosen,
     status: selectedStatus.id,
@@ -139,8 +150,8 @@ async function listLatest({
   };
 }
 
-// Approved contracts lacking the broker's or the buyer's signature, per development, for the home page.
-// Empty until a sweep looked at the signatures.
+// Approved contracts lacking the broker's or the buyer's signature, per city and development, for the
+// home page: { city, development, count }. Empty until a sweep looked at the signatures.
 async function countPendingSignatures(readingId) {
   const result = await database.query({
     text: PENDING_SIGNATURES,
@@ -151,9 +162,7 @@ async function countPendingSignatures(readingId) {
     ],
   });
 
-  return Object.fromEntries(
-    result.rows.map(({ development, count }) => [development, count]),
-  );
+  return result.rows;
 }
 
 function toContract(row) {
@@ -162,6 +171,8 @@ function toContract(row) {
 
   return {
     source_code: Number(row.source_code),
+    // Null in the contracts saved before the readings knew the cities
+    city: row.city_name,
     development: row.development,
     identifier: row.identifier,
     block: unit?.[1] ?? null,
@@ -193,6 +204,21 @@ function toContract(row) {
   };
 }
 
+function summarizeCities(contracts) {
+  const cities = new Map();
+
+  for (const contract of contracts.filter(({ city }) => city !== null)) {
+    const city = cities.get(contract.city) ?? { name: contract.city, total: 0 };
+    city.total++;
+    cities.set(contract.city, city);
+  }
+
+  return [...cities.values()].sort((first, second) =>
+    collator.compare(first.name, second.name),
+  );
+}
+
+// A development's name may repeat in another city: it is one chip, with the contracts of both
 function summarizeDevelopments(contracts) {
   const developments = new Map();
 
@@ -221,9 +247,11 @@ function countBy(items, keyOf) {
   return counts;
 }
 
-// By development, then block and lot as numbers ("QD 9" before "QD 10"); units out of the pattern last
+// By city and development, then block and lot as numbers ("QD 9" before "QD 10"); units out of the
+// pattern last
 function byUnit(first, second) {
   return (
+    collator.compare(first.city ?? "", second.city ?? "") ||
     collator.compare(first.development, second.development) ||
     Number(first.block === null) - Number(second.block === null) ||
     collator.compare(first.block ?? "", second.block ?? "") ||

@@ -8,6 +8,8 @@ beforeAll(async () => {
   await orchestrator.runPendingMigrations();
 });
 
+// cities: where each city of the reading stands, as the worker writes it; the readings before the cities
+// have none
 async function insertReading({
   status,
   passes = 2,
@@ -15,14 +17,18 @@ async function insertReading({
   unknownStatuses,
   error,
   at,
+  cities = null,
 }) {
   await database.query({
     text: `
       INSERT INTO readings (
-        status, city_code, passes, contract_count, totals, unknown_statuses, error,
+        status, cities, passes, contract_count, totals, unknown_statuses, error,
         created_at, started_at, finished_at
       )
-      VALUES ($1, '10', $7, $2, $3, $4, $5, $6::timestamptz - interval '1 minute', $6::timestamptz - interval '50 seconds', $6);
+      VALUES (
+        $1, $8, $7, $2, $3, $4, $5, $6::timestamptz - interval '1 minute',
+        $6::timestamptz - interval '50 seconds', CASE WHEN $9::boolean THEN $6::timestamptz END
+      );
     `,
     values: [
       status,
@@ -32,8 +38,42 @@ async function insertReading({
       error ? JSON.stringify(error) : null,
       at,
       passes,
+      cities ? JSON.stringify(cities) : null,
+      status !== "running",
     ],
   });
+}
+
+function city(code, name, status, passes, contractCount = null) {
+  return {
+    code,
+    developments: [],
+    name,
+    status,
+    passes,
+    contract_count: contractCount,
+  };
+}
+
+// A link of the filter, whatever the order of its attributes
+function chip(href, label, count, { current = false } = {}) {
+  const escape = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+  const selected = current
+    ? '(?=[^>]*aria-current="page")'
+    : "(?![^>]*aria-current)";
+
+  return new RegExp(
+    `<a(?=[^>]*href="${escape(href)}")${selected}[^>]*>${escape(label)}<span[^>]*>${count}<`,
+  );
+}
+
+async function getHome(path = "/") {
+  const response = await fetch(
+    `http://localhost:3000${path}`,
+    await orchestrator.asOperator(),
+  );
+  expect(response.status).toBe(200);
+  return response.text();
 }
 
 describe("GET /", () => {
@@ -173,14 +213,135 @@ describe("GET /", () => {
         );
         expect(html).toContain("Posição de 01/12 às 12h00");
       });
+
+      test("With a reading that did not close in one of its cities", async () => {
+        await insertReading({
+          status: "mismatched",
+          passes: 6,
+          at: "2026-12-01T16:30:00Z",
+          cities: [
+            city("10", "Cidade Alfa", "done", 2, 5),
+            city("20", "Cidade Beta", "mismatched", 4),
+          ],
+        });
+
+        const html = await getHome();
+
+        expect(html).toContain(
+          "A leitura de 01/12 às 13h29 não fechou: entraram ou saíram contratos da lista de Cidade Beta durante as 4 passadas. Tente de novo em alguns minutos.",
+        );
+      });
+
+      test("With the contracts of more than one city", async () => {
+        await insertReading({
+          status: "done",
+          at: "2026-12-01T17:00:00Z",
+          unknownStatuses: [],
+          cities: [
+            city("10", "Cidade Alfa", "done", 2, 4),
+            city("20", "Cidade Beta", "done", 2, 3),
+          ],
+          totals: [
+            {
+              city: "Cidade Alfa",
+              development: "Residencial Alfa",
+              status: "approved",
+              count: 4,
+            },
+            {
+              city: "Cidade Beta",
+              development: "Jardim Delta",
+              status: "approved",
+              count: 2,
+            },
+            {
+              city: "Cidade Beta",
+              development: "Jardim Delta",
+              status: "pending",
+              count: 1,
+            },
+          ],
+        });
+
+        const html = await getHome();
+
+        expect(html).toContain(
+          "Posição de 01/12 às 14h00 · 7 contratos em 2 empreendimentos",
+        );
+        // The city filter, with each city's total, and each card under its city's name
+        expect(html).toContain('aria-label="Cidade"');
+        expect(html).toMatch(chip("/", "Todas", 7, { current: true }));
+        expect(html).toMatch(chip("/?cidade=Cidade+Beta", "Cidade Beta", 3));
+        expect(html).toMatch(
+          />Cidade Alfa<\/p><header[^>]*><h2[^>]*>Residencial Alfa<\/h2>/,
+        );
+        expect(html).toMatch(
+          />Cidade Beta<\/p><header[^>]*><h2[^>]*>Jardim Delta<\/h2>/,
+        );
+        expect(html).toContain(
+          'href="/contratos?cidade=Cidade+Beta&amp;empreendimento=Jardim+Delta&amp;status=pending"',
+        );
+
+        const filtered = await getHome("/?cidade=Cidade+Beta");
+
+        expect(filtered).toContain(
+          "Posição de 01/12 às 14h00 · 3 contratos em 1 empreendimento de Cidade Beta",
+        );
+        expect(filtered).toMatch(
+          chip("/?cidade=Cidade+Beta", "Cidade Beta", 3, { current: true }),
+        );
+        expect(filtered).toMatch(chip("/", "Todas", 7));
+        expect(filtered).toContain(">Jardim Delta</h2>");
+        expect(filtered).not.toContain(">Residencial Alfa</h2>");
+
+        // A city the reading does not have shows all of them
+        const unknown = await getHome("/?cidade=Cidade+Gama");
+
+        expect(unknown).toContain(">Residencial Alfa</h2>");
+        expect(unknown).toContain(">Jardim Delta</h2>");
+      });
+
+      test("With a reading going through its cities", async () => {
+        await insertReading({
+          status: "running",
+          passes: 3,
+          at: "2026-12-01T18:00:00Z",
+          cities: [
+            city("10", "Cidade Alfa", "done", 2, 4),
+            city("20", null, "reading", 1),
+            city("30", null, "queued", 0),
+          ],
+        });
+
+        const html = await getHome();
+
+        // The name of a city comes with its first pass
+        expect(html).toContain(
+          "Lendo a lista de contratos (cidade 2 de 3): passada 2.",
+        );
+
+        await database.query(
+          "UPDATE readings SET status = 'failed', finished_at = now() WHERE status = 'running';",
+        );
+      });
     });
 
     describe("Opening the contracts of a status", () => {
       test("Links each status to its contracts and counts the approved ones lacking a signature", async () => {
         const readingId = await seed.insertDoneReading({
           totals: [
-            { development: "Vila Gama", status: "approved", count: 3 },
-            { development: "Vila Gama", status: "pending", count: 1 },
+            {
+              city: "Cidade Alfa",
+              development: "Vila Gama",
+              status: "approved",
+              count: 3,
+            },
+            {
+              city: "Cidade Alfa",
+              development: "Vila Gama",
+              status: "pending",
+              count: 1,
+            },
           ],
         });
         await seed.insertContracts(readingId, [
@@ -231,17 +392,20 @@ describe("GET /", () => {
         const html = await response.text();
 
         expect(html).toContain(
-          'href="/contratos?empreendimento=Vila+Gama&amp;status=approved"',
+          'href="/contratos?cidade=Cidade+Alfa&amp;empreendimento=Vila+Gama&amp;status=approved"',
         );
         expect(html).toContain(
-          'href="/contratos?empreendimento=Vila+Gama&amp;status=pending"',
+          'href="/contratos?cidade=Cidade+Alfa&amp;empreendimento=Vila+Gama&amp;status=pending"',
         );
         expect(html).toContain(
-          'href="/contratos?empreendimento=Vila+Gama&amp;status=approved&amp;assinatura=pending"',
+          'href="/contratos?cidade=Cidade+Alfa&amp;empreendimento=Vila+Gama&amp;status=approved&amp;assinatura=pending"',
         );
         expect(html).toContain(
           "2 aprovados sem a assinatura do corretor ou do comprador",
         );
+        // One city: no filter, and no city above the card
+        expect(html).not.toContain('aria-label="Cidade"');
+        expect(html).not.toContain(">Cidade Alfa</p>");
       });
     });
   });

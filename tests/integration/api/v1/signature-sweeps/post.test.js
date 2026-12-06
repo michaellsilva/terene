@@ -54,7 +54,7 @@ describe("POST /api/v1/signature-sweeps", () => {
 
       beforeAll(async () => {
         await database.query(
-          "INSERT INTO readings (status, city_code, passes, contract_count, totals, unknown_statuses, started_at, finished_at) VALUES ('done', '10', 2, 0, '[]', '[]', now(), now());",
+          "INSERT INTO readings (status, passes, contract_count, totals, unknown_statuses, started_at, finished_at) VALUES ('done', 2, 0, '[]', '[]', now(), now());",
         );
       });
 
