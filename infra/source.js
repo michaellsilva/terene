@@ -36,6 +36,9 @@ const REQUIRED_SETTINGS = [
 ];
 // "10,20:7+8": the cities' codes, and after ":" the codes of the only developments read from that city
 const CITY_ENTRY = /^([\w-]+)(?::([\w-]+(?:\+[\w-]+)*))?$/;
+// "10:2026-12-01,20:2026-11-24" (SOURCE_LAUNCH_DATES, optional): the day each city's launch began, where
+// the reports start. A setting apart from SOURCE_CITIES, so a worker that does not know it reads as before.
+const LAUNCH_ENTRY = /^([\w-]+):(\d{4}-\d{2}-\d{2})$/;
 
 const fieldPath = z.string().min(1);
 const bodyFormat = z.enum(["form", "json"]).default("form");
@@ -300,7 +303,10 @@ async function loadConfiguration() {
     url,
     login: process.env.SOURCE_LOGIN,
     password: process.env.SOURCE_PASSWORD,
-    cities: parseCities(process.env.SOURCE_CITIES),
+    cities: withLaunchDates(
+      parseCities(process.env.SOURCE_CITIES),
+      process.env.SOURCE_LAUNCH_DATES,
+    ),
     profile,
   };
 }
@@ -330,6 +336,50 @@ function parseCities(setting) {
     code,
     developments: developments?.split("+") ?? [],
   }));
+}
+
+// Each city with its launch date: { code, developments, launchDate }, launchDate null when the setting
+// has none for it
+function withLaunchDates(cities, setting = "") {
+  const dates = new Map();
+
+  for (const entry of setting.split(",").map((item) => item.trim())) {
+    if (!entry) {
+      continue;
+    }
+
+    const [, code, date] = LAUNCH_ENTRY.exec(entry) ?? [];
+
+    if (
+      !code ||
+      !isCalendarDay(date) ||
+      dates.has(code) ||
+      !cities.some((city) => city.code === code)
+    ) {
+      throw new SourceError({
+        message:
+          "SOURCE_LAUNCH_DATES está num formato que o Terene não entende.",
+        action:
+          'Para cada cidade de SOURCE_CITIES que tem lançamento, ponha o código, ":" e a data do lançamento, separados por vírgula: 10:2026-12-01,20:2026-11-24.',
+      });
+    }
+
+    dates.set(code, date);
+  }
+
+  return cities.map((city) => ({
+    ...city,
+    launchDate: dates.get(city.code) ?? null,
+  }));
+}
+
+// "2026-12-01" is a day of the calendar; "2026-02-30" is not
+function isCalendarDay(date) {
+  const time = Date.parse(date);
+
+  return (
+    !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === date
+  );
 }
 
 // Signs in and returns a session that reads the contract list of one city per call, one pass each time

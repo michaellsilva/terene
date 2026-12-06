@@ -312,4 +312,86 @@ describe("GET /relatorio", () => {
       expect(html).not.toContain("Dani Corretora");
     });
   });
+
+  describe("Starting at the launch of each city", () => {
+    beforeAll(async () => {
+      const readingId = await seed.insertDoneReading({
+        at: "2026-12-06T18:00:00Z",
+        cities: [{ ...seed.CITY, launchDate: "2026-12-04" }, BETA],
+      });
+      await seed.insertContracts(
+        readingId,
+        [
+          [
+            81,
+            "Residencial Alfa",
+            "QD 1 LT 1",
+            "Ana Corretora",
+            null,
+            "approved",
+          ],
+        ],
+        { sentAt: "2026-12-03T13:00:00Z" },
+      );
+      // 23h of 03/12 in Brasília, already 04/12 in UTC: before the launch
+      await seed.insertContracts(
+        readingId,
+        [
+          [
+            82,
+            "Residencial Alfa",
+            "QD 1 LT 2",
+            "Bruno Corretor",
+            null,
+            "approved",
+          ],
+        ],
+        { sentAt: "2026-12-04T02:00:00Z" },
+      );
+      await seed.insertContracts(
+        readingId,
+        [
+          [
+            83,
+            "Residencial Alfa",
+            "QD 1 LT 3",
+            "Caio Corretor",
+            null,
+            "approved",
+          ],
+        ],
+        { sentAt: "2026-12-04T13:00:00Z" },
+      );
+      // A city without a launch date keeps every contract
+      await seed.insertContracts(
+        readingId,
+        [[84, "Jardim Delta", "QD 9 LT 9", "Dani Corretora", null, "approved"]],
+        { city: BETA, sentAt: "2026-11-20T13:00:00Z" },
+      );
+    });
+
+    test("Leaves out the contracts sent before the launch", async () => {
+      const html = await getPage("/relatorio?cidade=Cidade+Alfa");
+      const text = textOf(html);
+
+      expect(text).toContain(
+        "Cidade Alfa · todos os envios · posição de 06/12 às 15h00 · 1 contrato",
+      );
+      expect(text).toContain("Caio Corretor");
+      expect(text).not.toContain("Ana Corretora");
+      expect(text).not.toContain("Bruno Corretor");
+      expect(html).not.toContain("envio=2026-12-03");
+      // The page keeps to the numbers: it does not say where each city starts
+      expect(text).not.toContain("lançamento");
+    });
+
+    test("Keeps every contract of a city without a launch date", async () => {
+      const text = textOf(await getPage("/relatorio"));
+
+      expect(text).toContain(
+        "Todas as cidades · todos os envios · posição de 06/12 às 15h00 · 2 contratos",
+      );
+      expect(text).toContain("Dani Corretora");
+    });
+  });
 });

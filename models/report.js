@@ -9,7 +9,9 @@ import signature from "#models/signature.js";
 // - the pendências per broker: what each broker's contracts with a pendência wait for, and for how long;
 // - the approved contracts without signatures: the ones still lacking the broker's or the buyer's
 //   signature, per broker.
-// Only what the lists already show: no client's name nor any other personal field.
+// Only what the lists already show: no client's name nor any other personal field. All three start
+// at the launch of each city (SOURCE_LAUNCH_DATES, kept in the reading's cities): a contract sent before its
+// city's launch date stays out, and a city without one keeps all of its contracts.
 
 // A day is a day in Brasília, as on the screens (components/format.js)
 const TIME_ZONE = "America/Sao_Paulo";
@@ -42,7 +44,7 @@ async function summarize({
   day = null,
 } = {}) {
   const { reading, contracts } = await contract.findLatest(user);
-  const place = contract.narrow(contracts, {
+  const place = contract.narrow(sinceLaunch(contracts, reading), {
     city,
     development,
   });
@@ -82,7 +84,7 @@ async function summarize({
 async function pendencies({ user, city = null, development = null } = {}) {
   const { reading, contracts } = await contract.findLatest(user);
   const place = contract.narrow(
-    contracts.filter((item) => item.pendency !== null),
+    sinceLaunch(contracts, reading).filter((item) => item.pendency !== null),
     { city, development },
   );
   const readOn = reading ? dayOf(reading.finished_at) : null;
@@ -161,7 +163,7 @@ async function signatures({ user, city = null, development = null } = {}) {
     signature.findLatest(),
   ]);
   const place = contract.narrow(
-    contracts.filter((item) => item.status === APPROVED),
+    sinceLaunch(contracts, reading).filter((item) => item.status === APPROVED),
     { city, development },
   );
   const counts = new Map();
@@ -244,6 +246,25 @@ async function signatures({ user, city = null, development = null } = {}) {
           collator.compare(first.name ?? "", second.name ?? ""),
       ),
   };
+}
+
+// The contracts sent on or after their city's launch date
+function sinceLaunch(contracts, reading) {
+  const launches = launchDates(reading);
+
+  return contracts.filter((item) => {
+    const date = launches.get(item.city);
+    return !date || dayOf(item.sent_at) >= date;
+  });
+}
+
+// The launch date of each city of the reading, by its name
+function launchDates(reading) {
+  return new Map(
+    (reading?.cities ?? [])
+      .filter((city) => city.name && city.launch_date)
+      .map((city) => [city.name, city.launch_date]),
+  );
 }
 
 function positionOf(reading) {

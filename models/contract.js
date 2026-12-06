@@ -297,7 +297,7 @@ function listIds(items) {
 async function findLatestReading() {
   const result = await database.query(
     `
-      SELECT id, finished_at, chat_total, chat_read, chat_failed, chat_finished_at, chat_error
+      SELECT id, finished_at, cities, chat_total, chat_read, chat_failed, chat_finished_at, chat_error
       FROM readings WHERE status = 'done' ORDER BY finished_at DESC LIMIT 1;
     `,
   );

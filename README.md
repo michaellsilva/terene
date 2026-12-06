@@ -84,11 +84,14 @@ SOURCE_LOGIN=...
 SOURCE_PASSWORD=...
 SOURCE_PROFILE=docs/source-profile.json  # caminhos, campos e códigos de status do sistema
 SOURCE_CITIES=...  # as cidades lidas; veja abaixo
+SOURCE_LAUNCH_DATES=...  # opcional: o dia do lançamento de cada cidade, onde os relatórios começam
 ```
 
 O perfil é um JSON no formato de `tests/fake-source.profile.json`, o perfil do sistema falso dos testes.
 
 `SOURCE_CITIES` diz quais cidades o Terene lê: os códigos delas no sistema de origem, separados por vírgula. Para ler só alguns empreendimentos de uma cidade, os códigos deles vêm depois de `:`, separados por `+`. Com `10,20:7+8`, entram a cidade 10 inteira e, da cidade 20, só os empreendimentos 7 e 8. O nome de cada cidade vem da própria lista.
+
+`SOURCE_LAUNCH_DATES`, opcional, diz em que dia começou o lançamento de cada cidade: o código, `:` e a data, separados por vírgula (`10:2026-12-01,20:2026-11-24`). A leitura guarda a data junto da cidade, e os relatórios contam só os contratos enviados a partir dela (dia de Brasília). A página inicial e a lista de contratos continuam com todos. Uma cidade sem data entra inteira nos relatórios, e uma data nova vale a partir da próxima leitura.
 
 Na página, "Ler agora" põe uma leitura na fila. O worker entra com a conta do robô e lê a lista de cada cidade, uma depois da outra, página a página, em passadas, até duas passadas completas seguidas trazerem os mesmos contratos (no máximo 4 por cidade). Os contratos dos empreendimentos que ficam de fora são lidos para conferir a passada e descartados. Se uma cidade não fecha, a leitura não grava nada e a tela continua com a última completa. Quando todas fecham, o worker grava os contratos, o histórico de status e os totais por cidade e empreendimento. A leitura fica pronta aí, e o worker segue lendo o chat dos contratos com pendência (veja abaixo).
 
@@ -136,7 +139,7 @@ A consulta fica no perfil, em `chatHistory`, com os campos da solicitação em `
 
 ## Relatórios
 
-A página inicial tem os links das três telas de relatório. As três usam a última leitura, só das cidades que a conta vê, e têm os filtros de cidade e empreendimento.
+A página inicial tem os links das três telas de relatório. As três usam a última leitura, só das cidades que a conta vê, e têm os filtros de cidade e empreendimento. Cada cidade começa no dia do seu lançamento (`SOURCE_LAUNCH_DATES`): os contratos enviados antes ficam de fora.
 
 - **Relatório** (`/relatorio`): os contratos por status, os envios dos últimos dias, e as tabelas por atendente e por corretor, com uma coluna para cada status. O filtro "Envio" (`?envio=2026-12-01`) deixa só os contratos enviados naquele dia (dia de Brasília).
 - **Pendências por corretor** (`/pendencias`): os contratos em Com pendência e Aprovado com pendência, divididos pelo que o chat diz que falta.

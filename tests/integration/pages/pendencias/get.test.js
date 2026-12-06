@@ -308,4 +308,56 @@ describe("GET /pendencias", () => {
       expect(html).not.toContain("Dani Corretora");
     });
   });
+
+  describe("Starting at the launch of each city", () => {
+    beforeAll(async () => {
+      const readingId = await seed.insertDoneReading({
+        at: "2026-12-06T18:00:00Z",
+        cities: [{ ...seed.CITY, launchDate: "2026-12-04" }],
+      });
+      await seed.insertContracts(
+        readingId,
+        [
+          [
+            81,
+            "Residencial Alfa",
+            "QD 1 LT 1",
+            "Ana Corretora",
+            null,
+            "pending",
+            null,
+            pendency(request("2026-12-05T15:00:00.000Z")),
+          ],
+        ],
+        { sentAt: "2026-12-03T13:00:00Z" },
+      );
+      await seed.insertContracts(
+        readingId,
+        [
+          [
+            82,
+            "Residencial Alfa",
+            "QD 1 LT 2",
+            "Caio Corretor",
+            null,
+            "pending",
+            null,
+            pendency(request("2026-12-05T15:00:00.000Z")),
+          ],
+        ],
+        { sentAt: "2026-12-04T13:00:00Z" },
+      );
+    });
+
+    test("Leaves out the contracts sent before the launch", async () => {
+      const text = textOf(await getPage("/pendencias"));
+
+      expect(text).toContain(
+        "Todas as cidades · 1 contrato de 1 corretor · posição de 06/12 às 15h00",
+      );
+      expect(text).toContain("Caio Corretor");
+      expect(text).not.toContain("Ana Corretora");
+      expect(text).not.toContain("lançamento");
+    });
+  });
 });

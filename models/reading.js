@@ -203,13 +203,15 @@ async function collect(readingId, { signal, sweepAfter = false } = {}) {
 
 // The connection, to read the chats with, once the contracts are saved; null when the reading failed.
 // The cities are read one after the other, and the reading keeps where each one stands for the page:
-// its name once the list shows it, its passes, and "reading", "done" or "mismatched".
+// its name once the list shows it, its passes, and "reading", "done" or "mismatched". It keeps each
+// city's launch date too (SOURCE_LAUNCH_DATES), where the reports start.
 async function readAndSave(readingId) {
   try {
     const connection = await source.connect();
     const cities = connection.cities.map((city) => ({
       code: city.code,
       developments: city.developments,
+      launch_date: city.launchDate,
       name: null,
       status: "queued",
       passes: 0,

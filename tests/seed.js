@@ -6,7 +6,7 @@ import database from "#infra/database.js";
 const CITY = { code: "10", name: "Cidade Alfa" };
 
 // chat: { total, read, failed, finished, error } of the chats the reading reads after the list.
-// cities: the { code, name } it read; each one counts the totals with its name.
+// cities: the { code, name, launchDate } it read; each one counts the totals with its name.
 async function insertDoneReading({
   at = new Date().toISOString(),
   totals = [],
@@ -35,9 +35,10 @@ async function insertDoneReading({
       chat?.finished ?? false,
       chat?.error ? JSON.stringify(chat.error) : null,
       JSON.stringify(
-        cities.map(({ code, name }) => ({
+        cities.map(({ code, name, launchDate = null }) => ({
           code,
           developments: [],
+          launch_date: launchDate,
           name,
           status: "done",
           passes: 2,
