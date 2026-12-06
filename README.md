@@ -19,11 +19,12 @@ npm run dev  # sobe o Postgres, roda as migrations e liga o Next (http://localho
 
 ## Contas e permissões
 
-Toda tela e toda rota da API pedem login, menos as de criar conta, entrar e ativar, e o `GET /api/v1/status` (sem a versão do banco).
+Toda tela e toda rota da API pedem login, menos as de criar conta, entrar, ativar e trocar a senha esquecida, e o `GET /api/v1/status` (sem a versão do banco).
 
 1. Em `/cadastro`, a pessoa escolhe um nome de usuário e informa o email da empresa e uma senha. Só entram emails dos domínios de `AUTH_ALLOWED_EMAIL_DOMAINS`, no `.env.local` e separados por vírgula; sem ele, o cadastro fica fechado.
 2. O Terene manda um link de ativação, que vale 24 horas e funciona uma vez. Quem tenta entrar antes de ativar recebe um link novo.
 3. Com a conta ativada, a pessoa entra em `/login` e usa as telas: ler, ver os contratos, atualizar um contrato e verificar as assinaturas. A sessão fica num cookie HttpOnly e dura 30 dias desde o último uso; o banco guarda só o hash do token.
+4. Quem esqueceu a senha clica em "Esqueci a senha" no login (`/recuperar-senha`) e recebe um link que vale 1 hora e funciona uma vez. A senha nova encerra todas as sessões da conta e faz os outros links pararem de valer. A resposta é a mesma para um email com ou sem conta; um email da empresa sem conta recebe um aviso de que não há conta, com o link do cadastro. O banco guarda só o hash do token do link.
 
 O que é de administrador se dá no servidor, a uma conta já ativada:
 
@@ -41,12 +42,13 @@ npm run users:grant -- <usuario> --revoke                      # tira as de admi
 
 As permissões de cada tipo de conta ficam em `models/authorization.js`.
 
-Login e cadastro têm limite de tentativas, contadas por email e pelo endereço de onde vêm (`models/rate-limit.js`):
+Login, cadastro e troca de senha têm limite de tentativas, contadas por email e pelo endereço de onde vêm (`models/rate-limit.js`):
 
-| Ação     | Conta                                        | Por email | Por endereço | Janela     |
-| -------- | -------------------------------------------- | --------- | ------------ | ---------- |
-| Login    | só as que falham; a senha certa zera o email | 5         | 20           | 15 minutos |
-| Cadastro | todas, porque cada conta nova manda um email | 3         | 20           | 1 hora     |
+| Ação           | Conta                                        | Por email | Por endereço | Janela     |
+| -------------- | -------------------------------------------- | --------- | ------------ | ---------- |
+| Login          | só as que falham; a senha certa zera o email | 5         | 20           | 15 minutos |
+| Cadastro       | todas, porque cada conta nova manda um email | 3         | 20           | 1 hora     |
+| Troca de senha | todas, porque cada pedido manda um email     | 3         | 20           | 1 hora     |
 
 Passado o limite, a resposta é 429 com o tempo de espera, e nem a senha certa entra. Um email sem conta conta igual, para o limite não dizer quais existem. O endereço é o primeiro do `x-forwarded-for`, que a Vercel escreve ela mesma; um IPv6 conta pela sua rede /64. O banco guarda só o SHA-256 de cada email e endereço, e apaga as tentativas com mais de um dia.
 

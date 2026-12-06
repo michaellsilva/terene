@@ -180,6 +180,27 @@ async function getLastEmail() {
   };
 }
 
+// Asks for a "forgot my password" link as the page does, from its own address so the limit of the
+// tests' address is left alone, and gives back the token in the email's link
+async function requestPasswordReset(email) {
+  await deleteAllEmails();
+  const response = await fetch("http://localhost:3000/api/v1/password-resets", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-forwarded-for": `198.18.${Math.floor(Math.random() * 256)}.${Math.floor(Math.random() * 256)}`,
+    },
+    body: JSON.stringify({ email }),
+  });
+
+  if (response.status !== 201) {
+    throw new Error(`Password reset request returned ${response.status}`);
+  }
+
+  const sent = await getLastEmail();
+  return sent?.text.match(/\/recuperar-senha\/([\w-]{64})$/m)?.[1];
+}
+
 async function requestReading() {
   const response = await fetch(
     "http://localhost:3000/api/v1/readings",
@@ -369,6 +390,7 @@ const orchestrator = {
   forbidden,
   deleteAllEmails,
   getLastEmail,
+  requestPasswordReset,
   requestReading,
   waitForReading,
   requestSignatureSweep,

@@ -6,8 +6,8 @@ import { TooManyRequestsError } from "#infra/errors.js";
 // window that slides: an attempt stops counting when it is older than the window.
 // - login counts the failed attempts only, and a right password clears the email's count. The email
 //   limit stops guessing one person's password; the address limit, trying one password on many emails.
-// - signup counts every attempt, because each new account sends an email. An office shares one
-//   address, so its limit leaves room for a whole team signing up on the same day.
+// - signup and password_reset count every attempt, because each one sends an email. An office shares
+//   one address, so its limit leaves room for a whole team on the same day.
 const ACTIONS = {
   login: {
     message: "Muitas tentativas de login seguidas.",
@@ -16,6 +16,11 @@ const ACTIONS = {
   },
   signup: {
     message: "Muitas tentativas de cadastro seguidas.",
+    limits: { email: 3, address: 20 },
+    windowSeconds: 60 * 60,
+  },
+  password_reset: {
+    message: "Muitos pedidos de troca de senha seguidos.",
     limits: { email: 3, address: 20 },
     windowSeconds: 60 * 60,
   },

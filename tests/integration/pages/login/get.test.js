@@ -18,6 +18,7 @@ describe("GET /login", () => {
       expect(html).toContain('name="email"');
       expect(html).toContain('name="password"');
       expect(html).toContain('href="/cadastro"');
+      expect(html).toContain('href="/recuperar-senha"');
     });
   });
 
