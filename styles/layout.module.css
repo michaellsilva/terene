@@ -10,6 +10,44 @@
   max-width: 1280px;
 }
 
+/* Who is logged in, above the header */
+.account {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin: -24px 0 16px;
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+
+.account strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* A button that reads as a link, for small actions like "Sair" */
+.linkButton {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.linkButton:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.linkButton:disabled {
+  color: var(--ink-secondary);
+  cursor: progress;
+}
+
 .header {
   display: flex;
   align-items: flex-start;

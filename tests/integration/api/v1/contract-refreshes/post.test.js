@@ -8,15 +8,31 @@ beforeAll(async () => {
 });
 
 async function post(body) {
-  return fetch("http://localhost:3000/api/v1/contract-refreshes", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  return fetch(
+    "http://localhost:3000/api/v1/contract-refreshes",
+    await orchestrator.asOperator({
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
 }
 
 describe("POST /api/v1/contract-refreshes", () => {
   describe("Anonymous user", () => {
+    test("Is refused without the feature", async () => {
+      const response = await fetch(
+        "http://localhost:3000/api/v1/contract-refreshes",
+        { method: "POST" },
+      );
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual(
+        orchestrator.forbidden("create:contract_refresh"),
+      );
+    });
+  });
+
+  describe("Default user", () => {
     test("Without the contract's code", async () => {
       const response = await post({});
       expect(response.status).toBe(400);

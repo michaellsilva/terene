@@ -1,3 +1,4 @@
+import database from "#infra/database.js";
 import orchestrator from "#tests/orchestrator.js";
 import seed from "#tests/seed.js";
 
@@ -78,7 +79,10 @@ const LONG_PENDENCY = {
 };
 
 async function getPage(path) {
-  const response = await fetch(`http://localhost:3000${path}`);
+  const response = await fetch(
+    `http://localhost:3000${path}`,
+    await orchestrator.asOperator(),
+  );
   expect(response.status).toBe(200);
   return response.text();
 }
@@ -93,6 +97,45 @@ function textOf(html) {
 
 describe("GET /contratos", () => {
   describe("Anonymous user", () => {
+    test("Goes to the login, and back here after it", async () => {
+      const response = await fetch(
+        "http://localhost:3000/contratos?status=pending",
+        {
+          redirect: "manual",
+        },
+      );
+
+      expect(response.status).toBe(307);
+      expect(response.headers.get("location")).toBe(
+        "/login?next=%2Fcontratos%3Fstatus%3Dpending",
+      );
+    });
+  });
+
+  describe("User without the feature", () => {
+    test("Sees that the account may not open the screen", async () => {
+      const { user, cookie } = await orchestrator.createAuthenticatedUser();
+      await database.query({
+        text: "UPDATE users SET features = array_remove(features, 'read:contract') WHERE id = $1;",
+        values: [user.id],
+      });
+
+      const response = await fetch(
+        "http://localhost:3000/contratos?status=pending",
+        { headers: { cookie } },
+      );
+      expect(response.status).toBe(200);
+
+      const html = await response.text();
+
+      expect(html).toContain(
+        "Sua conta não tem permissão para ver esta tela. Peça a um administrador do Terene.",
+      );
+      expect(html).not.toContain("<table");
+    });
+  });
+
+  describe("Default user", () => {
     test("With no finished reading", async () => {
       const html = await getPage("/contratos");
 
@@ -250,7 +293,7 @@ describe("GET /contratos", () => {
       test("Goes back to the default list when the status in the address is unknown", async () => {
         const response = await fetch(
           "http://localhost:3000/contratos?empreendimento=Jardim+Beta&status=whatever",
-          { redirect: "manual" },
+          await orchestrator.asOperator({ redirect: "manual" }),
         );
 
         expect(response.status).toBe(307);

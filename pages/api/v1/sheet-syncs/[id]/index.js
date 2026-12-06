@@ -4,7 +4,8 @@ import reviewSheet from "#models/review-sheet.js";
 
 const router = createRouter();
 
-router.get(getHandler);
+router.use(controller.injectAnonymousOrUser);
+router.get(controller.canRequest("read:sheet_sync"), getHandler);
 
 export default router.handler(controller.errorHandlers);
 

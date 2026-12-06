@@ -77,6 +77,7 @@ function forgetRequests() {
 async function listed(status) {
   const response = await fetch(
     `http://localhost:3000/api/v1/contracts?status=${status}&signature=all`,
+    await orchestrator.asOperator(),
   );
   expect(response.status).toBe(200);
   const body = await response.json();
@@ -282,6 +283,7 @@ describe("Worker process", () => {
 
       const response = await fetch(
         "http://localhost:3000/contratos?status=pending",
+        await orchestrator.asOperator(),
       );
       const html = await response.text();
 
@@ -348,6 +350,7 @@ describe("Worker process", () => {
         async () => {
           const response = await fetch(
             "http://localhost:3000/api/v1/signature-sweeps",
+            await orchestrator.asOperator(),
           );
           const [latest] = await response.json();
 

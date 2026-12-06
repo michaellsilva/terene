@@ -17,6 +17,44 @@ npm run dev  # sobe o Postgres, roda as migrations e liga o Next (http://localho
 
 `npm run worker` liga só o worker. `npm run services:stop` para o Postgres e `npm run services:down` remove o container; os dados ficam no volume `terene_database` (para apagar: `docker volume rm terene_database`).
 
+## Contas e permissões
+
+Toda tela e toda rota da API pedem login, menos as de criar conta, entrar e ativar, e o `GET /api/v1/status` (sem a versão do banco).
+
+1. Em `/cadastro`, a pessoa escolhe um nome de usuário e informa o email da empresa e uma senha. Só entram emails dos domínios de `AUTH_ALLOWED_EMAIL_DOMAINS`, no `.env.local` e separados por vírgula; sem ele, o cadastro fica fechado.
+2. O Terene manda um link de ativação, que vale 24 horas e funciona uma vez. Quem tenta entrar antes de ativar recebe um link novo.
+3. Com a conta ativada, a pessoa entra em `/login` e usa as telas: ler, ver os contratos, atualizar um contrato, verificar as assinaturas e simular a planilha. A sessão fica num cookie HttpOnly e dura 30 dias desde o último uso; o banco guarda só o hash do token.
+
+O que é de administrador se dá no servidor, a uma conta já ativada:
+
+```bash
+npm run users:grant -- <usuario>                               # todas as permissões de administrador
+npm run users:grant -- <usuario> --feature write:review_sheet  # só uma (repita --feature para mais)
+npm run users:grant -- <usuario> --revoke                      # tira as de administrador
+```
+
+| Permissão                            | Para quê                                                                                       |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| `write:review_sheet`                 | Gravar na planilha da 2ª conferência, que usa a conta Google de quem autorizou                 |
+| `read:migration`, `create:migration` | Ver e rodar as migrations pela API                                                             |
+| `read:status:all`                    | Ver a versão do banco no status                                                                |
+| `update:user:others`                 | Mudar a conta de outra pessoa, como a senha de quem esqueceu (`PATCH /api/v1/users/<usuario>`) |
+
+As permissões de cada tipo de conta ficam em `models/authorization.js`.
+
+Em desenvolvimento e nos testes, os emails vão para o Mailpit, que sobe com o `npm run dev`: abra http://localhost:8025 para ver o link de ativação. Em produção, o envio sai por SMTP:
+
+```bash
+EMAIL_SMTP_HOST=...
+EMAIL_SMTP_PORT=587
+EMAIL_SMTP_SECURE=false         # true para a porta 465
+EMAIL_SMTP_USER=...
+EMAIL_SMTP_PASSWORD=...
+EMAIL_FROM="Terene <...>"
+APP_ORIGIN=https://...          # o endereço do app, que vai no link do email
+AUTH_ALLOWED_EMAIL_DOMAINS=...  # os domínios aceitos no cadastro
+```
+
 ## Sistema de origem
 
 O worker lê a lista de contratos de um sistema externo, só leitura. O endereço, a conta do robô e o perfil das consultas ficam fora do git, no `.env.local`:
@@ -94,7 +132,7 @@ npm test                                                 # todas as suítes
 npm test -- tests/integration/api/v1/status/get.test.js  # uma suíte
 ```
 
-Os testes usam um banco próprio (`local_test_db`) e o `.env.test`, nunca o `.env.local`. O sistema de origem é um servidor falso (`tests/fake-source.js`) em `127.0.0.1:4010`, e o Google, outro (`tests/fake-google.js`) em `127.0.0.1:4020`. Pare o `npm run dev` antes do `npm test`: os dois usam a porta 3000.
+Os testes usam um banco próprio (`local_test_db`) e o `.env.test`, nunca o `.env.local`. O sistema de origem é um servidor falso (`tests/fake-source.js`) em `127.0.0.1:4010`, e o Google, outro (`tests/fake-google.js`) em `127.0.0.1:4020`. Os emails vão para o Mailpit, e os testes os leem pela API dele. Pare o `npm run dev` antes do `npm test`: os dois usam a porta 3000.
 
 ## Qualidade
 

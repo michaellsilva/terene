@@ -38,9 +38,23 @@ async function insertReading({
 
 describe("GET /", () => {
   describe("Anonymous user", () => {
+    test("Goes to the login, and back here after it", async () => {
+      const response = await fetch("http://localhost:3000/", {
+        redirect: "manual",
+      });
+
+      expect(response.status).toBe(307);
+      expect(response.headers.get("location")).toBe("/login?next=%2F");
+    });
+  });
+
+  describe("Default user", () => {
     describe("Opening the summary", () => {
       test("With no readings yet", async () => {
-        const response = await fetch("http://localhost:3000/");
+        const response = await fetch(
+          "http://localhost:3000/",
+          await orchestrator.asOperator(),
+        );
         expect(response.status).toBe(200);
 
         const html = await response.text();
@@ -65,7 +79,10 @@ describe("GET /", () => {
           ],
         });
 
-        const response = await fetch("http://localhost:3000/");
+        const response = await fetch(
+          "http://localhost:3000/",
+          await orchestrator.asOperator(),
+        );
         expect(response.status).toBe(200);
 
         const html = await response.text();
@@ -95,7 +112,10 @@ describe("GET /", () => {
           },
         });
 
-        const response = await fetch("http://localhost:3000/");
+        const response = await fetch(
+          "http://localhost:3000/",
+          await orchestrator.asOperator(),
+        );
         expect(response.status).toBe(200);
 
         const html = await response.text();
@@ -117,7 +137,10 @@ describe("GET /", () => {
           ],
         });
 
-        const response = await fetch("http://localhost:3000/");
+        const response = await fetch(
+          "http://localhost:3000/",
+          await orchestrator.asOperator(),
+        );
         expect(response.status).toBe(200);
 
         const html = await response.text();
@@ -137,7 +160,10 @@ describe("GET /", () => {
           at: "2026-12-01T16:00:00Z",
         });
 
-        const response = await fetch("http://localhost:3000/");
+        const response = await fetch(
+          "http://localhost:3000/",
+          await orchestrator.asOperator(),
+        );
         expect(response.status).toBe(200);
 
         const html = await response.text();
@@ -196,7 +222,10 @@ describe("GET /", () => {
           ],
         ]);
 
-        const response = await fetch("http://localhost:3000/");
+        const response = await fetch(
+          "http://localhost:3000/",
+          await orchestrator.asOperator(),
+        );
         expect(response.status).toBe(200);
 
         const html = await response.text();

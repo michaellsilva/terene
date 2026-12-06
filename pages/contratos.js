@@ -3,8 +3,11 @@ import Link from "next/link";
 import { useRouter } from "next/router";
 import { useEffect, useRef, useState } from "react";
 import { countOf, formatInteger, formatMoment } from "#components/format.js";
+import AccountBar from "#components/account-bar.js";
+import ForbiddenPage from "#components/forbidden-page.js";
 import { AlertIcon, Notice } from "#components/notice.js";
 import PendencyCell from "#components/pendency-cell.js";
+import controller from "#infra/controller.js";
 import { ServiceError, ValidationError } from "#infra/errors.js";
 import contract from "#models/contract.js";
 import contractStatus from "#models/contract-status.js";
@@ -21,7 +24,14 @@ const QUEUE_HINT_MS = 10_000;
 const CONTRACT_REFRESH_POLL_MS = 1_000;
 const CONTRACT_REFRESH_LIMIT_MS = 60_000;
 
-export async function getServerSideProps({ query }) {
+// Only for a logged-in user with "read:contract"
+export const getServerSideProps = controller.guardPage(
+  "read:contract",
+  loadProps,
+  { list: null },
+);
+
+async function loadProps({ query }) {
   try {
     const list = await contract.listLatest({
       development: single(query.empreendimento),
@@ -55,7 +65,15 @@ export async function getServerSideProps({ query }) {
   }
 }
 
-export default function Contracts({ list, databaseError }) {
+export default function Contracts({ user, forbidden, ...props }) {
+  if (forbidden) {
+    return <ForbiddenPage user={user} title="Contratos" />;
+  }
+
+  return <ContractsContent user={user} {...props} />;
+}
+
+function ContractsContent({ user, list, databaseError }) {
   const router = useRouter();
   const [activeSweep, setActiveSweep] = useState(() =>
     isRunning(list?.latestSweep) ? list.latestSweep : null,
@@ -268,6 +286,7 @@ export default function Contracts({ list, databaseError }) {
         <title>{`Terene · ${status.label}`}</title>
       </Head>
       <main className={`${layout.page} ${layout.wide}`}>
+        <AccountBar user={user} />
         <header className={layout.header}>
           <div>
             <p className={layout.back}>

@@ -4,7 +4,8 @@ import contractRefresh from "#models/contract-refresh.js";
 
 const router = createRouter();
 
-router.get(getHandler);
+router.use(controller.injectAnonymousOrUser);
+router.get(controller.canRequest("read:contract_refresh"), getHandler);
 
 export default router.handler(controller.errorHandlers);
 

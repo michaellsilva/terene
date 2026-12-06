@@ -1,0 +1,28 @@
+import { createRouter } from "next-connect";
+import controller from "#infra/controller.js";
+import activation from "#models/activation.js";
+import authorization from "#models/authorization.js";
+import user from "#models/user.js";
+
+const router = createRouter();
+
+router.use(controller.injectAnonymousOrUser);
+router.post(controller.canRequest("create:user"), postHandler);
+
+export default router.handler(controller.errorHandlers);
+
+// The account starts without access; the activation email carries the link that gives it
+async function postHandler(request, response) {
+  const newUser = await user.create({
+    username: request.body?.username,
+    email: request.body?.email,
+    password: request.body?.password,
+  });
+  await activation.sendTo(newUser);
+
+  return response
+    .status(201)
+    .json(
+      authorization.filterOutput(request.context.user, "read:user", newUser),
+    );
+}
