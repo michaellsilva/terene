@@ -18,7 +18,8 @@ async function runPendingMigrations() {
 }
 
 async function runMigrations({ dryRun }) {
-  const dbClient = await database.getNewClient();
+  // node-pg-migrate holds a session lock while it runs, which a transaction pooler would lose
+  const dbClient = await database.getNewClient({ direct: true });
 
   try {
     const migrations = await runner({

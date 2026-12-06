@@ -11,9 +11,12 @@ async function query(queryObject) {
   }
 }
 
-async function getNewClient() {
+// DATABASE_URL may go through a pooler that changes server connection between transactions, like
+// Neon's. Whatever holds a lock for a whole session, as the migrations do, asks for the direct
+// connection, DATABASE_URL_UNPOOLED, when there is one.
+async function getNewClient({ direct = false } = {}) {
   const client = new pg.Client({
-    connectionString: process.env.DATABASE_URL,
+    connectionString: direct ? directUrl() : process.env.DATABASE_URL,
     connectionTimeoutMillis: 5_000,
   });
 
@@ -29,9 +32,14 @@ async function getNewClient() {
   return client;
 }
 
+function directUrl() {
+  return process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
+}
+
 const database = {
   query,
   getNewClient,
+  directUrl,
 };
 
 export default database;

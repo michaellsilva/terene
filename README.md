@@ -123,6 +123,29 @@ REVIEW_SHEET_TAB=...          # a aba da tabela, que começa em A1 por Empreendi
 REVIEW_SHEET_DEVELOPMENT=...  # o empreendimento, com o nome igual ao do sistema de origem
 ```
 
+## Produção
+
+O app roda na Vercel, o banco no Neon, e o worker numa máquina sempre ligada, que hoje é a de quem opera o Terene: a Vercel não mantém um processo ligado, e o worker precisa ficar.
+
+O Neon dá duas conexões. A com pool (o host tem `-pooler`) vai em `DATABASE_URL`, para o app. A direta vai em `DATABASE_URL_UNPOOLED`, para as migrations e a fila do worker, que precisam da mesma conexão do começo ao fim. Sem `DATABASE_URL_UNPOOLED`, tudo usa `DATABASE_URL`, como no desenvolvimento.
+
+Na Vercel (Settings › Environment Variables, ambiente Production):
+
+| Variável                                                                                                          | O quê                                                                                       |
+| ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`, `DATABASE_URL_UNPOOLED`                                                                           | As duas conexões do Neon                                                                    |
+| `APP_ORIGIN`                                                                                                      | O endereço público do app, sem barra no fim: vai no link do email                           |
+| `AUTH_ALLOWED_EMAIL_DOMAINS`                                                                                      | Os domínios aceitos no cadastro                                                             |
+| `EMAIL_SMTP_HOST`, `EMAIL_SMTP_PORT`, `EMAIL_SMTP_SECURE`, `EMAIL_SMTP_USER`, `EMAIL_SMTP_PASSWORD`, `EMAIL_FROM` | O serviço de envio (no Resend: `smtp.resend.com`, `465`, `true`, `resend` e a chave de API) |
+
+Deixe as funções na mesma região do banco (Settings › Functions). Na máquina do worker, as duas conexões vão no `.env.production.local`, que só os comandos `*:production` leem; o resto (`SOURCE_*`, `GOOGLE_SHEETS_*`, `REVIEW_SHEET_*`) continua no `.env.local`:
+
+```bash
+npm run migrations:up:production                # antes do primeiro uso e a cada migration nova
+npm run worker:production                       # fica ligado: lê quando pedirem na tela e às 3h
+npm run users:grant:production -- <usuario>     # administrador em produção
+```
+
 ## Testes
 
 Só testes de integração: Postgres de verdade em Docker, Next rodando e chamadas HTTP reais.

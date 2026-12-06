@@ -1,5 +1,6 @@
 import "#infra/env.js";
 import { PgBoss } from "pg-boss";
+import database from "#infra/database.js";
 import queue from "#infra/queue.js";
 import contractRefresh from "#models/contract-refresh.js";
 import pendency from "#models/pendency.js";
@@ -7,7 +8,8 @@ import reading from "#models/reading.js";
 import reviewSheet from "#models/review-sheet.js";
 import signature from "#models/signature.js";
 
-const boss = new PgBoss(process.env.DATABASE_URL);
+// The worker's queue lives for hours, with its maintenance and schedules: it takes the direct connection
+const boss = new PgBoss(database.directUrl());
 // Long jobs stop between two calls to the external system when the worker shuts down
 const shutdown = new AbortController();
 
