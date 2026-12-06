@@ -610,7 +610,7 @@ function ContractTable({ list, status, refreshing, justRefreshed, onRefresh }) {
                 </th>
                 {showDevelopment && <th scope="col">Empreendimento</th>}
                 <th scope="col" className={styles.unit}>
-                  Unidade
+                  Identificador
                 </th>
                 <th scope="col">Corretor</th>
                 <th scope="col">Atendente</th>

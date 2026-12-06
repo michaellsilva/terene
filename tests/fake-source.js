@@ -118,7 +118,7 @@ function chatText(
   return chatMessage(id, { kind: CHAT.text, role, name, at, body });
 }
 
-// A correction request card: the field, and a description with the client's personal data in it
+// A correction request card: the field and what the reviewer asks, in capitals as the reviewers write
 function correctionRequest(
   id,
   at,
@@ -131,8 +131,7 @@ function correctionRequest(
     at,
     payload: {
       field,
-      note:
-        note ?? "Cliente Secreto, CPF 000.000.000-00, ligar no (82) 99999-0001",
+      note: note ?? "ENVIAR O DOCUMENTO DE NOVO",
       level: 2,
       timeline: 0,
     },

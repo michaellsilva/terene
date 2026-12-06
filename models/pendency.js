@@ -13,10 +13,10 @@ import contractStatus from "#models/contract-status.js";
 //   request cards field by field at every round: its latest state message stands and its cards are
 //   left out;
 // - a person opens correction requests and moves them along: the ones still open or in progress stand,
-//   and the latest request about a field decides for that field. Only the field is kept ("Address ›
-//   Postal code"): the description is free text about the client.
-// Nothing personal is kept: no text of the conversation, no description, no signer's name, and the
-// client's name, numbers and e-mails are masked out of the automatic reviewer's lists.
+//   and the latest request about a field decides for that field. The field ("Personal data › Marital
+//   status") and the reviewer's description ("Attach the birth certificate") are kept.
+// Nothing personal is kept: no text of the conversation and no signer's name, and the client's name,
+// numbers and e-mails are masked out of the descriptions and of the automatic reviewer's lists.
 const STATUSES = contractStatus.list
   .filter((status) => status.withChat)
   .map((status) => status.id);
@@ -245,6 +245,7 @@ function summarize(messages, { names = [] } = {}) {
     ...[...requests.values()].map(({ message, status }) => ({
       kind: "request",
       field: mask(message.request.field) || null,
+      description: meaningful(mask(message.request.description)),
       status: status === "in_progress" ? "in_progress" : "open",
       from: message.from,
       at: message.sentAt,
@@ -282,6 +283,12 @@ function maskNames(text, names) {
       words.has(normalize(word)) ? "[nome]" : word,
     )
     .replace(/\[nome\](?:\s+(?:(?:d[aeo]s?|e)\s+)?\[nome\])+/giu, "[nome]");
+}
+
+// A description that was only a date, a number or the client's name says nothing once masked
+function meaningful(text) {
+  const words = String(text ?? "").replace(/\[(?:nome|número|e-mail)\]/gu, "");
+  return /\p{L}/u.test(words) ? text : null;
 }
 
 function normalize(text) {
