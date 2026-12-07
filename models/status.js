@@ -25,8 +25,69 @@ async function getStatus() {
   };
 }
 
+// pg-boss keeps a row for each instance it started, refreshed every 30 seconds, and reads one as quiet
+// after three missed beats. Only the worker registers there: the app sends its jobs with registerInstance
+// off. The nightly reading is the worker's schedule, kept by pg-boss too.
+const QUIET_BEATS = 3;
+const NIGHTLY_QUEUE = "nightly-refresh";
+
+// The worker as the queue sees it: "live", "quiet" (it stopped answering: it crashed, or its machine
+// went off or offline), "stopped" (it was shut down) or "never" (it never started on this database)
+async function getWorker() {
+  const queueResult = await database.query(
+    "SELECT to_regclass('pgboss.instance') IS NOT NULL AND to_regclass('pgboss.schedule') IS NOT NULL AS exists;",
+  );
+
+  if (!queueResult.rows[0].exists) {
+    return { state: "never", nightly: null };
+  }
+
+  const instanceResult = await database.query({
+    text: `
+      SELECT
+        started_on, heartbeat_on, stopped_on,
+        stopped_on IS NULL
+          AND heartbeat_on >= now() - heartbeat_seconds * $1::int * interval '1 second' AS live
+      FROM pgboss.instance
+      ORDER BY started_on DESC
+      LIMIT 1;
+    `,
+    values: [QUIET_BEATS],
+  });
+  const scheduleResult = await database.query({
+    text: "SELECT cron, timezone FROM pgboss.schedule WHERE name = $1 LIMIT 1;",
+    values: [NIGHTLY_QUEUE],
+  });
+  const [instance] = instanceResult.rows;
+  const [schedule] = scheduleResult.rows;
+  const nightly = schedule
+    ? { cron: schedule.cron, time_zone: schedule.timezone }
+    : null;
+
+  if (!instance) {
+    return { state: "never", nightly };
+  }
+
+  return {
+    state: stateOf(instance),
+    started_at: instance.started_on.toISOString(),
+    heartbeat_at: instance.heartbeat_on.toISOString(),
+    stopped_at: instance.stopped_on?.toISOString() ?? null,
+    nightly,
+  };
+}
+
+function stateOf(instance) {
+  if (instance.stopped_on) {
+    return "stopped";
+  }
+
+  return instance.live ? "live" : "quiet";
+}
+
 const status = {
   getStatus,
+  getWorker,
 };
 
 export default status;

@@ -1,0 +1,38 @@
+/* The status page: the tables of readings and sweeps, with the situation of each one in words */
+.table td:nth-child(2),
+.table th:nth-child(2) {
+  min-width: 200px;
+  text-align: left;
+}
+
+.detail {
+  display: block;
+  max-width: 420px;
+  margin-top: 2px;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  white-space: normal;
+}
+
+.waiting,
+.running,
+.done,
+.failed {
+  font-weight: 600;
+}
+
+.waiting {
+  color: var(--ink-secondary);
+}
+
+.running {
+  color: var(--focus);
+}
+
+.done {
+  color: #0b4a38;
+}
+
+.failed {
+  color: var(--critical);
+}

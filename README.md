@@ -158,9 +158,18 @@ Cada tela tem dois botões:
 - **Baixar PDF**: abre a impressão do navegador, já em A4 e sem os filtros e botões; é só escolher "Salvar como PDF". O PDF de pendências traz o resumo e, depois, os contratos de cada corretor.
 - **Baixar imagem**: baixa um PNG de 1080x1350, no formato dos posts que eram feitos à mão. A imagem vem de `/api/v1/report-images/summary`, `/api/v1/report-images/pendencies` e `/api/v1/report-images/signatures` (`city`, `development` e, no resumo, `day`). Ela é desenhada no servidor com o `next/og` e a fonte Inter (`@fontsource/inter`), que o `next.config.js` leva junto para a função na Vercel.
 
+## Status
+
+A barra da conta tem o link da tela de status (`/status`), que se atualiza sozinha a cada 10 segundos:
+
+- **Worker**: ligado, sem sinal ou desligado. O worker se registra na fila (pg-boss) e dá sinal a cada 30 segundos. Sem sinal há mais de 90 segundos, ele caiu ou a máquina dele desligou ou perdeu a internet. Enquanto ele estiver fora, as leituras e verificações pedidas esperam na fila.
+- **Leitura automática**: o horário que o worker agendou (`NIGHTLY_REFRESH_CRON`), ou "Desligada".
+- **Banco de dados**: as conexões abertas; a versão, só para administradores.
+- **Leituras** e **Verificações de assinatura**: as 10 últimas de cada, com a situação (na fila, lendo, concluída ou falhou, com o erro), a duração e os números. Das leituras, os contratos e os chats lidos; das verificações, os contratos, quantos a lista de pedidos resolveu, quantos pedidos foram lidos e quantos o sistema de origem recusou.
+
 ## Produção
 
-O app roda na Vercel, o banco no Neon, e o worker numa máquina sempre ligada, que hoje é a de quem opera o Terene: a Vercel não mantém um processo ligado, e o worker precisa ficar.
+O app roda na Vercel, o banco no Neon, e o worker numa máquina sempre ligada, que hoje é a de quem opera o Terene: a Vercel não mantém um processo ligado, e o worker precisa ficar. A tela de status mostra se ele está ligado.
 
 O Neon dá duas conexões. A com pool (o host tem `-pooler`) vai em `DATABASE_URL`, para o app. A direta vai em `DATABASE_URL_UNPOOLED`, para as migrations e a fila do worker, que precisam da mesma conexão do começo ao fim. Sem `DATABASE_URL_UNPOOLED`, tudo usa `DATABASE_URL`, como no desenvolvimento.
 

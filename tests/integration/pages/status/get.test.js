@@ -1,0 +1,325 @@
+import database from "#infra/database.js";
+import orchestrator from "#tests/orchestrator.js";
+import seed from "#tests/seed.js";
+
+const BETA = { code: "20", name: "Cidade Beta" };
+
+beforeAll(async () => {
+  await orchestrator.waitForAllServices();
+  await orchestrator.clearDatabase();
+  await orchestrator.runPendingMigrations();
+});
+
+async function getPage(options) {
+  const response = await fetch(
+    "http://localhost:3000/status",
+    options ?? (await orchestrator.asOperator()),
+  );
+  expect(response.status).toBe(200);
+  return response.text();
+}
+
+// The text a person reads, without tags and the markers React leaves between pieces of text
+function textOf(html) {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/g, " ")
+    .replace(/<!-- -->/g, "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
+}
+
+describe("GET /status", () => {
+  describe("Anonymous user", () => {
+    test("Goes to the login, and back here after it", async () => {
+      const response = await fetch("http://localhost:3000/status", {
+        redirect: "manual",
+      });
+
+      expect(response.status).toBe(307);
+      expect(response.headers.get("location")).toBe("/login?next=%2Fstatus");
+    });
+  });
+
+  describe("User without the feature", () => {
+    test("Sees that the account may not open the screen", async () => {
+      const { user, cookie } = await orchestrator.createAuthenticatedUser();
+      await database.query({
+        text: "UPDATE users SET features = array_remove(features, 'read:reading') WHERE id = $1;",
+        values: [user.id],
+      });
+
+      const html = await getPage({ headers: { cookie } });
+
+      expect(html).toContain(
+        "Sua conta não tem permissão para ver esta tela. Peça a um administrador.",
+      );
+      expect(html).not.toContain("Leitura automática");
+      expect(html).not.toContain('href="/status"');
+    });
+  });
+
+  describe("Default user", () => {
+    test("Before the worker ever started", async () => {
+      const html = await getPage();
+      const text = textOf(html);
+
+      expect(text).toContain(
+        "Worker Nunca ligado ainda não se conectou à fila",
+      );
+      expect(text).toContain(
+        "O worker não está respondendo. Enquanto ele estiver fora, nada é lido: as leituras e verificações pedidas esperam na fila e começam quando ele voltar.",
+      );
+      expect(text).toContain("Leitura automática Desligada");
+      expect(text).toMatch(/Banco de dados \d+ conexões abertas de 100 /);
+      // The database version only for administrators
+      expect(text).not.toContain("Postgres");
+      expect(text).toContain("Nenhuma leitura ainda.");
+      expect(text).toContain("Nenhuma verificação ainda.");
+      // Every screen links here from the account bar
+      expect(html).toContain('href="/status"');
+    });
+
+    describe("With the worker", () => {
+      let worker;
+
+      afterAll(async () => {
+        if (worker.exitCode === null && worker.signalCode === null) {
+          await orchestrator.stopWorker(worker);
+        }
+      });
+
+      test("Says it is up, and when the nightly reading runs", async () => {
+        worker = await orchestrator.startWorker();
+
+        const text = textOf(await getPage());
+
+        expect(text).toMatch(
+          /Worker Ligado desde \d{2}\/\d{2} às \d{2}h\d{2} · último sinal há \d+ s/,
+        );
+        expect(text).toContain(
+          "Leitura automática 3h00 todo dia · horário de Brasília",
+        );
+        expect(text).not.toContain("O worker não está respondendo");
+      });
+
+      test("Says when it was shut down", async () => {
+        await orchestrator.stopWorker(worker);
+
+        const text = textOf(await getPage());
+
+        expect(text).toMatch(
+          /Worker Desligado desligado em \d{2}\/\d{2} às \d{2}h\d{2}/,
+        );
+        expect(text).toContain("O worker não está respondendo.");
+        // The schedule stays for the next time it starts
+        expect(text).toContain("Leitura automática 3h00");
+      });
+
+      test("Says when it stopped answering without shutting down", async () => {
+        worker = await orchestrator.startWorker();
+        const exited = new Promise((resolve) => worker.once("exit", resolve));
+        worker.kill("SIGKILL");
+        await exited;
+        // Its last heartbeat, long enough ago for pg-boss to count three missed ones
+        await database.query(
+          "UPDATE pgboss.instance SET heartbeat_on = '2026-12-06T22:40:00Z' WHERE stopped_on IS NULL;",
+        );
+
+        const text = textOf(await getPage());
+
+        // 22:40 UTC is 19:40 in Brasília
+        expect(text).toContain(
+          "Worker Sem sinal último sinal em 06/12 às 19h40",
+        );
+        expect(text).toContain("O worker não está respondendo.");
+      });
+    });
+
+    test("With the nightly reading at another time", async () => {
+      await database.query(
+        "UPDATE pgboss.schedule SET cron = '30 1 * * 1-5' WHERE name = 'nightly-refresh';",
+      );
+
+      const text = textOf(await getPage());
+
+      expect(text).toContain(
+        "Leitura automática Agendada 30 1 * * 1-5 · horário de Brasília",
+      );
+    });
+
+    describe("With readings and signature sweeps", () => {
+      beforeAll(async () => {
+        await seed.insertDoneReading({
+          at: "2026-12-05T06:00:00Z",
+          totals: [
+            {
+              development: "Residencial Alfa",
+              status: "approved",
+              count: 1298,
+            },
+          ],
+          chat: { total: 129, read: 129, finished: true },
+        });
+        // Read the list, still reading the chats
+        await seed.insertDoneReading({
+          at: new Date(Date.now() - 3 * 60_000).toISOString(),
+          totals: [
+            {
+              development: "Residencial Alfa",
+              status: "approved",
+              count: 1310,
+            },
+          ],
+          chat: { total: 224, read: 22, failed: 2 },
+        });
+        await database.query(`
+          INSERT INTO readings (status, error, created_at, started_at, finished_at)
+          VALUES (
+            'failed',
+            '{"name": "SourceError", "message": "O sistema de origem recusou o login.", "action": "Confira a conta."}',
+            '2026-12-04T06:00:00Z', '2026-12-04T06:00:00Z', '2026-12-04T06:00:30Z'
+          );
+          INSERT INTO readings (status, passes, created_at, started_at, finished_at)
+          VALUES (
+            'mismatched', 4, '2026-12-03T06:00:00Z', '2026-12-03T06:00:00Z', '2026-12-03T06:02:00Z'
+          );
+          INSERT INTO readings (status, cities, created_at, started_at)
+          VALUES (
+            'running',
+            '[
+              {"code": "10", "name": "Cidade Alfa", "status": "done", "passes": 2},
+              {"code": "20", "name": null, "status": "reading", "passes": 0}
+            ]',
+            now() - interval '2 minutes', now() - interval '2 minutes'
+          );
+          INSERT INTO readings (status) VALUES ('queued');
+
+          INSERT INTO signature_sweeps (
+            status, contract_count, listed_count, target_count, checked_count, failed_count,
+            created_at, started_at, finished_at
+          )
+          VALUES (
+            'done', 2101, 2101, 395, 360, 35,
+            '2026-12-05T06:01:00Z', '2026-12-05T06:01:00Z', '2026-12-05T06:16:00Z'
+          );
+          INSERT INTO signature_sweeps (
+            status, contract_count, listed_count, target_count, checked_count, error,
+            created_at, started_at, finished_at
+          )
+          VALUES (
+            'failed', 2090, 2090, 400, 50,
+            '{"name": "InterruptedError", "message": "A verificação das assinaturas parou no meio porque o worker foi desligado.", "action": "Clique em Verificar assinaturas para continuar."}',
+            '2026-12-04T06:01:00Z', '2026-12-04T06:01:00Z', '2026-12-04T06:04:00Z'
+          );
+          INSERT INTO signature_sweeps (
+            status, contract_count, listed_count, target_count, checked_count, failed_count,
+            created_at, started_at
+          )
+          VALUES (
+            'running', 2110, 2110, 300, 120, 3, now() - interval '5 minutes', now() - interval '5 minutes'
+          );
+        `);
+      });
+
+      test("Lists the latest readings, with how each one went", async () => {
+        const text = textOf(await getPage());
+
+        expect(text).toMatch(/\d{2}h\d{2} Na fila – – – /);
+        expect(text).toMatch(
+          /\d{2}h\d{2} Lendo a lista \(cidade 2 de 2\) 2 min – – /,
+        );
+        expect(text).toMatch(
+          /\d{2}h\d{2} Lendo os chats 3 min 1\.310 22 de 224 \(2 falharam\) /,
+        );
+        expect(text).toContain(
+          "05/12 às 03h00 Concluída 1 min 1.298 129 de 129",
+        );
+        expect(text).toContain(
+          "04/12 às 03h00 Falhou O sistema de origem recusou o login. 30 s – –",
+        );
+        expect(text).toContain(
+          "03/12 às 03h00 Não fechou Entraram ou saíram contratos da lista durante as passadas. 2 min – –",
+        );
+        // The newest first
+        const order = [
+          "Na fila",
+          "Lendo a lista",
+          "Lendo os chats",
+          "05/12 às 03h00",
+        ].map((row) => text.indexOf(row));
+        expect(order).toEqual(
+          order.toSorted((first, second) => first - second),
+        );
+      });
+
+      test("Lists the latest signature sweeps, with how each one went", async () => {
+        const text = textOf(await getPage());
+
+        expect(text).toMatch(
+          /\d{2}h\d{2} Lendo quem assinou 5 min 2\.110 1\.810 120 de 300 3 /,
+        );
+        expect(text).toContain(
+          "05/12 às 03h01 Concluída 15 min 2.101 1.706 360 de 395 35",
+        );
+        expect(text).toContain(
+          "04/12 às 03h01 Falhou A verificação das assinaturas parou no meio porque o worker foi desligado. 3 min 2.090 1.690 50 de 400 0",
+        );
+      });
+    });
+  });
+
+  describe("Admin user", () => {
+    test("Sees the database version too", async () => {
+      const text = textOf(await getPage(await orchestrator.asAdministrator()));
+
+      expect(text).toMatch(/conexões abertas de 100 · Postgres \d+/);
+    });
+  });
+
+  describe("User limited to some cities", () => {
+    test("Sees no counter of every city when it sees none", async () => {
+      const { cookie } = await orchestrator.createAuthenticatedUser({
+        cities: [],
+      });
+
+      const text = textOf(await getPage({ headers: { cookie } }));
+
+      // The sweeps count the requests of every city
+      expect(text).toContain("05/12 às 03h01 Concluída 15 min – – – –");
+      // No contract of its cities, and the chats of every city left out, with the same duration
+      expect(text).toContain("05/12 às 03h00 Concluída 1 min 0 –");
+      // The worker is not data of a city
+      expect(text).toContain("Worker Sem sinal");
+    });
+
+    test("Counts in each reading only the contracts of its cities", async () => {
+      await seed.insertDoneReading({
+        at: "2026-12-02T06:00:00Z",
+        cities: [seed.CITY, BETA],
+        totals: [
+          {
+            city: "Cidade Alfa",
+            development: "Residencial Alfa",
+            status: "approved",
+            count: 100,
+          },
+          {
+            city: "Cidade Beta",
+            development: "Jardim Delta",
+            status: "approved",
+            count: 20,
+          },
+        ],
+      });
+      const { cookie } = await orchestrator.createAuthenticatedUser({
+        cities: ["20"],
+      });
+
+      const limited = textOf(await getPage({ headers: { cookie } }));
+      const everyCity = textOf(await getPage());
+
+      expect(limited).toContain("02/12 às 03h00 Concluída 0 s 20 –");
+      expect(everyCity).toContain("02/12 às 03h00 Concluída 0 s 120 –");
+    });
+  });
+});
