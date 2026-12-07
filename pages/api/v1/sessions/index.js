@@ -23,7 +23,7 @@ async function postHandler(request, response) {
 
   // The right password proves the account is theirs, so a new link goes out
   if (activation.isPending(authenticatedUser)) {
-    await activation.sendTo(authenticatedUser);
+    await activation.resendTo(authenticatedUser);
     throw new ForbiddenError({
       message: "Sua conta ainda não foi ativada.",
       action: "Enviamos um novo link de ativação para o seu email.",

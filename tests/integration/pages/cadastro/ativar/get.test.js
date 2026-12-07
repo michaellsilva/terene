@@ -10,7 +10,7 @@ beforeAll(async () => {
 
 describe("GET /cadastro/ativar/[token]", () => {
   describe("Anonymous user", () => {
-    test("Opening the link does not use it up: the browser activates", async () => {
+    test("Opening the link does not use it up: it asks for the password of the sign-up", async () => {
       const created = await orchestrator.createUser();
       const token = await activation.create(created.id);
 
@@ -22,7 +22,8 @@ describe("GET /cadastro/ativar/[token]", () => {
       const html = await response.text();
 
       expect(html).toContain(">Terene · Ativar conta</title>");
-      expect(html).toContain("Ativando sua conta");
+      expect(html).toContain("Digite a senha que você escolheu no cadastro.");
+      expect(html).toContain('name="password"');
 
       // A mail scanner that opens the link leaves the account as it was
       const stored = await database.query({

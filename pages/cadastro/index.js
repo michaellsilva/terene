@@ -23,16 +23,11 @@ export async function getServerSideProps({ req }) {
     }
   }
 
-  // The domains accepted for sign-up, to say which email to use
-  const domains = (process.env.AUTH_ALLOWED_EMAIL_DOMAINS ?? "")
-    .split(",")
-    .map((domain) => domain.trim().replace(/^@/, ""))
-    .filter(Boolean);
-
-  return { props: { domains } };
+  // The accepted email domains stay out of the page: they would tell anyone whose app this is
+  return { props: {} };
 }
 
-export default function SignUp({ domains }) {
+export default function SignUp() {
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState(null);
   const [sentTo, setSentTo] = useState(null);
@@ -103,11 +98,7 @@ export default function SignUp({ domains }) {
           name="email"
           type="email"
           autoComplete="email"
-          hint={
-            domains.length > 0
-              ? `Use o seu email da empresa (${domains.map((domain) => `@${domain}`).join(", ")}).`
-              : "Use o seu email da empresa."
-          }
+          hint="Use o seu email da empresa."
         />
         <Field
           label="Senha"

@@ -10,9 +10,14 @@ router.patch(controller.canRequest("read:activation_token"), patchHandler);
 
 export default router.handler(controller.errorHandlers);
 
-// The link of the activation email: uses the token and gives the account its features
+// The link of the activation email: with the password of the sign-up, uses the token and gives the
+// account its features
 async function patchHandler(request, response) {
-  const token = await activation.activate(request.query.token_id);
+  const token = await activation.activate(
+    request.query.token_id,
+    request.body?.password,
+    { address: controller.clientAddress(request) },
+  );
 
   return response
     .status(200)

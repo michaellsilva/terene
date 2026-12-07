@@ -44,7 +44,7 @@ describe("PATCH /api/v1/users/[username]", () => {
 
         const response = await patch(
           "troca.senha",
-          { password: "senha-nova-1" },
+          { password: "senha-nova-1", current_password: "senha-antiga-1" },
           cookie,
         );
         expect(response.status).toBe(200);
@@ -73,7 +73,7 @@ describe("PATCH /api/v1/users/[username]", () => {
 
         const response = await patch(
           "outro.navegador",
-          { password: "senha-nova-1" },
+          { password: "senha-nova-1", current_password: "senha-antiga-1" },
           cookie,
         );
         expect(response.status).toBe(200);
@@ -131,7 +131,10 @@ describe("PATCH /api/v1/users/[username]", () => {
 
         const response = await patch(
           "quer.outro",
-          { email: "quer.outro@example.org" },
+          {
+            email: "quer.outro@example.org",
+            current_password: "valid-password",
+          },
           cookie,
         );
         expect(response.status).toBe(400);
@@ -139,7 +142,7 @@ describe("PATCH /api/v1/users/[username]", () => {
         expect(await response.json()).toEqual({
           name: "ValidationError",
           message: "Use o seu email da empresa.",
-          action: "O cadastro aceita emails de: example.com.",
+          action: "O endereço precisa ser do domínio da empresa.",
           status_code: 400,
         });
       });
@@ -158,6 +161,116 @@ describe("PATCH /api/v1/users/[username]", () => {
           action: "Envie username, email ou password.",
           status_code: 400,
         });
+      });
+    });
+
+    describe("Without the right current password", () => {
+      const missingCurrentPassword = {
+        name: "ValidationError",
+        message: "Para mudar o email ou a senha, informe a senha atual.",
+        action: "Envie a senha atual em current_password.",
+        status_code: 400,
+      };
+      const wrongCurrentPassword = {
+        name: "ForbiddenError",
+        message: "A senha atual não confere.",
+        action: "Confira a senha atual e tente de novo.",
+        status_code: 403,
+      };
+
+      test("The password stays as it was without the current one", async () => {
+        const { cookie } = await orchestrator.createAuthenticatedUser({
+          username: "sessao.aberta",
+          password: "senha-do-dono-1",
+        });
+
+        const response = await patch(
+          "sessao.aberta",
+          { password: "senha-do-invasor-1" },
+          cookie,
+        );
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual(missingCurrentPassword);
+
+        expect(
+          (await login("sessao.aberta@example.com", "senha-do-dono-1")).status,
+        ).toBe(201);
+      });
+
+      test("The email stays as it was without the current password", async () => {
+        const { cookie } = await orchestrator.createAuthenticatedUser({
+          username: "email.fica",
+        });
+
+        const response = await patch(
+          "email.fica",
+          { email: "outro.email@example.com" },
+          cookie,
+        );
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual(missingCurrentPassword);
+
+        const user = await fetch("http://localhost:3000/api/v1/user", {
+          headers: { cookie },
+        });
+        expect(user.status).toBe(200);
+        expect((await user.json()).email).toBe("email.fica@example.com");
+      });
+
+      test("A wrong current password changes nothing and keeps the session", async () => {
+        const { cookie } = await orchestrator.createAuthenticatedUser({
+          username: "senha.errada",
+          password: "senha-do-dono-1",
+        });
+
+        const response = await patch(
+          "senha.errada",
+          { password: "senha-do-invasor-1", current_password: "chute-123" },
+          cookie,
+        );
+        expect(response.status).toBe(403);
+        expect(await response.json()).toEqual(wrongCurrentPassword);
+
+        const here = await fetch("http://localhost:3000/api/v1/user", {
+          headers: { cookie },
+        });
+        expect(here.status).toBe(200);
+        expect(
+          (await login("senha.errada@example.com", "senha-do-dono-1")).status,
+        ).toBe(201);
+      });
+
+      test("Wrong current passwords count as failed logins of the email", async () => {
+        const { cookie } = await orchestrator.createAuthenticatedUser({
+          username: "muitos.chutes",
+          password: "senha-do-dono-1",
+        });
+
+        for (let attempt = 1; attempt <= 5; attempt++) {
+          const guess = await patch(
+            "muitos.chutes",
+            { password: "senha-nova-1", current_password: `chute-${attempt}` },
+            cookie,
+          );
+          expect(guess.status).toBe(403);
+        }
+
+        const blocked = await patch(
+          "muitos.chutes",
+          { password: "senha-nova-1", current_password: "senha-do-dono-1" },
+          cookie,
+        );
+        expect(blocked.status).toBe(429);
+        expect(await blocked.json()).toEqual({
+          name: "TooManyRequestsError",
+          message: "Muitas tentativas de login seguidas.",
+          action: "Espere 15 minutos e tente de novo.",
+          status_code: 429,
+        });
+
+        expect(
+          (await login("muitos.chutes@example.com", "senha-do-dono-1")).status,
+        ).toBe(429);
       });
     });
 

@@ -16,10 +16,16 @@ const linkNotValid = {
   status_code: 404,
 };
 
-async function patch(tokenId, options = {}) {
+// The page sends the password chosen at sign-up; createUser's is "valid-password"
+async function patch(
+  tokenId,
+  { password = "valid-password", ...options } = {},
+) {
   return fetch(`http://localhost:3000/api/v1/activations/${tokenId}`, {
     ...options,
     method: "PATCH",
+    headers: { "content-type": "application/json", ...options.headers },
+    body: JSON.stringify({ password }),
   });
 }
 
@@ -65,6 +71,62 @@ describe("PATCH /api/v1/activations/[token_id]", () => {
         const secondResponse = await patch(token.id);
         expect(secondResponse.status).toBe(404);
         expect(await secondResponse.json()).toEqual(linkNotValid);
+      });
+    });
+
+    describe("Without the password of the sign-up", () => {
+      // Whoever signs up with someone else's email gets nothing when that person clicks the link
+      test("The link alone does not activate", async () => {
+        const created = await orchestrator.createUser();
+        const token = await activation.create(created.id);
+
+        const response = await patch(token.id, { password: "" });
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual({
+          name: "ValidationError",
+          message: "Informe a senha que você escolheu no cadastro.",
+          action: "Digite a senha da conta para ativá-la.",
+          status_code: 400,
+        });
+        expect(await featuresOf(created.id)).toEqual(["read:activation_token"]);
+      });
+
+      test("A wrong password leaves the account and the link as they were", async () => {
+        const created = await orchestrator.createUser();
+        const token = await activation.create(created.id);
+
+        const response = await patch(token.id, { password: "outra-senha-1" });
+        expect(response.status).toBe(403);
+        expect(await response.json()).toEqual({
+          name: "ForbiddenError",
+          message: "A senha não confere com a do cadastro.",
+          action:
+            'Confira a senha. Se esqueceu, use "Esqueci a senha" no login.',
+          status_code: 403,
+        });
+        expect(await featuresOf(created.id)).toEqual(["read:activation_token"]);
+
+        const withTheRightOne = await patch(token.id);
+        expect(withTheRightOne.status).toBe(200);
+      });
+
+      test("Wrong passwords count as failed logins of the email", async () => {
+        const created = await orchestrator.createUser();
+        const token = await activation.create(created.id);
+
+        for (let attempt = 1; attempt <= 5; attempt++) {
+          const guess = await patch(token.id, {
+            password: `chute-${attempt}`,
+            headers: { "x-forwarded-for": "203.0.113.50" },
+          });
+          expect(guess.status).toBe(403);
+        }
+
+        const blocked = await patch(token.id, {
+          headers: { "x-forwarded-for": "203.0.113.50" },
+        });
+        expect(blocked.status).toBe(429);
+        expect(await featuresOf(created.id)).toEqual(["read:activation_token"]);
       });
     });
 

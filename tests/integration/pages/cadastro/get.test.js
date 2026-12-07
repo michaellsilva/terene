@@ -8,7 +8,7 @@ beforeAll(async () => {
 
 describe("GET /cadastro", () => {
   describe("Anonymous user", () => {
-    test("Shows the sign-up form with the accepted email domain", async () => {
+    test("Shows the sign-up form without the accepted email domain", async () => {
       const response = await fetch("http://localhost:3000/cadastro");
       expect(response.status).toBe(200);
 
@@ -18,7 +18,9 @@ describe("GET /cadastro", () => {
       expect(html).toContain('name="username"');
       expect(html).toContain('name="email"');
       expect(html).toContain('name="password"');
-      expect(html).toContain("Use o seu email da empresa (@example.com).");
+      expect(html).toContain("Use o seu email da empresa.");
+      // The domain would tell anyone whose app this is
+      expect(html).not.toContain("example.com");
     });
   });
 

@@ -179,6 +179,48 @@ describe("POST /api/v1/sessions", () => {
         expect(await orchestrator.getLastEmail()).toBeNull();
       });
 
+      // Someone who signed up with another person's email, and knows the password, cannot flood that inbox
+      test("Not activated: three new links an hour, then it waits", async () => {
+        await orchestrator.createUser({
+          email: "insistente@example.com",
+          password: "senha-certa-1",
+        });
+
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          await orchestrator.deleteAllEmails();
+          const response = await post({
+            email: "insistente@example.com",
+            password: "senha-certa-1",
+          });
+          expect(response.status).toBe(403);
+          expect((await orchestrator.getLastEmail()).to).toEqual([
+            "insistente@example.com",
+          ]);
+        }
+
+        await orchestrator.deleteAllEmails();
+        const fourth = await post({
+          email: "insistente@example.com",
+          password: "senha-certa-1",
+        });
+        expect(fourth.status).toBe(429);
+        expect(await fourth.json()).toEqual({
+          name: "TooManyRequestsError",
+          message: "Muitos emails de ativação seguidos.",
+          action: "Espere 60 minutos e tente de novo.",
+          status_code: 429,
+        });
+        expect(await orchestrator.getLastEmail()).toBeNull();
+
+        // An hour later the person gets a new link again
+        await passMinutes(60);
+        const later = await post({
+          email: "insistente@example.com",
+          password: "senha-certa-1",
+        });
+        expect(later.status).toBe(403);
+      });
+
       test("Blocked by an administrator", async () => {
         const created = await orchestrator.activateUser(
           await orchestrator.createUser({
@@ -338,6 +380,44 @@ describe("POST /api/v1/sessions", () => {
           { address: "2001:db8:1:3::1" },
         );
         expect(otherNetwork.status).toBe(201);
+      });
+
+      // Without waiting for each other, all of them would pass the count before any was saved
+      test("Wrong passwords sent at once count one by one", async () => {
+        await createActivatedUser("rajada@example.com");
+
+        const answers = await Promise.all(
+          Array.from({ length: 12 }, (_, index) =>
+            post(
+              { email: "rajada@example.com", password: `chute-${index}` },
+              { address: "203.0.113.40" },
+            ),
+          ),
+        );
+
+        expect(answers.map((answer) => answer.status).sort()).toEqual([
+          ...Array(5).fill(401),
+          ...Array(7).fill(429),
+        ]);
+      });
+
+      test("Emails tried at once from one address count one by one", async () => {
+        const answers = await Promise.all(
+          Array.from({ length: 25 }, (_, index) =>
+            post(
+              {
+                email: `rajada.${index}@example.com`,
+                password: "senha-qualquer-1",
+              },
+              { address: "203.0.113.41" },
+            ),
+          ),
+        );
+
+        expect(answers.map((answer) => answer.status).sort()).toEqual([
+          ...Array(20).fill(401),
+          ...Array(5).fill(429),
+        ]);
       });
 
       test("Keeps neither the emails nor the addresses, only their hashes", async () => {

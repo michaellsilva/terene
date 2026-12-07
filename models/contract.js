@@ -113,9 +113,23 @@ async function listLatest({
       chat_failed: reading.chat_failed,
       chat_finished_at: reading.chat_finished_at?.toISOString() ?? null,
       chat_error: reading.chat_error,
+      // The counters cover every city
+      ...(authorization.seesNoCity(user) && {
+        chat_total: null,
+        chat_read: null,
+        chat_failed: null,
+      }),
     },
-    latestSweep: sweeps.latest,
-    latestDoneSweep: sweeps.latestDone,
+    latestSweep:
+      sweeps.latest &&
+      authorization.filterOutput(user, "read:signature_sweep", sweeps.latest),
+    latestDoneSweep:
+      sweeps.latestDone &&
+      authorization.filterOutput(
+        user,
+        "read:signature_sweep",
+        sweeps.latestDone,
+      ),
     cities: place.cities,
     city: place.city,
     developments: place.developments,

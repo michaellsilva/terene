@@ -61,14 +61,18 @@ describe("Use case: registration flow", () => {
     expect(newLink).not.toBe(activationLink);
   });
 
-  test("Open the link of the first email and activate", async () => {
+  test("Open the link of the first email and activate with the password", async () => {
     const page = await fetch(activationLink);
     expect(page.status).toBe(200);
 
     const tokenId = activationLink.split("/").at(-1);
     const response = await fetch(
       `http://localhost:3000/api/v1/activations/${tokenId}`,
-      { method: "PATCH" },
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ password: credentials.password }),
+      },
     );
     expect(response.status).toBe(200);
 

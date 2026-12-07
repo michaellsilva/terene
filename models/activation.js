@@ -2,10 +2,14 @@ import database from "#infra/database.js";
 import email from "#infra/email.js";
 import { NotFoundError } from "#infra/errors.js";
 import webserver from "#infra/webserver.js";
+import authentication from "#models/authentication.js";
 import authorization from "#models/authorization.js";
+import rateLimit from "#models/rate-limit.js";
+import user from "#models/user.js";
 
-// The link in the email works once, for a day. A person who lets it expire gets a new one by
-// trying to log in.
+// The link in the email works once, for a day, and asks for the password chosen at sign-up: whoever
+// signs up with someone else's email cannot get that person to activate the account for them. A person
+// who lets the link expire gets a new one by trying to log in.
 const EXPIRATION_IN_MILLISECONDS = 24 * 60 * 60 * 1000;
 const PUBLIC_COLUMNS =
   "id, user_id, used_at, expires_at, created_at, updated_at";
@@ -30,11 +34,11 @@ async function sendEmailToUser(account, token) {
     text: [
       `Olá, ${account.username}!`,
       "",
-      "Clique no link abaixo para ativar sua conta no Terene:",
+      "Clique no link abaixo e digite a senha que você escolheu no cadastro para ativar sua conta no Terene:",
       "",
       `${webserver.origin()}/cadastro/ativar/${token.id}`,
       "",
-      "O link vale por 24 horas. Se você não pediu esta conta, ignore este email.",
+      "O link vale por 24 horas. Se você não pediu esta conta, ignore este email: sem a senha do cadastro, ninguém a ativa.",
     ].join("\n"),
   });
 }
@@ -44,6 +48,13 @@ async function sendTo(account) {
   const token = await create(account.id);
   await sendEmailToUser(account, token);
   return token;
+}
+
+// A new link for an account that logs in before activating. Each one is an email, so an email gets a few
+// an hour (models/rate-limit.js): someone who knows the password cannot flood the inbox.
+async function resendTo(account) {
+  await rateLimit.consume("activation", { email: account.email });
+  return sendTo(account);
 }
 
 async function findValidById(tokenId) {
@@ -63,9 +74,15 @@ async function findValidById(tokenId) {
   return result.rows[0];
 }
 
-// Uses the token and gives the account the features of an activated user, in one transaction
-async function activate(tokenId) {
+// With the password of the sign-up, uses the token and gives the account the features of an activated
+// user, in one transaction
+async function activate(tokenId, providedPassword, { address } = {}) {
   const token = await findValidById(tokenId);
+  const account = await user.findOneById(token.user_id);
+  await authentication.assertSignUpPassword(account, providedPassword, {
+    address,
+  });
+
   const client = await database.getNewClient();
 
   try {
@@ -122,6 +139,7 @@ const activation = {
   EXPIRATION_IN_MILLISECONDS,
   create,
   sendTo,
+  resendTo,
   findValidById,
   activate,
   isPending,

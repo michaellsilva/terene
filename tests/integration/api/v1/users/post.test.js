@@ -119,7 +119,7 @@ describe("POST /api/v1/users", () => {
         expect(await response.json()).toEqual(
           invalid(
             "Use o seu email da empresa.",
-            "O cadastro aceita emails de: example.com.",
+            "O endereço precisa ser do domínio da empresa.",
           ),
         );
       });
@@ -172,6 +172,77 @@ describe("POST /api/v1/users", () => {
         );
       });
     });
+    // Whoever signs up with someone else's email and never activates does not keep it from its owner
+    describe("With the email of an account nobody activated", () => {
+      const fromElsewhere = { headers: { "x-forwarded-for": "203.0.113.60" } };
+
+      async function createdDaysAgo(account, days) {
+        await database.query({
+          text: "UPDATE users SET created_at = now() - make_interval(days => $2) WHERE id = $1;",
+          values: [account.id, days],
+        });
+      }
+
+      test("After 7 days the email and the username are free again", async () => {
+        const squatter = await orchestrator.createUser({
+          username: "dono.real",
+          email: "dono.real@example.com",
+        });
+        await createdDaysAgo(squatter, 8);
+
+        const response = await post(
+          {
+            username: "dono.real",
+            email: "dono.real@example.com",
+            password: "senha-do-dono-1",
+          },
+          fromElsewhere,
+        );
+        expect(response.status).toBe(201);
+        expect((await response.json()).id).not.toBe(squatter.id);
+      });
+
+      test("Before 7 days the email is still in use", async () => {
+        const recent = await orchestrator.createUser({
+          email: "recente@example.com",
+        });
+        await createdDaysAgo(recent, 6);
+
+        const response = await post(
+          {
+            username: "recente.outro",
+            email: "recente@example.com",
+            password: "senha-forte-1",
+          },
+          fromElsewhere,
+        );
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual(
+          invalid(
+            "O email informado já está em uso.",
+            "Faça login com esse email ou use outro.",
+          ),
+        );
+      });
+
+      test("An activated account keeps its email however old it is", async () => {
+        const active = await orchestrator.activateUser(
+          await orchestrator.createUser({ email: "antiga@example.com" }),
+        );
+        await createdDaysAgo(active, 400);
+
+        const response = await post(
+          {
+            username: "antiga.outra",
+            email: "antiga@example.com",
+            password: "senha-forte-1",
+          },
+          fromElsewhere,
+        );
+        expect(response.status).toBe(400);
+      });
+    });
+
     describe("Too many attempts", () => {
       function from(address) {
         return { headers: { "x-forwarded-for": address } };
