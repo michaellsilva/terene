@@ -96,14 +96,20 @@ export default function Login({ next }) {
   );
 }
 
-// Only a path of this app: "/contratos?status=pending", never "//other.site" or a full address
+// Only a path of this app: "/contratos?status=pending", never another site. The path is read the way
+// the browser reads it, which drops tabs and line breaks and takes "\" for "/": "/\t/other.site" is
+// "//other.site" to the browser, and "/.//other.site" turns into it once its dots are resolved.
+const THIS_APP = "http://terene.invalid";
+
 function safeNext(value) {
   const next = Array.isArray(value) ? value[0] : value;
 
-  return typeof next === "string" &&
-    next.startsWith("/") &&
-    !next.startsWith("//") &&
-    !next.startsWith("/\\")
-    ? next
-    : "/";
+  if (typeof next !== "string" || !next.startsWith("/")) {
+    return "/";
+  }
+
+  const url = URL.parse(next, THIS_APP);
+  const path = url && `${url.pathname}${url.search}${url.hash}`;
+
+  return url?.origin === THIS_APP && !path.startsWith("//") ? path : "/";
 }
