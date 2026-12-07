@@ -61,4 +61,32 @@ describe("GET /api/v1/signature-sweeps", () => {
       ]);
     });
   });
+
+  describe("User who sees no city", () => {
+    test("Gets the sweeps of the case above without the counters, which cover every city", async () => {
+      const { cookie } = await orchestrator.createAuthenticatedUser({
+        cities: [],
+      });
+
+      const response = await fetch(
+        "http://localhost:3000/api/v1/signature-sweeps",
+        { headers: { cookie } },
+      );
+      expect(response.status).toBe(200);
+
+      const responseBody = await response.json();
+
+      expect(responseBody.length).toBeGreaterThan(0);
+      expect(
+        responseBody.map(({ status, checked_count, target_count }) => [
+          status,
+          checked_count,
+          target_count,
+        ]),
+      ).toEqual([
+        ["failed", null, null],
+        ["done", null, null],
+      ]);
+    });
+  });
 });

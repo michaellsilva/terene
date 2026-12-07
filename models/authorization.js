@@ -92,6 +92,26 @@ function canSeeCity(user, cityCode) {
   return cities === null || cities.includes(String(cityCode));
 }
 
+function seesNoCity(user) {
+  return visibleCities(user)?.length === 0;
+}
+
+const WITHOUT_CHAT_COUNTS = {
+  chat_total: null,
+  chat_read: null,
+  chat_failed: null,
+  unknown_statuses: null,
+};
+
+const WITHOUT_SWEEP_COUNTS = {
+  contract_count: null,
+  listed_count: null,
+  target_count: null,
+  checked_count: null,
+  failed_count: null,
+  unknown_signers: null,
+};
+
 function canSearch(user) {
   return SEARCH_FEATURES.every((feature) => user?.features?.includes(feature));
 }
@@ -123,9 +143,13 @@ function filterOutput(user, feature, output) {
     };
   }
 
+  // Someone else's account shows its permissions and cities only to who administers the accounts: they
+  // would tell anyone who the administrators are and what each person checks
   if (feature === "read:user:self") {
     if (user.id !== output.id) {
-      return filterOutput(user, "read:user", output);
+      return user.features?.includes("read:user:others")
+        ? filterOutput(user, "read:user", output)
+        : { id: output.id, username: output.username };
     }
 
     return {
@@ -140,7 +164,8 @@ function filterOutput(user, feature, output) {
   }
 
   // A reading shows the totals of the cities the user sees. Of the others, only that they are there:
-  // the page counts "cidade 2 de 3" while a reading goes through them.
+  // the page counts "cidade 2 de 3" while a reading goes through them. The chat counters cover every
+  // city and drive the progress of the contract list, so they go only to who sees at least one.
   if (feature === "read:reading") {
     if (visibleCities(user) === null) {
       return output;
@@ -149,7 +174,13 @@ function filterOutput(user, feature, output) {
     const cities = output.cities?.map((city) =>
       canSeeCity(user, city.code)
         ? city
-        : { ...city, name: null, contract_count: null },
+        : {
+            ...city,
+            name: null,
+            contract_count: null,
+            developments: null,
+            launch_date: null,
+          },
     );
     const names = new Set(
       (cities ?? []).filter((city) => city.name).map((city) => city.name),
@@ -165,7 +196,13 @@ function filterOutput(user, feature, output) {
         totals && output.contract_count !== null
           ? totals.reduce((sum, total) => sum + total.count, 0)
           : output.contract_count,
+      ...(seesNoCity(user) && WITHOUT_CHAT_COUNTS),
     };
+  }
+
+  // A signature sweep counts the requests of every city: of no use, and not to be shown, to who sees none
+  if (feature === "read:signature_sweep") {
+    return seesNoCity(user) ? { ...output, ...WITHOUT_SWEEP_COUNTS } : output;
   }
 
   if (feature === "read:session") {
@@ -227,6 +264,7 @@ const authorization = {
   can,
   visibleCities,
   canSeeCity,
+  seesNoCity,
   canSearch,
   filterOutput,
 };

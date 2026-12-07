@@ -43,7 +43,8 @@ describe("GET /api/v1/users/[username]", () => {
       });
     });
 
-    test("Someone else's account, without the email", async () => {
+    // Its permissions would tell who administers the accounts, and its cities what each one checks
+    test("Someone else's account, only the username", async () => {
       const other = await orchestrator.createUser({
         username: "outra.pessoa",
       });
@@ -57,10 +58,6 @@ describe("GET /api/v1/users/[username]", () => {
       expect(await response.json()).toEqual({
         id: other.id,
         username: "outra.pessoa",
-        features: ["read:activation_token"],
-        cities: [],
-        created_at: other.created_at.toISOString(),
-        updated_at: other.updated_at.toISOString(),
       });
     });
 
@@ -76,6 +73,29 @@ describe("GET /api/v1/users/[username]", () => {
         message: "O nome de usuário informado não foi encontrado.",
         action: "Confira se o nome de usuário está certo.",
         status_code: 404,
+      });
+    });
+  });
+
+  describe("Admin user", () => {
+    test("Someone else's account, with the permissions and cities but without the email", async () => {
+      const other = await orchestrator.createUser({
+        username: "administrada",
+      });
+
+      const response = await fetch(
+        "http://localhost:3000/api/v1/users/administrada",
+        await orchestrator.asAdministrator(),
+      );
+      expect(response.status).toBe(200);
+
+      expect(await response.json()).toEqual({
+        id: other.id,
+        username: "administrada",
+        features: ["read:activation_token"],
+        cities: [],
+        created_at: other.created_at.toISOString(),
+        updated_at: other.updated_at.toISOString(),
       });
     });
   });

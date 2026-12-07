@@ -144,7 +144,7 @@ describe("POST /api/v1/password-resets", () => {
         expect(await response.json()).toEqual(
           invalid(
             "Use o seu email da empresa.",
-            "O cadastro aceita emails de: example.com.",
+            "O endereço precisa ser do domínio da empresa.",
           ),
         );
         expect(await orchestrator.getLastEmail()).toBeNull();

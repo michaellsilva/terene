@@ -21,10 +21,11 @@ npm run dev  # sobe o Postgres, roda as migrations e liga o Next (http://localho
 
 Toda tela e toda rota da API pedem login, menos as de criar conta, entrar, ativar e trocar a senha esquecida, e o `GET /api/v1/status` (sem a versão do banco).
 
-1. Em `/cadastro`, a pessoa escolhe um nome de usuário e informa o email da empresa e uma senha. Só entram emails dos domínios de `AUTH_ALLOWED_EMAIL_DOMAINS`, no `.env.local` e separados por vírgula; sem ele, o cadastro fica fechado.
-2. O Terene manda um link de ativação, que vale 24 horas e funciona uma vez. Quem tenta entrar antes de ativar recebe um link novo.
+1. Em `/cadastro`, a pessoa escolhe um nome de usuário e informa o email da empresa e uma senha. Só entram emails dos domínios de `AUTH_ALLOWED_EMAIL_DOMAINS`, no `.env.local` e separados por vírgula; sem ele, o cadastro fica fechado. Nem a tela nem as mensagens de erro dizem quais são os domínios, para não contar a quem chega de fora de quem é o app.
+2. O Terene manda um link de ativação, que vale 24 horas e funciona uma vez. A tela do link pede a senha escolhida no cadastro: quem cadastra o email de outra pessoa não consegue que ela ative a conta só clicando no link. Quem tenta entrar antes de ativar recebe um link novo, até 3 por hora. Uma conta que ninguém ativou em 7 dias devolve o email e o nome de usuário para um cadastro novo.
 3. Com a conta ativada, a pessoa entra em `/login`, mas ainda não vê nenhuma cidade: um administrador libera na tela de usuários (`/usuarios`) as cidades que ela confere e diz se ela pode buscar. A sessão fica num cookie HttpOnly e dura 30 dias desde o último uso; o banco guarda só o hash do token.
 4. Quem esqueceu a senha clica em "Esqueci a senha" no login (`/recuperar-senha`) e recebe um link que vale 1 hora e funciona uma vez. A senha nova encerra todas as sessões da conta e faz os outros links pararem de valer. A resposta é a mesma para um email com ou sem conta; um email da empresa sem conta recebe um aviso de que não há conta, com o link do cadastro. O banco guarda só o hash do token do link.
+5. Para mudar o próprio email ou a própria senha pela API (`PATCH /api/v1/users/<usuario>`), a conta manda também a senha atual, em `current_password`: uma sessão aberta num computador destravado não basta para tomar a conta. A senha atual errada responde 403, sem encerrar a sessão, e conta como login errado do email. Quem administra as contas muda a de outra pessoa sem a senha dela.
 
 Na tela de usuários, o administrador escolhe para cada conta:
 
@@ -53,13 +54,14 @@ As permissões de cada tipo de conta ficam em `models/authorization.js`.
 
 Login, cadastro e troca de senha têm limite de tentativas, contadas por email e pelo endereço de onde vêm (`models/rate-limit.js`):
 
-| Ação           | Conta                                        | Por email | Por endereço | Janela     |
-| -------------- | -------------------------------------------- | --------- | ------------ | ---------- |
-| Login          | só as que falham; a senha certa zera o email | 5         | 20           | 15 minutos |
-| Cadastro       | todas, porque cada conta nova manda um email | 3         | 20           | 1 hora     |
-| Troca de senha | todas, porque cada pedido manda um email     | 3         | 20           | 1 hora     |
+| Ação                  | Conta                                        | Por email | Por endereço | Janela     |
+| --------------------- | -------------------------------------------- | --------- | ------------ | ---------- |
+| Login                 | só as que falham; a senha certa zera o email | 5         | 20           | 15 minutos |
+| Cadastro              | todas, porque cada conta nova manda um email | 3         | 20           | 1 hora     |
+| Troca de senha        | todas, porque cada pedido manda um email     | 3         | 20           | 1 hora     |
+| Novo link de ativação | cada login certo de conta ainda não ativada  | 3         | —            | 1 hora     |
 
-Passado o limite, a resposta é 429 com o tempo de espera, e nem a senha certa entra. Um email sem conta conta igual, para o limite não dizer quais existem. O endereço é o primeiro do `x-forwarded-for`, que a Vercel escreve ela mesma; um IPv6 conta pela sua rede /64. O banco guarda só o SHA-256 de cada email e endereço, e apaga as tentativas com mais de um dia.
+Passado o limite, a resposta é 429 com o tempo de espera, e nem a senha certa entra. Um email sem conta conta igual, para o limite não dizer quais existem. A tentativa conta antes de a senha ser conferida, e as que chegam juntas para o mesmo email ou endereço esperam umas pelas outras: uma rajada de pedidos ao mesmo tempo não passa do limite. O endereço é o primeiro do `x-forwarded-for`, que a Vercel escreve ela mesma; um IPv6 conta pela sua rede /64. O banco guarda só o SHA-256 de cada email e endereço, e apaga as tentativas com mais de um dia.
 
 Em desenvolvimento e nos testes, os emails vão para o Mailpit, que sobe com o `npm run dev`: abra http://localhost:8025 para ver o link de ativação. Em produção, o envio sai por SMTP:
 

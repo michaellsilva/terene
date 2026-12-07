@@ -16,6 +16,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // A city code of SOURCE_CITIES
 const CITY_CODE = /^[\w-]{1,20}$/;
 const MAX_CITIES = 100;
+// A new account nobody activated in this many days gives its email and username back
+const PENDING_DAYS = 7;
 
 // A new account can do nothing until its email is confirmed by the activation link
 async function create(input) {
@@ -25,6 +27,7 @@ async function create(input) {
     password: validPassword(input?.password),
   };
 
+  await dropExpiredPending(values);
   await assertUnique(values);
   const passwordHash = await password.hash(values.password);
 
@@ -44,6 +47,19 @@ async function create(input) {
   );
 
   return result.rows[0];
+}
+
+// Whoever signs up with someone else's email and never activates the account does not keep that email
+// (or the username) from its owner for longer than PENDING_DAYS
+async function dropExpiredPending({ username, email }) {
+  await database.query({
+    text: `
+      DELETE FROM users
+      WHERE (lower(username) = lower($1) OR lower(email) = lower($2))
+        AND 'read:activation_token' = ANY(features)
+        AND created_at < now() - make_interval(days => $3);`,
+    values: [username, email, PENDING_DAYS],
+  });
 }
 
 async function findOneByUsername(username) {
@@ -318,7 +334,7 @@ function validEmail(value) {
   if (!domains.includes(email.split("@").at(-1))) {
     throw new ValidationError({
       message: "Use o seu email da empresa.",
-      action: `O cadastro aceita emails de: ${domains.join(", ")}.`,
+      action: "O endereço precisa ser do domínio da empresa.",
     });
   }
 
