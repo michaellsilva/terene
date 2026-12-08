@@ -3,10 +3,8 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 
 // Plays the external system in the tests, in the shape that tests/fake-source.profile.json describes.
-// It runs inside the Jest process, so a test changes its answers directly while the worker, a process
-// of its own, reads from it over HTTP.
-const HOST = "127.0.0.1";
-const PORT = 4010;
+// It runs inside the test process (Jest, or Playwright for the bot), so a test changes its answers
+// directly while the worker, a process of its own, reads from it over HTTP.
 
 // Codes of tests/fake-source.profile.json
 const STATUS = {
@@ -208,6 +206,8 @@ function robotRequest(id, at, { field }) {
 }
 
 async function start() {
+  // Where the worker looks for it: the SOURCE_URL of .env.test, unless the environment gives another
+  const address = new URL(process.env.SOURCE_URL);
   const login = process.env.SOURCE_LOGIN;
   const passwordDigest = createHash("md5")
     .update(process.env.SOURCE_PASSWORD)
@@ -439,7 +439,7 @@ async function start() {
   }
 
   async function chat(request, response) {
-    const query = new URL(request.url, `http://${HOST}`).searchParams;
+    const query = new URL(request.url, address.origin).searchParams;
     const code = Number(query.get("key"));
 
     if (
@@ -552,7 +552,7 @@ async function start() {
     response.end(text);
   }
 
-  server.listen(PORT, HOST);
+  server.listen(Number(address.port), address.hostname);
   await once(server, "listening");
 
   return {

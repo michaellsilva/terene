@@ -12,6 +12,10 @@
 
 # testing
 /coverage
+# Playwright: the bot's report, and the traces and screenshots of a journey that failed
+/test-results/
+/playwright-report/
+/blob-report/
 
 # next.js
 /.next/

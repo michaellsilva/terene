@@ -1,0 +1,300 @@
+import { readFile } from "node:fs/promises";
+import { expect, test } from "@playwright/test";
+import authorization from "#models/authorization.js";
+import person from "#tests/e2e/person.js";
+import fakeSource from "#tests/fake-source.js";
+import orchestrator from "#tests/orchestrator.js";
+
+const {
+  STATUS,
+  REQUEST,
+  SIGNATURE,
+  sourceContract,
+  sourceProposal,
+  signersOf,
+  correctionRequest,
+  robotState,
+} = fakeSource;
+
+const OTHER_BROKER = { name: "Corretora Exemplo" };
+
+// What the source system has: approved contracts at each point of the signing, two with a pendência in
+// their chat, one in review and one of another development waiting for the review
+const CONTRACTS = [
+  sourceContract(1),
+  sourceContract(2, { broker: OTHER_BROKER }),
+  sourceContract(3),
+  sourceContract(4, {
+    broker: OTHER_BROKER,
+    review: { status: STATUS.pending },
+  }),
+  sourceContract(5, { review: { status: STATUS.pending } }),
+  sourceContract(6, { review: { status: STATUS.inReview } }),
+  sourceContract(7, {
+    development: { id: 2, name: "Jardim Beta" },
+    review: null,
+  }),
+];
+
+const operator = {
+  email: "operadora@example.com",
+  password: "senha-da-operadora",
+};
+
+let source;
+let worker;
+
+test.beforeAll(async () => {
+  await orchestrator.waitForAllServices();
+  await orchestrator.clearDatabase();
+  await orchestrator.runPendingMigrations();
+  await orchestrator.createAuthenticatedUser({
+    username: "operadora",
+    ...operator,
+    features: authorization.features.search,
+  });
+
+  source = await fakeSource.start();
+  source.setContracts(CONTRACTS);
+  source.setChat(4, [
+    robotState(401, "2026-12-02T09:00:05.000", {
+      missing: ["Comprovante de endereço"],
+    }),
+  ]);
+  source.setChat(5, [
+    correctionRequest(501, "2026-12-02T10:00:00.000", {
+      field: "Endereço › CEP",
+      note: "CEP DIFERENTE DO COMPROVANTE",
+    }),
+  ]);
+  source.setProposals([
+    sourceProposal(1, [[101, REQUEST.open]]),
+    sourceProposal(2, [[102, REQUEST.open]]),
+    sourceProposal(3, [[103, REQUEST.open]]),
+  ]);
+  source.setSignatures(
+    101,
+    signersOf({ broker: SIGNATURE.signed, buyer: SIGNATURE.signed }),
+  );
+  source.setSignatures(
+    102,
+    signersOf({ broker: SIGNATURE.signed, buyer: SIGNATURE.waiting }),
+  );
+  source.setSignatures(
+    103,
+    signersOf({ broker: SIGNATURE.waiting, buyer: SIGNATURE.waiting }),
+  );
+
+  worker = await orchestrator.startWorker();
+});
+
+test.afterAll(async () => {
+  await orchestrator.stopWorker(worker);
+  await source.close();
+});
+
+test.describe("An operator who may search", () => {
+  test("Reads the source system, works the contracts and opens the reports", async ({
+    page,
+  }) => {
+    await test.step("Logs in and finds no reading yet", async () => {
+      await page.goto("/");
+      await person.logIn(page, operator);
+
+      await expect(page).toHaveURL("/");
+      await expect(
+        page.getByText(
+          "Nenhuma leitura ainda. Clique em Ler agora para fazer a primeira.",
+        ),
+      ).toBeVisible();
+    });
+
+    await test.step("Clicks Ler agora and waits for the summary", async () => {
+      await page.getByRole("button", { name: "Ler agora" }).click();
+
+      await expect(page.getByRole("button", { name: "Lendo…" })).toBeVisible();
+
+      const alfa = page.getByRole("article").filter({
+        has: page.getByRole("heading", { name: "Residencial Alfa" }),
+      });
+      await expect(alfa).toContainText("6 contratos");
+      await expect(
+        alfa.getByRole("row", { name: /^Com pendência/ }),
+      ).toContainText("2");
+      await expect(
+        page.getByRole("heading", { name: "Jardim Beta" }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Ler agora" }),
+      ).toBeEnabled();
+    });
+
+    await test.step("Opens the contracts with a pendência and reads what is open in each chat", async () => {
+      await page
+        .getByRole("article")
+        .filter({
+          has: page.getByRole("heading", { name: "Residencial Alfa" }),
+        })
+        .getByRole("link", { name: "Com pendência", exact: true })
+        .click();
+
+      await expect(page).toHaveURL(/\/contratos\?.*status=pending/);
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Residencial Alfa" }),
+      ).toBeVisible();
+
+      const rows = page.locator("tbody tr");
+      await expect(rows).toHaveCount(2);
+      // The chats are read right after the list; the screen fills them in by itself
+      await expect(rows.filter({ hasText: OTHER_BROKER.name })).toContainText(
+        "Falta: comprovante de endereço",
+      );
+      await expect(rows.filter({ hasText: "Corretor Teste" })).toContainText(
+        "CEP diferente do comprovante",
+      );
+    });
+
+    await test.step("Searches the list for a broker", async () => {
+      await page.getByLabel("Buscar na lista").fill("exemplo");
+
+      const rows = page.locator("tbody tr");
+      await expect(rows).toHaveCount(1);
+      await expect(rows).toContainText(OTHER_BROKER.name);
+      await expect(page.getByText("1 de 2 contratos")).toBeVisible();
+      // The address keeps the search, so a reload or a shared link finds the same
+      await expect(page).toHaveURL(/busca=exemplo/);
+
+      await page.getByLabel("Buscar na lista").clear();
+      await expect(rows).toHaveCount(2);
+    });
+
+    await test.step("Switches to the approved contracts and checks their signatures", async () => {
+      // Each chip reads its label and its count
+      await page
+        .getByRole("navigation", { name: "Status" })
+        .getByRole("link", { name: /^Aprovado \d+$/ })
+        .click();
+
+      await expect(page).toHaveURL(/status=approved(&|$)/);
+      await expect(page.getByText("Ainda não verificadas")).toBeVisible();
+
+      await page.getByRole("button", { name: "Verificar assinaturas" }).click();
+
+      await expect(page.getByText(/^Verificadas em /)).toBeVisible();
+      const filters = page.getByRole("navigation", { name: "Assinatura" });
+      for (const chip of [
+        "Falta o corretor 1",
+        "Falta o comprador 2",
+        "Só falta a empresa 1",
+      ]) {
+        await expect(filters.getByRole("link", { name: chip })).toBeVisible();
+      }
+
+      await filters.getByRole("link", { name: /^Falta o corretor/ }).click();
+
+      const rows = page.locator("tbody tr");
+      await expect(rows).toHaveCount(1);
+      await expect(rows).toContainText("Falta corretor e comprador");
+    });
+
+    await test.step("Reads one contract again after it changed in the source system", async () => {
+      source.setContracts(
+        CONTRACTS.map((contract) =>
+          contract.id === 3
+            ? { ...contract, review: { status: STATUS.pending } }
+            : contract,
+        ),
+      );
+
+      await page.getByRole("button", { name: "Atualizar QD 01 LT 03" }).click();
+
+      await expect(
+        page.getByText("QD 01 LT 03 passou de Aprovado para Com pendência."),
+      ).toBeVisible();
+      // It is no longer approved, so it leaves this list
+      await expect(
+        page.getByText("Nenhum contrato neste filtro."),
+      ).toBeVisible();
+    });
+
+    await test.step("Opens the report and downloads its image", async () => {
+      await page
+        .getByRole("link", { name: "Conferência de contratos" })
+        .click();
+      await page
+        .getByRole("navigation", { name: "Relatórios" })
+        .getByRole("link", { name: "Relatório", exact: true })
+        .click();
+
+      await expect(
+        page.getByRole("heading", { name: "Relatório da conferência" }),
+      ).toBeVisible();
+
+      const downloading = page.waitForEvent("download");
+      await page.getByRole("link", { name: "Baixar imagem" }).click();
+      const download = await downloading;
+
+      expect(download.suggestedFilename()).toMatch(/\.png$/);
+      const image = await readFile(await download.path());
+      // The PNG signature
+      expect(image.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+    });
+
+    await test.step("Opens the pendências by broker and the contracts of one of them", async () => {
+      await page.goBack();
+      await page
+        .getByRole("navigation", { name: "Relatórios" })
+        .getByRole("link", { name: "Pendências por corretor" })
+        .click();
+
+      await expect(
+        page.getByRole("heading", { name: "Pendências por corretor" }),
+      ).toBeVisible();
+
+      // Each broker opens like a drawer, with their contracts inside
+      const broker = page
+        .getByRole("group")
+        .filter({ hasText: OTHER_BROKER.name });
+      const contract = broker
+        .getByRole("row")
+        .filter({ hasText: "QD 01 LT 04" });
+      await expect(contract).toBeHidden();
+
+      await broker.getByText(OTHER_BROKER.name).click();
+
+      await expect(contract).toContainText("Falta: comprovante de endereço");
+    });
+
+    await test.step("Opens the approved contracts without a signature", async () => {
+      await page.goBack();
+      await page
+        .getByRole("navigation", { name: "Relatórios" })
+        .getByRole("link", { name: "Aprovados sem assinatura" })
+        .click();
+
+      await expect(
+        page.getByRole("heading", { name: "Aprovados sem assinatura" }),
+      ).toBeVisible();
+      // The broker of the contract the buyer has not signed; the other one has both signatures
+      await expect(
+        page.getByRole("group").filter({ hasText: OTHER_BROKER.name }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("group").filter({ hasText: "Corretor Teste" }),
+      ).toHaveCount(0);
+    });
+
+    await test.step("Sees on the status page that the worker is up, and the latest runs", async () => {
+      await page.getByRole("link", { name: "Status" }).click();
+
+      await expect(page.getByText("Ligado", { exact: true })).toBeVisible();
+      await expect(page.getByText("Concluída").first()).toBeVisible();
+    });
+
+    await test.step("Logs out", async () => {
+      await page.getByRole("button", { name: "Sair" }).click();
+
+      await expect(page).toHaveURL("/login");
+    });
+  });
+});
