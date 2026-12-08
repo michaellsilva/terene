@@ -199,7 +199,7 @@ npm test                                                 # todas as suítes
 npm test -- tests/integration/api/v1/status/get.test.js  # uma suíte
 ```
 
-Os testes usam um banco próprio (`local_test_db`) e o `.env.test`, nunca o `.env.local`. O sistema de origem é um servidor falso (`tests/fake-source.js`) em `127.0.0.1:4010`. Os emails vão para o Mailpit, e os testes os leem pela API dele. Pare o `npm run dev` antes do `npm test`: os dois usam a porta 3000.
+Os testes usam um banco próprio (`local_test_db`) e o `.env.test`, nunca o `.env.local`. O sistema de origem é um servidor falso (`tests/fake-source.js`) que escuta onde o `SOURCE_URL` aponta: `127.0.0.1:4010` no `.env.test`, ou outra porta pelo ambiente (`SOURCE_URL=http://127.0.0.1:4011 npm test`). Os emails vão para o Mailpit, e os testes os leem pela API dele. Pare o `npm run dev` antes do `npm test`: os dois usam a porta 3000.
 
 ## Qualidade
 
