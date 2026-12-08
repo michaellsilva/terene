@@ -1,6 +1,7 @@
 import "#infra/env.js";
 import { PgBoss } from "pg-boss";
 import database from "#infra/database.js";
+import documents from "#infra/documents.js";
 import queue from "#infra/queue.js";
 import audit from "#models/audit.js";
 import contractRefresh from "#models/contract-refresh.js";
@@ -62,8 +63,10 @@ await boss.work(
   queue.names.auditRuns,
   { pollingIntervalSeconds: 1 },
   async ([job]) => {
+    // Only the worker reads the attached documents: the reader stays out of the app's pages
     await audit.run(job.data.runId, {
       signal: AbortSignal.any([job.signal, shutdown.signal]),
+      documents,
     });
   },
 );

@@ -414,6 +414,9 @@ async function startWorker({ env } = {}) {
     worker.once("exit", onExit);
   });
 
+  // Everything the worker wrote so far, to check that something never reaches its log
+  worker.readOutput = () => output;
+
   return worker;
 }
 

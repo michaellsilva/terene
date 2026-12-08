@@ -1,4 +1,8 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import database from "#infra/database.js";
+import fakeDocuments from "#tests/fake-documents.js";
 import fakeSource from "#tests/fake-source.js";
 import orchestrator from "#tests/orchestrator.js";
 
@@ -6,6 +10,39 @@ const { STATUS, PERSON, PHONE, LINKED, FILE, sourceContract, sourcePerson } =
   fakeSource;
 const HTTP_500 =
   "O sistema de origem recusou a consulta do cadastro do cliente (HTTP 500).";
+const { picture, pdf, scanned } = fakeDocuments;
+// What invented documents say, with the words tests/fake-source.profile.json recognizes each by
+const CARD = [
+  "IDENTITY CARD",
+  "Republic of Nowhere",
+  "Name: Fulano Secreto",
+  "Born 01/02/1990",
+];
+const BILL = [
+  "WATER AND POWER COMPANY",
+  "MONTHLY BILL",
+  "Customer: Fulano Secreto",
+  "Consumption 120 kWh",
+  "Due date 10/12/2026",
+];
+const BIRTH = ["CIVIL REGISTRY", "BIRTH CERTIFICATE", "Name: Fulano Secreto"];
+const WEDDING = [
+  "CIVIL REGISTRY",
+  "MARRIAGE CERTIFICATE",
+  "Name: Fulano Secreto",
+];
+// A paper that is none of the documents the profile knows
+const LETTER = [
+  "Dear neighbour Fulano Secreto,",
+  "the garden party is on Sunday.",
+  "Bring the children and a cake.",
+];
+const MISSING_ADDRESS_PROOF = {
+  kind: "missing_attachment",
+  id: "address_proof",
+  label: "Comprovante de endereço",
+  kinds: ["address_proof"],
+};
 
 let source;
 let worker;
@@ -748,6 +785,345 @@ describe("Worker process", () => {
         "POST /person",
         "POST /person-files",
       ]);
+    });
+  });
+
+  describe("Reading the attached documents", () => {
+    test("Finds a required document attached under another type, or inside another file", async () => {
+      await read([sourceContract(1), sourceContract(2), sourceContract(3)]);
+      source.setPeople([
+        // The bill went in as a second identity document
+        sourcePerson(1, {
+          files: [
+            { type: FILE.identity, content: picture(CARD) },
+            { type: FILE.identity, content: picture(BILL) },
+            { type: FILE.birthCertificate, content: pdf([BIRTH]) },
+          ],
+        }),
+        // One file with everything: a scanned card, then the bill and the certificate
+        sourcePerson(2, {
+          files: [
+            { type: FILE.other, content: pdf([scanned(CARD), BILL, BIRTH]) },
+          ],
+        }),
+        // A photo taken with the phone on its side, and a certificate known by its type alone
+        sourcePerson(3, {
+          files: [
+            { type: FILE.identity, content: picture(CARD) },
+            {
+              type: FILE.identity,
+              content: picture(BILL, {
+                format: "image/jpeg",
+                quarterTurns: 1,
+              }),
+            },
+            FILE.birthCertificate,
+          ],
+        }),
+      ]);
+
+      const result = await audit();
+
+      expect(result).toMatchObject({ status: "done", audited_count: 3 });
+
+      const contracts = bySourceCode(await list());
+
+      expect(contracts[1]).toMatchObject({
+        verdict: "clear",
+        findings: [],
+        // The reading stops at the bill: the third file is left alone
+        facts: { attachments: 3, documents_read: 2, documents_unread: 0 },
+      });
+      expect(contracts[2]).toMatchObject({
+        verdict: "clear",
+        findings: [],
+        facts: { attachments: 1, documents_read: 1, documents_unread: 0 },
+      });
+      expect(contracts[3]).toMatchObject({
+        verdict: "clear",
+        findings: [],
+        facts: { attachments: 3, documents_read: 2, documents_unread: 0 },
+      });
+      expect(source.state.fileDownloads.map(({ path }) => path).sort()).toEqual(
+        [
+          "/files/90000000001/1",
+          "/files/90000000001/2",
+          "/files/90000000002/1",
+          "/files/90000000003/1",
+          "/files/90000000003/2",
+        ],
+      );
+    });
+
+    test("Says a document is missing only when every attachment was read and is something else", async () => {
+      await read([1, 2, 3, 4, 5, 6].map((id) => sourceContract(id)));
+      const spouse = spouseOf(6, { files: [] });
+      source.setPeople([
+        // Two cards and a certificate, all read: no proof of address
+        sourcePerson(1, {
+          files: [
+            { type: FILE.identity, content: picture(CARD) },
+            { type: FILE.driverLicense, content: pdf([scanned(CARD)]) },
+            { type: FILE.birthCertificate, content: picture(BIRTH) },
+          ],
+        }),
+        // A paper nobody recognizes may be the proof of address
+        sourcePerson(2, {
+          files: [
+            { type: FILE.identity, content: picture(CARD) },
+            { type: FILE.identity, content: picture(LETTER) },
+            { type: FILE.birthCertificate, content: picture(BIRTH) },
+          ],
+        }),
+        // So may a file that is gone
+        sourcePerson(3, {
+          files: [
+            { type: FILE.identity, content: picture(CARD) },
+            FILE.identity,
+            { type: FILE.birthCertificate, content: picture(BIRTH) },
+          ],
+        }),
+        // Missing by the types already, with no attachment to spare: reading does not undo it
+        sourcePerson(4, {
+          files: [
+            FILE.identity,
+            { type: FILE.birthCertificate, content: picture(LETTER) },
+          ],
+        }),
+        // ...unless the document is found inside one of the files
+        sourcePerson(5, {
+          files: [
+            { type: FILE.identity, content: pdf([scanned(CARD), BILL]) },
+            FILE.birthCertificate,
+          ],
+        }),
+        // Whose identity document it is, no word tells: the spouse's stays to be looked at
+        married(6, spouse, {
+          files: [
+            { type: FILE.identity, content: picture(CARD) },
+            { type: FILE.identity, content: picture(CARD) },
+            { type: FILE.addressProof, content: picture(BILL) },
+            { type: FILE.marriageCertificate, content: picture(WEDDING) },
+          ],
+        }),
+        spouse,
+      ]);
+
+      await audit();
+
+      const contracts = bySourceCode(await list());
+
+      expect(contracts[1]).toMatchObject({
+        verdict: "findings",
+        findings: [{ ...MISSING_ADDRESS_PROOF, certain: true }],
+        facts: { documents_read: 3, documents_unread: 0 },
+      });
+      expect(contracts[2]).toMatchObject({
+        verdict: "unknown",
+        findings: [{ ...MISSING_ADDRESS_PROOF, certain: false }],
+        facts: { documents_read: 3, documents_unread: 0 },
+      });
+      expect(contracts[3]).toMatchObject({
+        verdict: "unknown",
+        findings: [{ ...MISSING_ADDRESS_PROOF, certain: false }],
+        facts: { documents_read: 2, documents_unread: 1 },
+      });
+      expect(contracts[4]).toMatchObject({
+        verdict: "findings",
+        findings: [{ ...MISSING_ADDRESS_PROOF, certain: true }],
+        facts: { documents_read: 1, documents_unread: 1 },
+      });
+      expect(contracts[5]).toMatchObject({ verdict: "clear", findings: [] });
+      expect(contracts[6]).toMatchObject({
+        verdict: "unknown",
+        findings: [
+          {
+            kind: "missing_attachment",
+            id: "spouse_identity",
+            label: "Documento do cônjuge",
+            kinds: ["spouse_identity"],
+            certain: false,
+          },
+        ],
+        facts: { documents_read: 4, documents_unread: 0 },
+      });
+    });
+
+    test("Leaves the attachments alone when nothing is missing by their types", async () => {
+      await read([sourceContract(1)]);
+      source.setPeople([
+        sourcePerson(1, {
+          files: [
+            { type: FILE.identity, content: picture(CARD) },
+            { type: FILE.addressProof, content: picture(BILL) },
+            { type: FILE.birthCertificate, content: picture(BIRTH) },
+          ],
+        }),
+      ]);
+
+      await audit();
+
+      const contracts = bySourceCode(await list());
+
+      expect(contracts[1].verdict).toBe("clear");
+      expect(contracts[1].facts).not.toHaveProperty("documents_read");
+      expect(source.state.fileDownloads).toEqual([]);
+    });
+
+    test("Reads a file only from the system's own host, without the session, and keeps nothing of it", async () => {
+      await read([sourceContract(1)]);
+      // The same server under another name: reachable, but not the host of the system
+      const elsewhere = new URL(process.env.SOURCE_URL);
+      elsewhere.hostname = "localhost";
+      source.setPeople([
+        sourcePerson(1, {
+          files: [
+            { type: FILE.identity, content: picture(CARD) },
+            // The bill is at an address of another host: not read, so it may be the missing one
+            {
+              type: FILE.identity,
+              content: picture(BILL),
+              url: `${elsewhere.origin}/files/90000000001/2`,
+            },
+            { type: FILE.birthCertificate, content: picture(BIRTH) },
+          ],
+        }),
+      ]);
+
+      await audit();
+
+      const contracts = bySourceCode(await list());
+
+      expect(contracts[1]).toMatchObject({
+        verdict: "unknown",
+        findings: [{ ...MISSING_ADDRESS_PROOF, certain: false }],
+        facts: { documents_read: 2, documents_unread: 1 },
+      });
+      expect(source.state.fileDownloads).toEqual([
+        { path: "/files/90000000001/1", cookie: null },
+        { path: "/files/90000000001/3", cookie: null },
+      ]);
+
+      const saved = await database.query(
+        "SELECT contract_audits::text AS row FROM contract_audits UNION ALL SELECT audit_runs::text FROM audit_runs;",
+      );
+      const kept = `${saved.rows.map(({ row }) => row).join("\n")}\n${worker.readOutput()}`;
+
+      for (const secret of [
+        "Fulano",
+        "Nowhere",
+        "IDENTITY CARD",
+        "01/02/1990",
+        "/files/",
+      ]) {
+        expect(kept).not.toContain(secret);
+      }
+    });
+  });
+
+  describe("Reading the attached documents with another profile", () => {
+    let folder;
+    let other;
+
+    // A worker whose profile is the fake one with another way of reading the attachments
+    async function startWorkerWith(change) {
+      const profile = JSON.parse(
+        await readFile(process.env.SOURCE_PROFILE, "utf8"),
+      );
+      change(profile.registration.attachments);
+      const path = join(folder, "profile.json");
+      await writeFile(path, JSON.stringify(profile));
+      other = await orchestrator.startWorker({ env: { SOURCE_PROFILE: path } });
+    }
+
+    beforeAll(async () => {
+      folder = await mkdtemp(join(tmpdir(), "terene-profile-"));
+    });
+
+    afterEach(async () => {
+      await orchestrator.stopWorker(other ?? worker);
+      other = null;
+      worker = await orchestrator.startWorker();
+    });
+
+    afterAll(async () => {
+      await rm(folder, { recursive: true });
+    });
+
+    // The first registration has nothing missing; the second has a paper to spare, which the fake
+    // profile does not recognize
+    async function auditTwoContracts() {
+      await read([sourceContract(1), sourceContract(2)]);
+      source.setPeople([
+        sourcePerson(1),
+        sourcePerson(2, {
+          files: [
+            { type: FILE.identity, content: picture(CARD) },
+            { type: FILE.identity, content: picture(LETTER) },
+            { type: FILE.birthCertificate, content: picture(BIRTH) },
+          ],
+        }),
+      ]);
+
+      await audit();
+
+      const contracts = bySourceCode(await list());
+
+      expect(contracts[1].verdict).toBe("clear");
+      expect(contracts[2]).toMatchObject({
+        verdict: "unknown",
+        findings: [{ ...MISSING_ADDRESS_PROOF, certain: false }],
+      });
+
+      await orchestrator.stopWorker(worker);
+
+      return contracts;
+    }
+
+    test("Reads with the new words what was missing, without starting the audit over", async () => {
+      const before = await auditTwoContracts();
+
+      // The paper to spare is what this profile calls a proof of address
+      await startWorkerWith((attachments) => {
+        attachments.recognize.unshift({
+          kind: "address_proof",
+          anyOf: ["GARDEN PARTY"],
+        });
+      });
+
+      const result = await audit();
+
+      expect(result).toMatchObject({
+        status: "done",
+        target_count: 1,
+        audited_count: 1,
+      });
+
+      const contracts = bySourceCode(await list());
+
+      expect(contracts[1].checked_at).toBe(before[1].checked_at);
+      expect(contracts[2]).toMatchObject({ verdict: "clear", findings: [] });
+    });
+
+    test("Reads no attachment when the profile does not say how", async () => {
+      await auditTwoContracts();
+      source.state.fileDownloads.length = 0;
+
+      await startWorkerWith((attachments) => {
+        delete attachments.file;
+        delete attachments.recognize;
+      });
+
+      await audit();
+
+      const contracts = bySourceCode(await list());
+
+      expect(contracts[2]).toMatchObject({
+        verdict: "unknown",
+        findings: [{ ...MISSING_ADDRESS_PROOF, certain: false }],
+      });
+      expect(contracts[2].facts).not.toHaveProperty("documents_read");
+      expect(source.state.fileDownloads).toEqual([]);
     });
   });
 

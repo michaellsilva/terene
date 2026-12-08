@@ -72,6 +72,10 @@ const ATTACHMENT_KINDS = [
 ];
 // A registration has a handful of linked people; more than this is not a couple's
 const MAX_SPOUSES = 2;
+// The attachments of a person that are read, when what is missing cannot be told by their types: more
+// files than this, or a file larger than this, and the reading is not complete
+const MAX_FILES_READ = 12;
+const MAX_FILE_BYTES = 15 * 1024 * 1024;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const bodyFormat = z.enum(["form", "json"]).default("form");
 const selector = z.string().min(1);
@@ -310,6 +314,28 @@ const profileSchema = z.object({
         type: fieldPath,
         // The system's attachment type to the app's kind; a type left out is "other"
         kinds: z.record(z.string(), z.enum(ATTACHMENT_KINDS)),
+        // Where the file of an attachment is, to read the documents when a required one is not
+        // there by its type. A file is read from the system's own host or from one of "hosts", and
+        // from nowhere else. Its address never leaves this file.
+        file: z
+          .object({
+            url: fieldPath,
+            hosts: z.array(z.string().min(1)).default([]),
+          })
+          .optional(),
+        // Which document a page is, by the words read in it, written here in capitals and without
+        // accents. A page is of the first kind with at least one of "anyOf" and, counting those and
+        // the ones of "support", "minimum" of them.
+        recognize: z
+          .array(
+            z.object({
+              kind: z.enum(ATTACHMENT_KINDS),
+              anyOf: z.array(z.string().min(1)).min(1),
+              support: z.array(z.string().min(1)).default([]),
+              minimum: z.number().int().positive().default(1),
+            }),
+          )
+          .default([]),
         // What has to be attached: one attachment of any of the kinds, for the marital statuses of
         // "when" (everyone when left out). "inSpouse" are the kinds that also count when they are in
         // the spouse's own registration. People pick any type for any document, so a document is
@@ -1318,13 +1344,127 @@ async function connect() {
         (file) =>
           attachments.kinds[String(get(file, attachments.type))] ?? "other",
       ),
+      // Where each file is: used to read the documents, and kept inside this function's callers
+      addresses: attachments.file
+        ? files.map((file) => get(file, attachments.file.url) ?? null)
+        : [],
     };
+  }
+
+  // The bytes of one attachment, or null when it cannot be read: an address out of the listed hosts,
+  // a file that is gone or too large, a host that does not answer. No cookie of the session goes with
+  // the request, and the address is never logged.
+  async function fetchFile(address, signal) {
+    const { file } = registrationSettings().attachments;
+    let target;
+
+    try {
+      target = new URL(String(address));
+    } catch {
+      return null;
+    }
+
+    const allowed =
+      ["http:", "https:"].includes(target.protocol) &&
+      (target.host === new URL(url).host || file.hosts.includes(target.host));
+
+    if (!allowed) {
+      return null;
+    }
+
+    await sleep(pauseMs, undefined, { signal });
+
+    try {
+      const response = await fetch(target, {
+        redirect: "error",
+        signal: AbortSignal.any([
+          AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          ...(signal ? [signal] : []),
+        ]),
+      });
+
+      if (!response.ok || !response.body) {
+        await response.body?.cancel();
+        return null;
+      }
+
+      const chunks = [];
+      let size = 0;
+
+      // Leaving the loop drops the rest of the file
+      for await (const chunk of response.body) {
+        size += chunk.length;
+
+        if (size > MAX_FILE_BYTES) {
+          return null;
+        }
+
+        chunks.push(chunk);
+      }
+
+      return Buffer.concat(chunks);
+    } catch {
+      signal?.throwIfAborted();
+      return null;
+    }
+  }
+
+  // What is still missing of a person's documents once the attachments are read, one file at a time
+  // and only until every missing document is found: settleMissing tells it. The text read stays here:
+  // only the kinds of document recognized leave.
+  async function readDocuments(addresses, missing, reader, signal) {
+    const { recognize } = registrationSettings().attachments;
+    // One per file read: { kinds, settled }, or null for a file that could not be read. kinds are the
+    // documents recognized in its pages (a file may hold more than one); settled says every page of
+    // it was read and recognized.
+    const files = [];
+    const settle = (complete) =>
+      settleMissing(missing, { files, complete }, recognize);
+
+    for (const address of addresses.slice(0, MAX_FILES_READ)) {
+      signal?.throwIfAborted();
+
+      const bytes = address === null ? null : await fetchFile(address, signal);
+      const document =
+        bytes &&
+        (await reader.read(bytes, {
+          recognized: (text) => recognizePage(text, recognize) !== null,
+        }));
+
+      if (!document) {
+        files.push(null);
+        continue;
+      }
+
+      const kinds = document.pages.map((page) =>
+        recognizePage(page, recognize),
+      );
+
+      files.push({
+        kinds: [...new Set(kinds.filter(Boolean))],
+        settled: document.complete && kinds.every(Boolean),
+      });
+
+      if (settle(false).missingAttachments.length === 0) {
+        break;
+      }
+    }
+
+    // With files left unread, what is missing may be in one of them
+    return settle(
+      files.length === addresses.length && addresses.length <= MAX_FILES_READ,
+    );
   }
 
   // The registration of the client of one contract, as marks: { person: "not_found" } when nobody has
   // the client's name, { person: "ambiguous" } when two people do, or what registrationMarks tells of
   // the person. The seller's clients come first; without one there, everyone's.
-  async function readRegistration({ clientName, seller }) {
+  async function readRegistration({
+    clientName,
+    seller,
+    reader = null,
+    signal,
+  }) {
     const settings = registrationSettings();
     const bySeller = Object.values(settings.search.query).includes("{seller}");
     const sellers = bySeller && seller ? [seller, ""] : [""];
@@ -1362,11 +1502,28 @@ async function connect() {
       spouses.push(await readPerson(spouseDocument));
     }
 
-    return {
-      person: "found",
-      outsideSeller,
-      ...registrationMarks(settings, holder, spouses),
-    };
+    const marks = registrationMarks(settings, holder, spouses);
+
+    // A required document that is not there by its type may be there under another type, or inside
+    // a file with more than one document: with a reader, the person's attachments are read to tell
+    if (
+      reader &&
+      settings.attachments.file &&
+      settings.attachments.recognize.length > 0 &&
+      marks.missingAttachments?.length > 0
+    ) {
+      Object.assign(
+        marks,
+        await readDocuments(
+          holder.addresses,
+          marks.missingAttachments,
+          reader,
+          signal,
+        ),
+      );
+    }
+
+    return { person: "found", outsideSeller, ...marks };
   }
 
   await signIn();
@@ -1379,10 +1536,7 @@ async function connect() {
     readsRegistration: Boolean(profile.registration),
     // Changes when the profile changes what the registration has to have: the audit starts over
     registrationVersion: profile.registration
-      ? createHash("sha256")
-          .update(JSON.stringify(profile.registration))
-          .digest("hex")
-          .slice(0, 8)
+      ? registrationVersionOf(profile.registration)
       : null,
     readContracts,
     findContract,
@@ -1540,6 +1694,73 @@ function registrationMarks({ detail, attachments }, holder, spouses) {
     }));
 
   return marks;
+}
+
+// How the attached documents are read is left out: it changes only what is said of a registration with
+// a document missing, and that one is read again in every run
+function registrationVersionOf(registration) {
+  const { file, recognize, ...attachments } = registration.attachments;
+  void file;
+  void recognize;
+
+  return createHash("sha256")
+    .update(JSON.stringify({ ...registration, attachments }))
+    .digest("hex")
+    .slice(0, 8);
+}
+
+// What is still missing once attachments were read: files has one { kinds, settled } per file read, or
+// null for a file that could not be read, and complete says every file of the person is among them. A
+// document found in a file, whatever the type of the file, is not missing. One not found is certainly
+// missing when it already was by the types, or when every file was read and recognized as something
+// else; with a file unread or not recognized, it may be there. A rule about a kind no word recognizes
+// (whose document it is, for one) stays as the types left it.
+function settleMissing(missing, { files, complete }, recognize) {
+  const recognizable = new Set(recognize.map(({ kind }) => kind));
+  const found = new Set(files.flatMap((file) => file?.kinds ?? []));
+  const everythingSettled =
+    complete && files.every((file) => file?.settled === true);
+
+  return {
+    missingAttachments: missing
+      .filter(({ kinds }) => !kinds.some((kind) => found.has(kind)))
+      .map((rule) => ({
+        ...rule,
+        certain:
+          rule.certain ||
+          (everythingSettled &&
+            rule.kinds.every((kind) => recognizable.has(kind))),
+      })),
+    documentsRead: files.filter(Boolean).length,
+    documentsUnread: files.filter((file) => file === null).length,
+  };
+}
+
+// The kind of document of one page, by its words: the first rule of the profile it satisfies, or null
+function recognizePage(text, rules) {
+  const words = ` ${wordsOf(text)} `;
+  const has = (word) => words.includes(` ${wordsOf(word)} `);
+
+  for (const { kind, anyOf, support, minimum } of rules) {
+    const main = anyOf.filter(has).length;
+
+    if (main > 0 && main + support.filter(has).length >= minimum) {
+      return kind;
+    }
+  }
+
+  return null;
+}
+
+// The letters of a text in capitals and without accents, one space between words: "N.º 12 - Água"
+// becomes "N O AGUA"
+function wordsOf(text) {
+  return String(text ?? "")
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toUpperCase()
+    .replace(/[^A-Z]+/g, " ")
+    .trim();
 }
 
 // The person's marital status in the app's words: null when blank or when the profile does not read
