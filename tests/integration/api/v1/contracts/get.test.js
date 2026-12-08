@@ -488,6 +488,47 @@ describe("GET /api/v1/contracts", () => {
         expect(body.status_counts).toEqual({});
         expect(body.contracts).toEqual([]);
       });
+
+      // Last: the reading it adds is the latest one from here on
+      test("Counts for an account the chats of its cities only", async () => {
+        const readingId = await seed.insertDoneReading({
+          at: "2026-12-03T16:00:00Z",
+          cities: [
+            { ...seed.CITY, chat: { total: 5, read: 2 } },
+            {
+              code: "20",
+              name: "Cidade Beta",
+              chat: { total: 2, read: 0, failed: 1 },
+            },
+          ],
+          chat: { total: 7, read: 2, failed: 1 },
+        });
+        const { cookie } = await orchestrator.createAuthenticatedUser({
+          cities: ["20"],
+        });
+
+        const response = await fetch("http://localhost:3000/api/v1/contracts", {
+          headers: { cookie },
+        });
+        expect(response.status).toBe(200);
+        expect((await response.json()).latestReading).toEqual({
+          id: readingId,
+          finished_at: "2026-12-03T16:00:00.000Z",
+          chat_total: 2,
+          chat_read: 0,
+          chat_failed: 1,
+          chat_finished_at: null,
+          chat_error: null,
+        });
+
+        const everyCity = await getList();
+
+        expect(everyCity.latestReading).toMatchObject({
+          chat_total: 7,
+          chat_read: 2,
+          chat_failed: 1,
+        });
+      });
     });
   });
 });

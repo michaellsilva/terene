@@ -89,4 +89,82 @@ describe("GET /api/v1/signature-sweeps", () => {
       ]);
     });
   });
+
+  describe("User limited to some cities", () => {
+    test("Gets the counters of its cities only, and none of the sweeps that counted every city together", async () => {
+      const cities = [
+        {
+          code: "10",
+          contract_count: 40,
+          listed_count: 38,
+          target_count: 12,
+          checked_count: 10,
+          failed_count: 2,
+          unknown_signers: 1,
+        },
+        {
+          code: "20",
+          contract_count: 9,
+          listed_count: 9,
+          target_count: 4,
+          checked_count: 3,
+          failed_count: 0,
+          unknown_signers: 0,
+        },
+      ];
+      await database.query({
+        text: `
+          INSERT INTO signature_sweeps (
+            status, contract_count, listed_count, target_count, checked_count, failed_count,
+            unknown_signers, cities, created_at, started_at
+          )
+          VALUES ('running', 49, 47, 16, 13, 2, 1, $1, now(), now());
+        `,
+        values: [JSON.stringify(cities)],
+      });
+      const { cookie } = await orchestrator.createAuthenticatedUser({
+        cities: ["20"],
+      });
+
+      const response = await fetch(
+        "http://localhost:3000/api/v1/signature-sweeps",
+        { headers: { cookie } },
+      );
+      expect(response.status).toBe(200);
+
+      const [latest, ...older] = await response.json();
+
+      expect(latest).toMatchObject({
+        status: "running",
+        contract_count: 9,
+        listed_count: 9,
+        target_count: 4,
+        checked_count: 3,
+        failed_count: 0,
+        unknown_signers: 0,
+        cities: [cities[1]],
+      });
+      expect(
+        older.map(({ checked_count, target_count, cities: some }) => [
+          checked_count,
+          target_count,
+          some,
+        ]),
+      ).toEqual([
+        [null, null, null],
+        [null, null, null],
+      ]);
+
+      const everyCity = await fetch(
+        "http://localhost:3000/api/v1/signature-sweeps",
+        await orchestrator.asOperator(),
+      );
+      expect(everyCity.status).toBe(200);
+      expect((await everyCity.json())[0]).toMatchObject({
+        contract_count: 49,
+        checked_count: 13,
+        cities,
+      });
+    });
+  });
 });

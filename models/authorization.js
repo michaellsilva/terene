@@ -92,25 +92,29 @@ function canSeeCity(user, cityCode) {
   return cities === null || cities.includes(String(cityCode));
 }
 
-function seesNoCity(user) {
-  return visibleCities(user)?.length === 0;
+const CHAT_COUNTERS = ["chat_total", "chat_read", "chat_failed"];
+const SWEEP_COUNTERS = [
+  "contract_count",
+  "listed_count",
+  "target_count",
+  "checked_count",
+  "failed_count",
+  "unknown_signers",
+];
+
+// Each counter summed over the cities the user sees, from what each city counted on its own
+// (models/city-counters.js). Null when the user sees none of the cities, or when one of them has no such
+// counter, as in the readings and sweeps from before the counters went city by city.
+function sumsOverCities(seen, fields) {
+  return Object.fromEntries(
+    fields.map((field) => [
+      field,
+      seen.length > 0 && seen.every((city) => Number.isInteger(city[field]))
+        ? seen.reduce((sum, city) => sum + city[field], 0)
+        : null,
+    ]),
+  );
 }
-
-const WITHOUT_CHAT_COUNTS = {
-  chat_total: null,
-  chat_read: null,
-  chat_failed: null,
-  unknown_statuses: null,
-};
-
-const WITHOUT_SWEEP_COUNTS = {
-  contract_count: null,
-  listed_count: null,
-  target_count: null,
-  checked_count: null,
-  failed_count: null,
-  unknown_signers: null,
-};
 
 function canSearch(user) {
   return SEARCH_FEATURES.every((feature) => user?.features?.includes(feature));
@@ -164,13 +168,15 @@ function filterOutput(user, feature, output) {
   }
 
   // A reading shows the totals of the cities the user sees. Of the others, only that they are there:
-  // the page counts "cidade 2 de 3" while a reading goes through them. The chat counters cover every
-  // city and drive the progress of the contract list, so they go only to who sees at least one.
+  // the page counts "cidade 2 de 3" while a reading goes through them. The chat counters and the unknown
+  // status codes are the ones of the user's cities.
   if (feature === "read:reading") {
     if (visibleCities(user) === null) {
       return output;
     }
 
+    const seen =
+      output.cities?.filter((city) => canSeeCity(user, city.code)) ?? [];
     const cities = output.cities?.map((city) =>
       canSeeCity(user, city.code)
         ? city
@@ -180,6 +186,10 @@ function filterOutput(user, feature, output) {
             contract_count: null,
             developments: null,
             launch_date: null,
+            chat_total: null,
+            chat_read: null,
+            chat_failed: null,
+            unknown_statuses: null,
           },
     );
     const names = new Set(
@@ -196,13 +206,31 @@ function filterOutput(user, feature, output) {
         totals && output.contract_count !== null
           ? totals.reduce((sum, total) => sum + total.count, 0)
           : output.contract_count,
-      ...(seesNoCity(user) && WITHOUT_CHAT_COUNTS),
+      ...sumsOverCities(seen, CHAT_COUNTERS),
+      unknown_statuses:
+        seen.length > 0 &&
+        seen.every((city) => Array.isArray(city.unknown_statuses))
+          ? [...new Set(seen.flatMap((city) => city.unknown_statuses))].sort(
+              (first, second) => first - second,
+            )
+          : null,
     };
   }
 
-  // A signature sweep counts the requests of every city: of no use, and not to be shown, to who sees none
+  // A signature sweep shows the counters of the user's cities, and only those cities
   if (feature === "read:signature_sweep") {
-    return seesNoCity(user) ? { ...output, ...WITHOUT_SWEEP_COUNTS } : output;
+    if (visibleCities(user) === null) {
+      return output;
+    }
+
+    const seen =
+      output.cities?.filter((city) => canSeeCity(user, city.code)) ?? [];
+
+    return {
+      ...output,
+      cities: output.cities && seen,
+      ...sumsOverCities(seen, SWEEP_COUNTERS),
+    };
   }
 
   if (feature === "read:session") {
@@ -264,7 +292,6 @@ const authorization = {
   can,
   visibleCities,
   canSeeCity,
-  seesNoCity,
   canSearch,
   filterOutput,
 };

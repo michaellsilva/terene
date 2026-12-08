@@ -73,6 +73,10 @@ describe("Worker process", () => {
               status: "done",
               passes: 2,
               contract_count: 5,
+              chat_total: 2,
+              chat_read: 2,
+              chat_failed: 0,
+              unknown_statuses: [],
             },
           ],
           passes: 2,
@@ -387,6 +391,7 @@ describe("Worker process", () => {
 
         expect(reading.status).toBe("done");
         expect(reading.unknown_statuses).toEqual([999]);
+        expect(reading.cities[0].unknown_statuses).toEqual([999]);
         expect(reading.totals).toEqual([
           {
             city: "Cidade Alfa",
@@ -518,6 +523,11 @@ describe("Worker process", () => {
               status: "done",
               passes: 2,
               contract_count: 2,
+              // Each city counts its own chats, for the accounts that see some cities
+              chat_total: 0,
+              chat_read: 0,
+              chat_failed: 0,
+              unknown_statuses: [],
             },
             {
               code: "20",
@@ -527,6 +537,10 @@ describe("Worker process", () => {
               status: "done",
               passes: 2,
               contract_count: 2,
+              chat_total: 1,
+              chat_read: 1,
+              chat_failed: 0,
+              unknown_statuses: [],
             },
           ],
           passes: 4,

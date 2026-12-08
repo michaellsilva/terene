@@ -357,6 +357,10 @@ describe("Worker process", () => {
         chat_failed: 1,
         chat_error: null,
       });
+      // Its city counts the same, for the accounts that see some cities
+      expect(reading.cities).toMatchObject([
+        { code: "10", chat_total: 2, chat_read: 1, chat_failed: 1 },
+      ]);
 
       const after = (await pendencies())[1];
 

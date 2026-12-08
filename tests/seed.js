@@ -6,7 +6,9 @@ import database from "#infra/database.js";
 const CITY = { code: "10", name: "Cidade Alfa" };
 
 // chat: { total, read, failed, finished, error } of the chats the reading reads after the list.
-// cities: the { code, name, launchDate } it read; each one counts the totals with its name.
+// cities: the { code, name, launchDate } it read; each one counts the totals with its name. A city with
+// chat ({ total, read, failed }) or unknownStatuses keeps them as its own counters, like a reading from
+// after the counters went city by city.
 async function insertDoneReading({
   at = new Date().toISOString(),
   totals = [],
@@ -35,17 +37,31 @@ async function insertDoneReading({
       chat?.finished ?? false,
       chat?.error ? JSON.stringify(chat.error) : null,
       JSON.stringify(
-        cities.map(({ code, name, launchDate = null }) => ({
-          code,
-          developments: [],
-          launch_date: launchDate,
-          name,
-          status: "done",
-          passes: 2,
-          contract_count: totals
-            .filter((total) => (total.city ?? CITY.name) === name)
-            .reduce((sum, { count }) => sum + count, 0),
-        })),
+        cities.map(
+          ({
+            code,
+            name,
+            launchDate = null,
+            chat: cityChat = null,
+            unknownStatuses = null,
+          }) => ({
+            code,
+            developments: [],
+            launch_date: launchDate,
+            name,
+            status: "done",
+            passes: 2,
+            contract_count: totals
+              .filter((total) => (total.city ?? CITY.name) === name)
+              .reduce((sum, { count }) => sum + count, 0),
+            ...(cityChat && {
+              chat_total: cityChat.total,
+              chat_read: cityChat.read ?? 0,
+              chat_failed: cityChat.failed ?? 0,
+            }),
+            ...(unknownStatuses && { unknown_statuses: unknownStatuses }),
+          }),
+        ),
       ),
     ],
   });
