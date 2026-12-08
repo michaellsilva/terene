@@ -177,7 +177,20 @@ Os achados:
 
 O que o cadastro tem de ter fica no perfil do sistema de origem, em `registration` (veja `tests/fake-source.profile.json`): os campos obrigatórios, os do casal e os do cônjuge, o endereço secundário, o mínimo de contatos e os documentos de cada estado civil. Mudar essa seção faz a auditoria recomeçar. Sem ela, a rodada para logo, com o aviso de que o perfil não tem as consultas do cadastro.
 
-Cada rodada lê no máximo `AUDIT_RUN_LIMIT` contratos (padrão: 500), os aprovados primeiro e, deles, os mais novos, e deixa os outros para a seguinte. Um aprovado sem achados não é lido de novo; os com achados, os que não deu para dizer e os que ainda estão em andamento são lidos a cada rodada, porque o cadastro pode ter sido corrigido. Se o sistema de origem recusar um cadastro, fica o que a auditoria viu antes, com o aviso ao lado; com 8 recusas seguidas a rodada para. A leitura da madrugada pede a auditoria depois da verificação das assinaturas.
+A rodada pedida pelo botão audita o grupo que está na tela: os aprovados ou os em andamento. A da madrugada audita os dois.
+
+Cada rodada lê no máximo `AUDIT_RUN_LIMIT` contratos (padrão: 500) e deixa os outros para a seguinte. Vêm primeiro os que nunca foram auditados, os aprovados na frente e, deles, os mais novos; depois os em andamento já auditados, que mudam de um dia para o outro, e por fim os aprovados que tinham algo a corrigir. Um aprovado sem achados não é lido de novo; os com achados, os que não deu para dizer e os que ainda estão em andamento são lidos a cada rodada, porque o cadastro pode ter sido corrigido. Se o sistema de origem recusar um cadastro, fica o que a auditoria viu antes, com o aviso ao lado; com 8 recusas seguidas a rodada para. A leitura da madrugada pede a auditoria depois da verificação das assinaturas.
+
+### Auditoria e conferentes
+
+Nos contratos com o chat lido ("Com pendência" e "Aprovado com pendência"), a tela põe a auditoria ao lado do que os conferentes pedem, assunto por assunto. O assunto de cada pedido vem das palavras da descrição (`models/pendency-subject.js`), porque o campo em que o pedido foi aberto não diz: endereço secundário, contatos de referência, cônjuge, comprovante de endereço, certidão e estado civil, documento de identidade.
+
+- **Conferentes pedem**: contratos com pedido aberto sobre o assunto.
+- **Auditoria também aponta**: desses, os que têm um achado da auditoria no mesmo assunto.
+- **Só lendo o documento**: o pedido é sobre um documento que está anexado, mas vencido, ilegível ou diferente do cadastro. Pela lista de anexos a auditoria não tem como saber.
+- **Só a auditoria aponta**: a auditoria tem certeza do achado e nenhum conferente pediu.
+
+Entram só os contratos em que o cliente foi achado no cadastro.
 
 A tela mostra os contratos por resultado (com achados, sem achados, não deu para dizer, ainda não auditado), o que mais falta e, por atendente, quantos dos contratos auditados têm achados. As rotas são `POST` e `GET /api/v1/audit-runs`, `GET /api/v1/audit-runs/<id>` e `GET /api/v1/audits` (`city`, `development`, `scope` e `verdict`).
 

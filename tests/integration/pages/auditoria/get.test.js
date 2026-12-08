@@ -140,7 +140,27 @@ describe("GET /auditoria", () => {
             "Atendente Bia",
             "pending",
             null,
-            null,
+            // The reviewer asks for the spouse and for the second address
+            {
+              items: [
+                {
+                  kind: "request",
+                  field: "Dados Pessoais › Estado Civil",
+                  description: "Cadastrar o cônjuge",
+                  status: "open",
+                  from: "reviewer",
+                  at: "2026-12-01T15:00:00.000Z",
+                },
+                {
+                  kind: "request",
+                  field: "Endereço › CEP",
+                  description: "Inserir endereço secundário",
+                  status: "open",
+                  from: "reviewer",
+                  at: "2026-12-01T15:00:00.000Z",
+                },
+              ],
+            },
             {
               verdict: "findings",
               findings: [{ kind: "spouse_missing" }],
@@ -185,6 +205,8 @@ describe("GET /auditoria", () => {
           "QD 01 LT 02 Corretor Um Atendente Ana Nome da mãe em branco Endereço secundário em branco 1 contato de referência (mínimo 2) Falta anexar: certidão de nascimento Conferir nos anexos: documento de identidade",
         );
         expect(text).not.toContain("QD 01 LT 01");
+        // No approved contract here has its chat read: nothing to set next to the reviewers
+        expect(text).not.toContain("Auditoria e conferentes");
         expect(html).not.toContain("Cliente Secreto");
       });
 
@@ -202,6 +224,10 @@ describe("GET /auditoria", () => {
         expect(text).toContain("1 de 1 em andamento com achados");
         expect(text).toContain(
           "QD 03 LT 01 Corretor Dois Atendente Bia Com pendência Cônjuge não vinculado ao cadastro",
+        );
+        // The audit next to what the reviewers ask for in the chat
+        expect(text).toContain(
+          "Auditoria e conferentes Assunto Conferentes pedem Auditoria também aponta Só lendo o documento Só a auditoria aponta Endereço secundário 1 0 0 0 Cônjuge 1 1 0 0",
         );
       });
 

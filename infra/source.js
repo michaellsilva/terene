@@ -1532,7 +1532,12 @@ function registrationMarks({ detail, attachments }, holder, spouses) {
         !attached.includes(rule) &&
         !spouseKinds.some((kind) => rule.inSpouse.includes(kind)),
     )
-    .map(({ id, label }) => ({ id, label, certain: !spare }));
+    .map(({ id, label, anyOf }) => ({
+      id,
+      label,
+      kinds: anyOf,
+      certain: !spare,
+    }));
 
   return marks;
 }

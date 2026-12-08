@@ -15,8 +15,18 @@ const MAYBE_NO_IDENTITY = {
   kind: "missing_attachment",
   id: "identity",
   label: "Documento de identidade",
+  kinds: ["identity"],
   certain: false,
 };
+// What the chat of a contract says is open, as models/pendency.js keeps it
+const request = (field, description) => ({
+  kind: "request",
+  field,
+  description,
+  status: "open",
+  from: "reviewer",
+  at: "2026-12-01T15:00:00.000Z",
+});
 const REFUSED =
   "O sistema de origem recusou a consulta do cadastro do cliente (HTTP 500).";
 
@@ -67,7 +77,14 @@ beforeAll(async () => {
       "Atendente Bia",
       "approved_with_pending",
       null,
-      null,
+      // The reviewer asks for the second address, which the audit also found, and for a readable
+      // identity document, which only reading the document tells
+      {
+        items: [
+          request("Endereço › CEP", "Falta o endereço secundário"),
+          request("Dados Pessoais › Nome", "RG ilegível, anexar de novo"),
+        ],
+      },
       audited("findings", [NO_SECOND_ADDRESS, MAYBE_NO_IDENTITY]),
     ],
     [
@@ -102,7 +119,25 @@ beforeAll(async () => {
       "Atendente Ana",
       "pending",
       null,
-      null,
+      // The reviewers ask for two documents the audit says nothing of, and not for the reference
+      // contacts the audit found
+      {
+        items: [
+          request("Dados Pessoais › Nome", "ANEXAR COMPROVANTE DE ENDEREÇO"),
+          {
+            kind: "missing",
+            text: "Certidão de nascimento",
+            from: "automatic",
+            at: "2026-12-01T15:30:00.000Z",
+          },
+          {
+            kind: "signature",
+            role: "buyer",
+            from: "automatic",
+            at: "2026-12-01T15:30:00.000Z",
+          },
+        ],
+      },
       audited("findings", [FEW_REFERENCES]),
     ],
     [8, "Residencial Alfa", "QD 04 LT 02", "Corretor Um", null, "cancelled"],
@@ -232,6 +267,28 @@ describe("GET /api/v1/audits", () => {
             unaudited: 1,
           },
         ],
+        // Only the third contract has its chat read
+        agreement: {
+          compared: 1,
+          subjects: [
+            {
+              subject: "second_address",
+              label: "Endereço secundário",
+              asked: 1,
+              matched: 1,
+              beyond: 0,
+              audit_only: 0,
+            },
+            {
+              subject: "identity_document",
+              label: "Documento de identidade",
+              asked: 0,
+              matched: 0,
+              beyond: 1,
+              audit_only: 0,
+            },
+          ],
+        },
         contracts: [
           {
             source_code: 1,
@@ -335,6 +392,41 @@ describe("GET /api/v1/audits", () => {
         ],
       });
       expect(codesOf(responseBody)).toEqual([7]);
+    });
+
+    test("Sets the audit next to what the reviewers ask for in the chat", async () => {
+      const responseBody = await (await get("?scope=open")).json();
+
+      expect(responseBody.agreement).toEqual({
+        compared: 1,
+        subjects: [
+          {
+            subject: "reference_contacts",
+            label: "Contatos de referência",
+            asked: 0,
+            matched: 0,
+            beyond: 0,
+            audit_only: 1,
+          },
+          {
+            subject: "address_proof",
+            label: "Comprovante de endereço",
+            asked: 1,
+            matched: 0,
+            beyond: 0,
+            audit_only: 0,
+          },
+          {
+            subject: "civil_certificate",
+            label: "Certidão e estado civil",
+            asked: 1,
+            matched: 0,
+            beyond: 0,
+            audit_only: 0,
+          },
+        ],
+      });
+      expect(JSON.stringify(responseBody)).not.toContain("ANEXAR COMPROVANTE");
     });
 
     test("With one city and development", async () => {

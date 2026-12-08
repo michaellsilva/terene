@@ -38,8 +38,8 @@ async function read(contracts) {
   return reading;
 }
 
-async function audit() {
-  const { id } = await orchestrator.requestAuditRun();
+async function audit(options) {
+  const { id } = await orchestrator.requestAuditRun(options);
   return orchestrator.waitForAuditRun(id);
 }
 
@@ -151,6 +151,7 @@ describe("Worker process", () => {
       expect(result).toEqual({
         id: result.id,
         status: "done",
+        scope: null,
         reading_id: reading.id,
         reading_finished_at: reading.finished_at,
         target_count: 9,
@@ -234,6 +235,7 @@ describe("Worker process", () => {
           kind: "missing_attachment",
           id: "spouse_identity",
           label: "Documento do cônjuge",
+          kinds: ["spouse_identity"],
           certain: true,
         },
       ]);
@@ -243,24 +245,28 @@ describe("Worker process", () => {
           kind: "missing_attachment",
           id: "identity",
           label: "Documento de identidade",
+          kinds: ["identity"],
           certain: true,
         },
         {
           kind: "missing_attachment",
           id: "address_proof",
           label: "Comprovante de endereço",
+          kinds: ["address_proof"],
           certain: true,
         },
         {
           kind: "missing_attachment",
           id: "marriage_certificate",
           label: "Certidão de casamento",
+          kinds: ["marriage_certificate", "annotation"],
           certain: true,
         },
         {
           kind: "missing_attachment",
           id: "spouse_identity",
           label: "Documento do cônjuge",
+          kinds: ["spouse_identity"],
           certain: true,
         },
       ]);
@@ -317,12 +323,14 @@ describe("Worker process", () => {
           kind: "missing_attachment",
           id: "address_proof",
           label: "Comprovante de endereço",
+          kinds: ["address_proof"],
           certain: true,
         },
         {
           kind: "missing_attachment",
           id: "birth_certificate",
           label: "Certidão de nascimento",
+          kinds: ["birth_certificate"],
           certain: true,
         },
       ]);
@@ -436,18 +444,21 @@ describe("Worker process", () => {
             kind: "missing_attachment",
             id: "identity",
             label: "Documento de identidade",
+            kinds: ["identity"],
             certain: false,
           },
           {
             kind: "missing_attachment",
             id: "address_proof",
             label: "Comprovante de endereço",
+            kinds: ["address_proof"],
             certain: false,
           },
           {
             kind: "missing_attachment",
             id: "birth_certificate",
             label: "Certidão de nascimento",
+            kinds: ["birth_certificate"],
             certain: false,
           },
         ],
@@ -460,6 +471,7 @@ describe("Worker process", () => {
             kind: "missing_attachment",
             id: "address_proof",
             label: "Comprovante de endereço",
+            kinds: ["address_proof"],
             certain: false,
           },
         ],
@@ -543,6 +555,39 @@ describe("Worker process", () => {
       const fourth = await audit();
 
       expect(fourth.target_count).toBe(1);
+    });
+
+    test("Audits only the group of contracts asked for", async () => {
+      await read([
+        sourceContract(1),
+        sourceContract(2, { review: { status: STATUS.inReview } }),
+        sourceContract(3, { review: { status: STATUS.pending } }),
+      ]);
+      source.setPeople([1, 2, 3].map((id) => sourcePerson(id)));
+
+      const open = await audit({ scope: "open" });
+
+      expect(open).toMatchObject({
+        status: "done",
+        scope: "open",
+        target_count: 2,
+        waiting_count: 0,
+        audited_count: 2,
+      });
+      expect(verdictsOf(await list())).toEqual({ 1: "unaudited" });
+      expect(verdictsOf(await list({ scope: "open" }))).toEqual({
+        2: "clear",
+        3: "clear",
+      });
+
+      const approved = await audit({ scope: "approved" });
+
+      expect(approved).toMatchObject({
+        scope: "approved",
+        target_count: 1,
+        audited_count: 1,
+      });
+      expect(verdictsOf(await list())).toEqual({ 1: "clear" });
     });
 
     test("Keeps the verdict of a registration the external system refuses, with the reason", async () => {
@@ -766,6 +811,44 @@ describe("Worker process", () => {
         4: "clear",
       });
       expect(verdictsOf(await list({ scope: "open" }))).toEqual({ 1: "clear" });
+    });
+
+    test("Reads the contracts on their way before the approved ones it already audited", async () => {
+      await read([
+        sourceContract(1, { review: { status: STATUS.pending } }),
+        sourceContract(2, { review: { status: STATUS.inReview } }),
+        sourceContract(3),
+        sourceContract(4),
+      ]);
+      // The approved ones have something to fix, so every run reads them again
+      source.setPeople([
+        sourcePerson(1),
+        sourcePerson(2),
+        sourcePerson(3, { mother: "" }),
+        sourcePerson(4, { mother: "" }),
+      ]);
+
+      await audit();
+      await audit();
+      expect(verdictsOf(await list())).toEqual({
+        3: "findings",
+        4: "findings",
+      });
+      expect(verdictsOf(await list({ scope: "open" }))).toEqual({
+        1: "clear",
+        2: "clear",
+      });
+
+      source.state.peopleSearches.length = 0;
+      const third = await audit();
+
+      expect(third).toMatchObject({ target_count: 2, waiting_count: 2 });
+      expect(
+        source.state.peopleSearches
+          .filter(({ seller }) => seller !== "")
+          .map(({ name }) => name)
+          .sort(),
+      ).toEqual(["Cliente 1", "Cliente 2"]);
     });
   });
 });

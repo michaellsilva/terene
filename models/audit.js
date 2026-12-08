@@ -13,6 +13,8 @@ import auditRules from "#models/audit-rules.js";
 import authorization from "#models/authorization.js";
 import cityCounters from "#models/city-counters.js";
 import contract from "#models/contract.js";
+import pendencySubject from "#models/pendency-subject.js";
+import pendency from "#models/pendency.js";
 
 // The audit reads the registration of the client of each contract in the external system and says what
 // is missing in it: a required field in blank, the second address, the reference contacts, a document
@@ -38,7 +40,7 @@ const RECENT_LIMIT = 20;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const PUBLIC_COLUMNS = `
-  id, status, reading_id, reading_finished_at, target_count, waiting_count, audited_count,
+  id, status, scope, reading_id, reading_finished_at, target_count, waiting_count, audited_count,
   failed_count, cities, error, created_at, started_at, finished_at
 `;
 
@@ -90,29 +92,43 @@ const LATEST_AUDITS = `
     contracts.source_code, contracts.city_name, contracts.development, contracts.identifier,
     contracts.broker, contracts.reviewer, contracts.status, contracts.sent_at,
     contract_audits.verdict, contract_audits.findings, contract_audits.facts,
-    contract_audits.audited_at, contract_audits.error, contract_audits.checked_at
+    contract_audits.audited_at, contract_audits.error, contract_audits.checked_at,
+    contract_pendencies.items AS pendency_items
   FROM contracts
   LEFT JOIN contract_audits ON contract_audits.contract_id = contracts.id
+  LEFT JOIN contract_pendencies ON contract_pendencies.contract_id = contracts.id
   WHERE contracts.last_reading_id = $1 AND contracts.status = ANY($2::text[])
     AND ($3::text[] IS NULL OR contracts.city_code = ANY($3::text[]));
 `;
+
+// A request about a document that is attached but old, unreadable or different from the registration:
+// the list of attachments does not tell, only reading the document
+const BEYOND_THE_LIST = new Set(["invalid", "divergent"]);
 
 const collator = new Intl.Collator("pt-BR", {
   sensitivity: "base",
   numeric: true,
 });
 
-// Creates a run and hands it to the worker, or returns the one already queued or running
-async function request() {
+// Creates a run and hands it to the worker, or returns the one already queued or running. With a
+// scope the run audits only that group of contracts; without one, all of them.
+async function request({ scope = null } = {}) {
+  if (scope !== null && !SCOPES.some((candidate) => candidate.id === scope)) {
+    throw new ValidationError({
+      message: `Grupo desconhecido: use ${listIds(SCOPES)}.`,
+    });
+  }
+
   if (!(await findLatestReading())) {
     throw noReading();
   }
 
   // Between the insert and the select the active run can finish, so it tries again
   for (let attempt = 1; attempt <= 3; attempt++) {
-    const inserted = await database.query(
-      `INSERT INTO audit_runs DEFAULT VALUES ON CONFLICT DO NOTHING RETURNING ${PUBLIC_COLUMNS};`,
-    );
+    const inserted = await database.query({
+      text: `INSERT INTO audit_runs (scope) VALUES ($1) ON CONFLICT DO NOTHING RETURNING ${PUBLIC_COLUMNS};`,
+      values: [scope],
+    });
 
     if (inserted.rowCount === 1) {
       const [run] = inserted.rows;
@@ -206,13 +222,15 @@ async function findLatest() {
 // worker shuts down; whatever it saved until then stays.
 async function run(runId, { signal } = {}) {
   const started = await database.query({
-    text: "UPDATE audit_runs SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING id;",
+    text: "UPDATE audit_runs SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING scope;",
     values: [runId],
   });
 
   if (started.rowCount === 0) {
     return;
   }
+
+  const scope = SCOPES.find(({ id }) => id === started.rows[0].scope);
 
   try {
     const reading = await findLatestReading();
@@ -236,7 +254,7 @@ async function run(runId, { signal } = {}) {
     const candidates = (
       await database.query({
         text: CANDIDATES,
-        values: [reading.id, AUDITED_STATUSES],
+        values: [reading.id, scope?.statuses ?? AUDITED_STATUSES],
       })
     ).rows;
     const plan = planRun(candidates, rules, readLimit());
@@ -291,9 +309,17 @@ async function run(runId, { signal } = {}) {
 // Which contracts this run reads. An approved contract with nothing to fix stays as it is; one with
 // findings is read again, in case it was fixed, and so are the ones not approved yet. A change of the
 // rules, or an approval after the audit, asks for a new look. The contracts never audited come first,
-// the approved ones ahead, then the ones looked at longest ago, and of those the newest contract,
-// which is the one the team can still fix; past the limit they wait for the next run.
+// the approved ones ahead. Of the ones audited before, the ones still on their way come first: they
+// are the ones that change from one day to the next. Then the ones looked at longest ago, and of those
+// the newest contract, which is the one the team can still fix; past the limit they wait for the next
+// run.
 function planRun(candidates, rules, limit) {
+  const onItsWay = (candidate) => !SETTLED_STATUSES.has(candidate.status);
+  // 0: approved and never audited; 1: on its way and never audited; 2: on its way; 3: approved
+  const turn = (candidate) =>
+    candidate.verdict === null
+      ? Number(onItsWay(candidate))
+      : 3 - Number(onItsWay(candidate));
   const due = candidates
     .filter(
       (candidate) =>
@@ -301,13 +327,11 @@ function planRun(candidates, rules, limit) {
         candidate.rules !== rules ||
         candidate.contract_status !== candidate.status ||
         candidate.verdict !== "clear" ||
-        !SETTLED_STATUSES.has(candidate.status),
+        onItsWay(candidate),
     )
     .sort(
       (first, second) =>
-        Number(first.verdict !== null) - Number(second.verdict !== null) ||
-        Number(!SETTLED_STATUSES.has(first.status)) -
-          Number(!SETTLED_STATUSES.has(second.status)) ||
+        turn(first) - turn(second) ||
         (first.checked_at?.getTime() ?? 0) -
           (second.checked_at?.getTime() ?? 0) ||
         Number(second.source_code) - Number(first.source_code),
@@ -453,6 +477,8 @@ async function listLatest({
     findLatestReading(),
     findLatest(),
   ]);
+  // What is open in the chat of each contract, next to it and out of the answer
+  const requestsOf = new Map();
   const rows = reading
     ? (
         await database.query({
@@ -463,7 +489,14 @@ async function listLatest({
             authorization.visibleCities(user),
           ],
         })
-      ).rows.map(toContract)
+      ).rows.map((row) => {
+        const audited = toContract(row);
+        requestsOf.set(
+          audited,
+          pendency.statuses.includes(row.status) ? row.pendency_items : null,
+        );
+        return audited;
+      })
     : [];
   const place = contract.narrow(rows, { city, development });
   const inScope = place.contracts.filter((row) =>
@@ -508,6 +541,7 @@ async function listLatest({
     },
     finding_counts: countFindings(inScope),
     reviewers: countByReviewer(inScope),
+    agreement: compareWithReviewers(inScope, requestsOf),
     contracts: shown.sort(contract.byUnit),
   };
 }
@@ -591,6 +625,61 @@ function countByReviewer(contracts) {
       second.total - first.total ||
       collator.compare(first.reviewer ?? "", second.reviewer ?? ""),
   );
+}
+
+// The audit next to what the reviewers ask for in the chat, subject by subject, over the contracts with
+// both the chat and the registration read: { compared, subjects: [{ subject, label, asked, matched,
+// beyond, audit_only }] }. asked: contracts where a reviewer asks for the subject; matched: the audit
+// points at it too; beyond: the request is about a document that is attached (old, unreadable,
+// different), which the audit cannot see; audit_only: the audit is sure of it and no reviewer asked.
+function compareWithReviewers(contracts, requestsOf) {
+  const compared = contracts
+    .filter((row) => row.facts?.person === "found")
+    .map((row) => ({ row, requests: requestsOf.get(row) ?? null }))
+    .filter(({ requests }) => requests !== null)
+    .map(({ row, requests }) => ({
+      findings: row.findings,
+      requests: requests.map((item) => pendencySubject.classify(item)),
+    }));
+
+  const subjects = auditRules.subjects.map(({ id, document }) => {
+    const counts = {
+      subject: id,
+      label: pendencySubject.find(id).label,
+      asked: 0,
+      matched: 0,
+      beyond: 0,
+      audit_only: 0,
+    };
+
+    for (const { findings, requests } of compared) {
+      const asked = requests.filter(({ subject }) => subject === id);
+      const pointed = findings.filter(
+        (finding) => auditRules.subjectOf(finding) === id,
+      );
+
+      if (
+        asked.some(({ nature }) => !document || !BEYOND_THE_LIST.has(nature))
+      ) {
+        counts.asked++;
+        counts.matched += Number(pointed.length > 0);
+      } else if (asked.length > 0) {
+        counts.beyond++;
+      } else if (pointed.some(auditRules.isCertain)) {
+        counts.audit_only++;
+      }
+    }
+
+    return counts;
+  });
+
+  return {
+    compared: compared.length,
+    subjects: subjects.filter(
+      ({ asked, beyond, audit_only: auditOnly }) =>
+        asked + beyond + auditOnly > 0,
+    ),
+  };
 }
 
 function readLimit() {

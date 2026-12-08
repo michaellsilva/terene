@@ -287,10 +287,15 @@ async function waitForSignatureSweep(id) {
 }
 
 // The audit is asked for by an administrator, who is the one who sees it
-async function requestAuditRun() {
+// With a scope ("approved", "open") the run audits only that group of contracts
+async function requestAuditRun({ scope } = {}) {
   const response = await fetch(
     "http://localhost:3000/api/v1/audit-runs",
-    await asAdministrator({ method: "POST" }),
+    await asAdministrator({
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scope }),
+    }),
   );
 
   if (response.status !== 201) {
