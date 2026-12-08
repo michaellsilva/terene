@@ -5,7 +5,7 @@
 // finding. No database, so the screens use it too.
 
 // Goes up when a rule here changes: the contracts are audited again with the new rules
-const VERSION = 1;
+const VERSION = 2;
 
 // The color is decoration next to the text, which always says the verdict in words
 const VERDICTS = [
@@ -134,8 +134,8 @@ function evaluate(registration) {
     });
   }
 
-  for (const { id, label, certain } of registration.missingAttachments) {
-    findings.push({ kind: "missing_attachment", id, label, certain });
+  for (const { id, label, kinds, certain } of registration.missingAttachments) {
+    findings.push({ kind: "missing_attachment", id, label, kinds, certain });
   }
 
   Object.assign(facts, {
@@ -167,6 +167,48 @@ function isCertain(finding) {
 function groupOf(finding) {
   return finding.kind === "missing_attachment" ? "attachment" : "registration";
 }
+
+// What a reviewer would call the finding (models/pendency-subject.js), to set the audit next to what
+// the reviewers ask for. Null for a finding the reviewers' requests have no subject for.
+const SUBJECT_OF_ATTACHMENT = {
+  address_proof: "address_proof",
+  birth_certificate: "civil_certificate",
+  marriage_certificate: "civil_certificate",
+  annotation: "civil_certificate",
+  identity: "identity_document",
+  spouse_identity: "spouse",
+};
+
+function subjectOf(finding) {
+  switch (finding.kind) {
+    case "second_address":
+      return "second_address";
+    case "reference_contacts":
+      return "reference_contacts";
+    case "spouse_missing":
+    case "blank_spouse_field":
+      return "spouse";
+    case "missing_attachment":
+      return (
+        (finding.kinds ?? [])
+          .map((kind) => SUBJECT_OF_ATTACHMENT[kind])
+          .find(Boolean) ?? null
+      );
+    default:
+      return null;
+  }
+}
+
+// The subjects the audit can speak of. On the ones about a document it only knows whether one is
+// attached: a request about an old or unreadable document is beyond it.
+const SUBJECTS = [
+  { id: "second_address", document: false },
+  { id: "reference_contacts", document: false },
+  { id: "spouse", document: false },
+  { id: "address_proof", document: true },
+  { id: "civil_certificate", document: true },
+  { id: "identity_document", document: true },
+];
 
 // The same finding in two contracts has the same key, to count by
 function keyOf(finding) {
@@ -241,6 +283,8 @@ const auditRules = {
   evaluate,
   isCertain,
   groupOf,
+  subjects: SUBJECTS,
+  subjectOf,
   keyOf,
   describe,
   describeKind,

@@ -244,6 +244,7 @@ function AuditContent({ user, list, databaseError }) {
             {list.reviewers.some(({ findings }) => findings > 0) && (
               <Reviewers list={list} />
             )}
+            {list.agreement.subjects.length > 0 && <Agreement list={list} />}
             <ContractTable list={list} />
           </>
         )}
@@ -414,6 +415,43 @@ function Reviewers({ list }) {
                 </td>
                 <td className={styles.age}>
                   {formatShare(reviewer.findings, reviewer.audited)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+// The audit next to what the reviewers ask for in the chat of the same contracts, subject by subject
+function Agreement({ list }) {
+  return (
+    <section className={styles.section} aria-labelledby="agreement-title">
+      <h2 id="agreement-title" className={styles.sectionTitle}>
+        Auditoria e conferentes
+      </h2>
+      <div className={styles.tableScroll}>
+        <table className={styles.table}>
+          <thead>
+            <tr>
+              <th scope="col">Assunto</th>
+              <th scope="col">Conferentes pedem</th>
+              <th scope="col">Auditoria também aponta</th>
+              <th scope="col">Só lendo o documento</th>
+              <th scope="col">Só a auditoria aponta</th>
+            </tr>
+          </thead>
+          <tbody>
+            {list.agreement.subjects.map((subject) => (
+              <tr key={subject.subject}>
+                <td>{subject.label}</td>
+                <td className={styles.age}>{formatInteger(subject.asked)}</td>
+                <td className={styles.age}>{formatInteger(subject.matched)}</td>
+                <td className={styles.age}>{formatInteger(subject.beyond)}</td>
+                <td className={styles.age}>
+                  {formatInteger(subject.audit_only)}
                 </td>
               </tr>
             ))}

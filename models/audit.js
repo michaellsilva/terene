@@ -13,6 +13,8 @@ import auditRules from "#models/audit-rules.js";
 import authorization from "#models/authorization.js";
 import cityCounters from "#models/city-counters.js";
 import contract from "#models/contract.js";
+import pendencySubject from "#models/pendency-subject.js";
+import pendency from "#models/pendency.js";
 
 // The audit reads the registration of the client of each contract in the external system and says what
 // is missing in it: a required field in blank, the second address, the reference contacts, a document
@@ -90,12 +92,18 @@ const LATEST_AUDITS = `
     contracts.source_code, contracts.city_name, contracts.development, contracts.identifier,
     contracts.broker, contracts.reviewer, contracts.status, contracts.sent_at,
     contract_audits.verdict, contract_audits.findings, contract_audits.facts,
-    contract_audits.audited_at, contract_audits.error, contract_audits.checked_at
+    contract_audits.audited_at, contract_audits.error, contract_audits.checked_at,
+    contract_pendencies.items AS pendency_items
   FROM contracts
   LEFT JOIN contract_audits ON contract_audits.contract_id = contracts.id
+  LEFT JOIN contract_pendencies ON contract_pendencies.contract_id = contracts.id
   WHERE contracts.last_reading_id = $1 AND contracts.status = ANY($2::text[])
     AND ($3::text[] IS NULL OR contracts.city_code = ANY($3::text[]));
 `;
+
+// A request about a document that is attached but old, unreadable or different from the registration:
+// the list of attachments does not tell, only reading the document
+const BEYOND_THE_LIST = new Set(["invalid", "divergent"]);
 
 const collator = new Intl.Collator("pt-BR", {
   sensitivity: "base",
@@ -469,6 +477,8 @@ async function listLatest({
     findLatestReading(),
     findLatest(),
   ]);
+  // What is open in the chat of each contract, next to it and out of the answer
+  const requestsOf = new Map();
   const rows = reading
     ? (
         await database.query({
@@ -479,7 +489,14 @@ async function listLatest({
             authorization.visibleCities(user),
           ],
         })
-      ).rows.map(toContract)
+      ).rows.map((row) => {
+        const audited = toContract(row);
+        requestsOf.set(
+          audited,
+          pendency.statuses.includes(row.status) ? row.pendency_items : null,
+        );
+        return audited;
+      })
     : [];
   const place = contract.narrow(rows, { city, development });
   const inScope = place.contracts.filter((row) =>
@@ -524,6 +541,7 @@ async function listLatest({
     },
     finding_counts: countFindings(inScope),
     reviewers: countByReviewer(inScope),
+    agreement: compareWithReviewers(inScope, requestsOf),
     contracts: shown.sort(contract.byUnit),
   };
 }
@@ -607,6 +625,61 @@ function countByReviewer(contracts) {
       second.total - first.total ||
       collator.compare(first.reviewer ?? "", second.reviewer ?? ""),
   );
+}
+
+// The audit next to what the reviewers ask for in the chat, subject by subject, over the contracts with
+// both the chat and the registration read: { compared, subjects: [{ subject, label, asked, matched,
+// beyond, audit_only }] }. asked: contracts where a reviewer asks for the subject; matched: the audit
+// points at it too; beyond: the request is about a document that is attached (old, unreadable,
+// different), which the audit cannot see; audit_only: the audit is sure of it and no reviewer asked.
+function compareWithReviewers(contracts, requestsOf) {
+  const compared = contracts
+    .filter((row) => row.facts?.person === "found")
+    .map((row) => ({ row, requests: requestsOf.get(row) ?? null }))
+    .filter(({ requests }) => requests !== null)
+    .map(({ row, requests }) => ({
+      findings: row.findings,
+      requests: requests.map((item) => pendencySubject.classify(item)),
+    }));
+
+  const subjects = auditRules.subjects.map(({ id, document }) => {
+    const counts = {
+      subject: id,
+      label: pendencySubject.find(id).label,
+      asked: 0,
+      matched: 0,
+      beyond: 0,
+      audit_only: 0,
+    };
+
+    for (const { findings, requests } of compared) {
+      const asked = requests.filter(({ subject }) => subject === id);
+      const pointed = findings.filter(
+        (finding) => auditRules.subjectOf(finding) === id,
+      );
+
+      if (
+        asked.some(({ nature }) => !document || !BEYOND_THE_LIST.has(nature))
+      ) {
+        counts.asked++;
+        counts.matched += Number(pointed.length > 0);
+      } else if (asked.length > 0) {
+        counts.beyond++;
+      } else if (pointed.some(auditRules.isCertain)) {
+        counts.audit_only++;
+      }
+    }
+
+    return counts;
+  });
+
+  return {
+    compared: compared.length,
+    subjects: subjects.filter(
+      ({ asked, beyond, audit_only: auditOnly }) =>
+        asked + beyond + auditOnly > 0,
+    ),
+  };
 }
 
 function readLimit() {
