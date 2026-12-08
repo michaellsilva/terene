@@ -1,0 +1,427 @@
+import authorization from "#models/authorization.js";
+import orchestrator from "#tests/orchestrator.js";
+import seed from "#tests/seed.js";
+
+const BETA = { code: "20", name: "Cidade Beta" };
+const BLANK_MOTHER = {
+  kind: "blank_field",
+  id: "mother_name",
+  label: "Nome da mãe",
+};
+const NO_SECOND_ADDRESS = { kind: "second_address", state: "blank" };
+const FEW_REFERENCES = { kind: "reference_contacts", count: 1, minimum: 2 };
+// A document that may be attached under another type: something to look at, not a finding
+const MAYBE_NO_IDENTITY = {
+  kind: "missing_attachment",
+  id: "identity",
+  label: "Documento de identidade",
+  certain: false,
+};
+const REFUSED =
+  "O sistema de origem recusou a consulta do cadastro do cliente (HTTP 500).";
+
+let readingId;
+
+beforeAll(async () => {
+  await orchestrator.waitForAllServices();
+  await orchestrator.clearDatabase();
+  await orchestrator.runPendingMigrations();
+
+  readingId = await seed.insertDoneReading({
+    at: "2026-12-04T18:00:00Z",
+    cities: [seed.CITY, BETA],
+  });
+  const audited = (verdict, findings = [], facts) => ({
+    verdict,
+    findings,
+    facts,
+  });
+  await seed.insertContracts(readingId, [
+    [
+      1,
+      "Residencial Alfa",
+      "QD 01 LT 02",
+      "Corretor Um",
+      "Atendente Ana",
+      "approved",
+      null,
+      null,
+      audited("findings", [BLANK_MOTHER, NO_SECOND_ADDRESS]),
+    ],
+    [
+      2,
+      "Residencial Alfa",
+      "QD 01 LT 01",
+      "Corretor Um",
+      "Atendente Ana",
+      "approved",
+      null,
+      null,
+      audited("clear"),
+    ],
+    [
+      3,
+      "Residencial Alfa",
+      "QD 02 LT 01",
+      "Corretor Dois",
+      "Atendente Bia",
+      "approved_with_pending",
+      null,
+      null,
+      audited("findings", [NO_SECOND_ADDRESS, MAYBE_NO_IDENTITY]),
+    ],
+    [
+      4,
+      "Residencial Alfa",
+      "QD 02 LT 02",
+      "Corretor Dois",
+      "Atendente Bia",
+      "approved",
+      null,
+      null,
+      audited("unknown", [], { person: "not_found" }),
+    ],
+    // Never audited, and one the external system refused the only time the audit looked
+    [5, "Residencial Alfa", "QD 03 LT 01", "Corretor Dois", null, "approved"],
+    [
+      6,
+      "Residencial Alfa",
+      "QD 03 LT 02",
+      "Corretor Um",
+      "Atendente Ana",
+      "approved",
+      null,
+      null,
+      { error: REFUSED },
+    ],
+    [
+      7,
+      "Residencial Alfa",
+      "QD 04 LT 01",
+      "Corretor Um",
+      "Atendente Ana",
+      "pending",
+      null,
+      null,
+      audited("findings", [FEW_REFERENCES]),
+    ],
+    [8, "Residencial Alfa", "QD 04 LT 02", "Corretor Um", null, "cancelled"],
+  ]);
+  await seed.insertContracts(
+    readingId,
+    [
+      [
+        21,
+        "Jardim Beta",
+        "QD 01 LT 01",
+        "Corretor Três",
+        "Atendente Bia",
+        "approved",
+        null,
+        null,
+        audited("findings", [BLANK_MOTHER]),
+      ],
+    ],
+    { city: BETA },
+  );
+});
+
+async function get(query = "", options) {
+  return fetch(
+    `http://localhost:3000/api/v1/audits${query}`,
+    options ?? (await orchestrator.asAdministrator()),
+  );
+}
+
+const codesOf = (body) =>
+  body.contracts.map((contract) => contract.source_code);
+
+describe("GET /api/v1/audits", () => {
+  describe("Anonymous user", () => {
+    test("Is refused without the feature", async () => {
+      const response = await get("", {});
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual(
+        orchestrator.forbidden("read:audit"),
+      );
+    });
+  });
+
+  describe("User who may search but is not an administrator", () => {
+    test("Is refused", async () => {
+      const response = await get("", await orchestrator.asOperator());
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual(
+        orchestrator.forbidden("read:audit"),
+      );
+    });
+  });
+
+  describe("Administrator", () => {
+    test("Gets the approved contracts with findings, and the counts of all the approved", async () => {
+      const response = await get();
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+
+      const responseBody = await response.json();
+
+      expect(responseBody).toEqual({
+        latestReading: {
+          id: readingId,
+          finished_at: "2026-12-04T18:00:00.000Z",
+        },
+        latestRun: null,
+        latestDoneRun: null,
+        cities: [
+          { name: "Cidade Alfa", total: 7 },
+          { name: "Cidade Beta", total: 1 },
+        ],
+        city: null,
+        developments: [
+          { name: "Jardim Beta", total: 1 },
+          { name: "Residencial Alfa", total: 7 },
+        ],
+        development: null,
+        scope: "approved",
+        scope_counts: { approved: 7, open: 1 },
+        verdict: "findings",
+        verdict_counts: {
+          all: 7,
+          findings: 3,
+          clear: 1,
+          unknown: 1,
+          unaudited: 2,
+        },
+        finding_counts: [
+          {
+            key: "second_address:blank",
+            label: "Endereço secundário em branco",
+            group: "registration",
+            count: 2,
+          },
+          {
+            key: "blank_field:mother_name",
+            label: "Nome da mãe em branco",
+            group: "registration",
+            count: 2,
+          },
+        ],
+        reviewers: [
+          {
+            reviewer: "Atendente Bia",
+            total: 3,
+            findings: 2,
+            clear: 0,
+            unknown: 1,
+            unaudited: 0,
+          },
+          {
+            reviewer: "Atendente Ana",
+            total: 3,
+            findings: 1,
+            clear: 1,
+            unknown: 0,
+            unaudited: 1,
+          },
+          {
+            reviewer: null,
+            total: 1,
+            findings: 0,
+            clear: 0,
+            unknown: 0,
+            unaudited: 1,
+          },
+        ],
+        contracts: [
+          {
+            source_code: 1,
+            city: "Cidade Alfa",
+            development: "Residencial Alfa",
+            identifier: "QD 01 LT 02",
+            block: "01",
+            lot: "02",
+            broker: "Corretor Um",
+            reviewer: "Atendente Ana",
+            status: "approved",
+            sent_at: "2026-12-01T13:00:00.000Z",
+            verdict: "findings",
+            findings: [BLANK_MOTHER, NO_SECOND_ADDRESS],
+            facts: { person: "found" },
+            audited_at: "2026-12-01T17:00:00.000Z",
+            error: null,
+            checked_at: "2026-12-01T17:00:00.000Z",
+          },
+          expect.objectContaining({
+            source_code: 3,
+            status: "approved_with_pending",
+            findings: [NO_SECOND_ADDRESS, MAYBE_NO_IDENTITY],
+          }),
+          expect.objectContaining({ source_code: 21, city: "Cidade Beta" }),
+        ],
+      });
+    });
+
+    test("Never shows the client's name", async () => {
+      const response = await get("?verdict=all");
+
+      expect(await response.text()).not.toContain("Cliente Secreto");
+    });
+
+    test("With every verdict, by block and lot", async () => {
+      const responseBody = await (await get("?verdict=all")).json();
+
+      expect(codesOf(responseBody)).toEqual([2, 1, 3, 4, 5, 6, 21]);
+      expect(
+        Object.fromEntries(
+          responseBody.contracts.map((contract) => [
+            contract.source_code,
+            contract.verdict,
+          ]),
+        ),
+      ).toEqual({
+        1: "findings",
+        2: "clear",
+        3: "findings",
+        4: "unknown",
+        5: "unaudited",
+        6: "unaudited",
+        21: "findings",
+      });
+      expect(responseBody.contracts[4]).toMatchObject({
+        source_code: 5,
+        findings: [],
+        facts: null,
+        audited_at: null,
+        error: null,
+        checked_at: null,
+      });
+      expect(responseBody.contracts[5]).toMatchObject({
+        source_code: 6,
+        findings: [],
+        audited_at: null,
+        error: REFUSED,
+        checked_at: "2026-12-01T17:00:00.000Z",
+      });
+    });
+
+    test("With one verdict", async () => {
+      expect(codesOf(await (await get("?verdict=unknown")).json())).toEqual([
+        4,
+      ]);
+      expect(codesOf(await (await get("?verdict=unaudited")).json())).toEqual([
+        5, 6,
+      ]);
+    });
+
+    test("With the contracts still on their way", async () => {
+      const responseBody = await (await get("?scope=open")).json();
+
+      expect(responseBody).toMatchObject({
+        scope: "open",
+        verdict_counts: {
+          all: 1,
+          findings: 1,
+          clear: 0,
+          unknown: 0,
+          unaudited: 0,
+        },
+        finding_counts: [
+          {
+            key: "reference_contacts",
+            label: "Menos de 2 contatos de referência",
+            group: "registration",
+            count: 1,
+          },
+        ],
+      });
+      expect(codesOf(responseBody)).toEqual([7]);
+    });
+
+    test("With one city and development", async () => {
+      const responseBody = await (
+        await get("?city=Cidade+Beta&development=Jardim+Beta&verdict=all")
+      ).json();
+
+      expect(responseBody).toMatchObject({
+        city: "Cidade Beta",
+        development: "Jardim Beta",
+        developments: [{ name: "Jardim Beta", total: 1 }],
+        scope_counts: { approved: 1, open: 0 },
+        verdict_counts: { all: 1, findings: 1 },
+        reviewers: [{ reviewer: "Atendente Bia", total: 1, findings: 1 }],
+      });
+      expect(codesOf(responseBody)).toEqual([21]);
+    });
+
+    test("With a group that does not exist", async () => {
+      const response = await get("?scope=tudo");
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        name: "ValidationError",
+        message: 'Grupo desconhecido: use "approved", "open".',
+        action: "Confira os dados enviados e tente de novo.",
+        status_code: 400,
+      });
+    });
+
+    test("With a verdict that does not exist", async () => {
+      const response = await get("?verdict=talvez");
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        name: "ValidationError",
+        message:
+          'Resultado desconhecido: use "all", "findings", "clear", "unknown", "unaudited".',
+      });
+    });
+  });
+
+  describe("Administrator limited to some cities", () => {
+    test("Gets the contracts and the counts of its cities only", async () => {
+      const { cookie } = await orchestrator.createAuthenticatedUser({
+        features: authorization.features.privileged,
+        cities: ["20"],
+      });
+
+      const responseBody = await (
+        await get("?verdict=all", { headers: { cookie } })
+      ).json();
+
+      expect(responseBody).toMatchObject({
+        cities: [{ name: "Cidade Beta", total: 1 }],
+        developments: [{ name: "Jardim Beta", total: 1 }],
+        scope_counts: { approved: 1, open: 0 },
+        verdict_counts: { all: 1, findings: 1, clear: 0 },
+        finding_counts: [
+          {
+            key: "blank_field:mother_name",
+            label: "Nome da mãe em branco",
+            group: "registration",
+            count: 1,
+          },
+        ],
+        reviewers: [{ reviewer: "Atendente Bia", total: 1 }],
+      });
+      expect(codesOf(responseBody)).toEqual([21]);
+    });
+
+    test("Seeing no city, gets nothing", async () => {
+      const { cookie } = await orchestrator.createAuthenticatedUser({
+        features: authorization.features.privileged,
+        cities: [],
+      });
+
+      const responseBody = await (
+        await get("?verdict=all", { headers: { cookie } })
+      ).json();
+
+      expect(responseBody).toMatchObject({
+        cities: [],
+        developments: [],
+        verdict_counts: { all: 0 },
+        finding_counts: [],
+        reviewers: [],
+        contracts: [],
+      });
+    });
+  });
+});

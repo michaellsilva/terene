@@ -1,0 +1,262 @@
+import database from "#infra/database.js";
+import authorization from "#models/authorization.js";
+import orchestrator from "#tests/orchestrator.js";
+import seed from "#tests/seed.js";
+
+beforeAll(async () => {
+  await orchestrator.waitForAllServices();
+  await orchestrator.clearDatabase();
+  await orchestrator.runPendingMigrations();
+});
+
+async function getPage(path, options) {
+  const response = await fetch(
+    `http://localhost:3000${path}`,
+    options ?? (await orchestrator.asAdministrator()),
+  );
+  expect(response.status).toBe(200);
+  return response.text();
+}
+
+// The text a person reads, without tags and the markers React leaves between pieces of text
+function textOf(html) {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/g, " ")
+    .replace(/<!-- -->/g, "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
+}
+
+describe("GET /auditoria", () => {
+  describe("Anonymous user", () => {
+    test("Goes to the login, and back here after it", async () => {
+      const response = await fetch(
+        "http://localhost:3000/auditoria?grupo=open",
+        { redirect: "manual" },
+      );
+
+      expect(response.status).toBe(307);
+      expect(response.headers.get("location")).toBe(
+        "/login?next=%2Fauditoria%3Fgrupo%3Dopen",
+      );
+    });
+  });
+
+  describe("User who may search but is not an administrator", () => {
+    test("Sees that the account may not open the screen", async () => {
+      const html = await getPage("/auditoria", await orchestrator.asOperator());
+
+      expect(html).toContain(
+        "Sua conta não tem permissão para ver esta tela. Peça a um administrador.",
+      );
+      expect(html).not.toContain("Auditar cadastros");
+    });
+  });
+
+  describe("Administrator", () => {
+    test("With no finished reading", async () => {
+      const text = textOf(await getPage("/auditoria"));
+
+      expect(text).toContain("Auditoria dos cadastros");
+      expect(text).toContain("Nenhuma leitura concluída ainda.");
+      expect(text).not.toContain("Auditar cadastros");
+    });
+
+    describe("With audited contracts", () => {
+      beforeAll(async () => {
+        const readingId = await seed.insertDoneReading({
+          at: "2026-12-04T18:00:00Z",
+        });
+        await seed.insertContracts(readingId, [
+          [
+            1,
+            "Residencial Alfa",
+            "QD 01 LT 02",
+            "Corretor Um",
+            "Atendente Ana",
+            "approved",
+            null,
+            null,
+            {
+              verdict: "findings",
+              findings: [
+                {
+                  kind: "blank_field",
+                  id: "mother_name",
+                  label: "Nome da mãe",
+                },
+                { kind: "second_address", state: "blank" },
+                { kind: "reference_contacts", count: 1, minimum: 2 },
+                {
+                  kind: "missing_attachment",
+                  id: "birth_certificate",
+                  label: "Certidão de nascimento",
+                  certain: true,
+                },
+                {
+                  kind: "missing_attachment",
+                  id: "identity",
+                  label: "Documento de identidade",
+                  certain: false,
+                },
+              ],
+            },
+          ],
+          [
+            2,
+            "Residencial Alfa",
+            "QD 01 LT 01",
+            "Corretor Um",
+            "Atendente Ana",
+            "approved",
+            null,
+            null,
+            { verdict: "clear" },
+          ],
+          [
+            3,
+            "Residencial Alfa",
+            "QD 02 LT 01",
+            "Corretor Dois",
+            "Atendente Bia",
+            "approved",
+            null,
+            null,
+            { verdict: "unknown", facts: { person: "not_found" } },
+          ],
+          [
+            4,
+            "Residencial Alfa",
+            "QD 02 LT 02",
+            "Corretor Dois",
+            null,
+            "approved",
+          ],
+          [
+            5,
+            "Residencial Alfa",
+            "QD 03 LT 01",
+            "Corretor Dois",
+            "Atendente Bia",
+            "pending",
+            null,
+            null,
+            {
+              verdict: "findings",
+              findings: [{ kind: "spouse_missing" }],
+            },
+          ],
+        ]);
+        await database.query(`
+          INSERT INTO audit_runs (
+            status, target_count, waiting_count, audited_count, created_at, started_at, finished_at
+          )
+          VALUES ('done', 4, 0, 4, '2026-12-05T06:00:00Z', '2026-12-05T06:00:00Z', '2026-12-05T06:10:00Z');
+        `);
+      });
+
+      test("Shows the approved contracts with findings, what is missing and who reviewed them", async () => {
+        const html = await getPage("/auditoria");
+        const text = textOf(html);
+
+        expect(text).toContain(
+          "Todas as cidades · 1 de 4 aprovados com achados · auditoria de 05/12 às 03h10",
+        );
+        expect(text).toContain("Auditar cadastros");
+        // The cards
+        expect(text).toContain("Com achados 1 33,3% dos 3 auditados");
+        expect(text).toContain("Sem achados 1 33,3% dos 3 auditados");
+        expect(text).toContain("Ainda não auditado 1 de 4 contratos");
+        // What is missing, without the document that may be under another type
+        expect(text).toContain(
+          "Falta anexar: certidão de nascimento Documento não anexado 1",
+        );
+        expect(text).toContain("Nome da mãe em branco Cadastro incompleto 1");
+        expect(text).not.toContain(
+          "Conferir nos anexos: documento de identidade Documento",
+        );
+        // By attendant, without who has no audited contract yet
+        expect(text).toContain(
+          "Parte com achados Atendente Ana 1 2 50,0% Atendente Bia 0 1 0,0% Com achados 1 contrato",
+        );
+        // The contract and its findings
+        expect(text).toContain("Com achados 1 contrato");
+        expect(text).toContain(
+          "QD 01 LT 02 Corretor Um Atendente Ana Nome da mãe em branco Endereço secundário em branco 1 contato de referência (mínimo 2) Falta anexar: certidão de nascimento Conferir nos anexos: documento de identidade",
+        );
+        expect(text).not.toContain("QD 01 LT 01");
+        expect(html).not.toContain("Cliente Secreto");
+      });
+
+      test("Shows why the audit could not tell", async () => {
+        const text = textOf(await getPage("/auditoria?resultado=unknown"));
+
+        expect(text).toContain(
+          "QD 02 LT 01 Corretor Dois Atendente Bia Cliente não encontrado no cadastro pelo nome do contrato",
+        );
+      });
+
+      test("Shows the contracts still on their way, with the status of each", async () => {
+        const text = textOf(await getPage("/auditoria?grupo=open"));
+
+        expect(text).toContain("1 de 1 em andamento com achados");
+        expect(text).toContain(
+          "QD 03 LT 01 Corretor Dois Atendente Bia Com pendência Cônjuge não vinculado ao cadastro",
+        );
+      });
+
+      test("Goes back to the page without filters when a filter does not exist", async () => {
+        const response = await fetch(
+          "http://localhost:3000/auditoria?resultado=talvez",
+          await orchestrator.asAdministrator({ redirect: "manual" }),
+        );
+
+        expect(response.status).toBe(307);
+        expect(response.headers.get("location")).toBe("/auditoria");
+      });
+
+      test("Says when the last run stopped before the end", async () => {
+        await database.query({
+          text: "INSERT INTO audit_runs (status, error, created_at, finished_at) VALUES ('failed', $1, now(), now());",
+          values: [
+            JSON.stringify({
+              name: "SourceError",
+              message: "O sistema de origem recusou o login do robô.",
+              action: "Confira SOURCE_LOGIN e SOURCE_PASSWORD no .env.local.",
+            }),
+          ],
+        });
+
+        const text = textOf(await getPage("/auditoria"));
+
+        expect(text).toContain(
+          "A última auditoria parou antes do fim. O sistema de origem recusou o login do robô. Confira SOURCE_LOGIN e SOURCE_PASSWORD no .env.local.",
+        );
+        // The time is still the one of the last run that finished
+        expect(text).toContain("auditoria de 05/12 às 03h10");
+      });
+
+      test("Is linked from the home page, for administrators only", async () => {
+        expect(await getPage("/")).toContain('href="/auditoria"');
+        expect(
+          await getPage("/", await orchestrator.asOperator()),
+        ).not.toContain('href="/auditoria"');
+      });
+    });
+  });
+
+  describe("Administrator who sees no city", () => {
+    test("Is told to ask for the cities", async () => {
+      const { cookie } = await orchestrator.createAuthenticatedUser({
+        features: authorization.features.privileged,
+        cities: [],
+      });
+
+      const html = await getPage("/auditoria", { headers: { cookie } });
+
+      expect(html).toContain("Sua conta ainda não vê nenhuma cidade.");
+      expect(html).not.toContain("Auditar cadastros");
+      expect(html).not.toContain("Residencial Alfa");
+    });
+  });
+});

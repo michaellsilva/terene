@@ -186,6 +186,11 @@ function HomeContent({ user, summary, pendingSignatures, databaseError }) {
                 <Link href={reportHref("/assinaturas", city)}>
                   Aprovados sem assinatura
                 </Link>
+                {authorization.can(user, "read:audit") && (
+                  <Link href={reportHref("/auditoria", city)}>
+                    Auditoria dos cadastros
+                  </Link>
+                )}
               </nav>
             )}
           </div>

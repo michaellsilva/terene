@@ -9,10 +9,11 @@ import { ServiceError, SourceError } from "#infra/errors.js";
 // Read-only client for the external system that holds the contracts. This repository is public, so the
 // address and the account come from the environment (.env.local on the developer's machine) and the
 // details of the queries (paths, parameters and field names) come from a profile file outside git.
-// The client knows five calls, sign in, the contract list, the list of signature requests, the detail of
-// one request and the chat history of one contract, and refuses any other path. Both lists can also be
-// searched by a contract's code, to read that one again on its own. Both lists are read city by city,
-// for the cities of SOURCE_CITIES.
+// The client knows a closed list of calls: sign in, the contract list, the list of signature requests,
+// the detail of one request, the chat history of one contract and, for the audit, the registration of a
+// contract's client (the search for the person, the registration and the list of attachments). It
+// refuses any other path. Both lists can also be searched by a contract's code, to read that one again
+// on its own. Both lists are read city by city, for the cities of SOURCE_CITIES.
 
 const REQUEST_TIMEOUT_MS = 60_000;
 const NETWORK_ATTEMPTS = 3;
@@ -41,6 +42,37 @@ const CITY_ENTRY = /^([\w-]+)(?::([\w-]+(?:\+[\w-]+)*))?$/;
 const LAUNCH_ENTRY = /^([\w-]+):(\d{4}-\d{2}-\d{2})$/;
 
 const fieldPath = z.string().min(1);
+// A field of the registration that cannot be blank, with the name the screen gives it. A value in
+// blankValues ("0" for a code that means "none") counts as blank too.
+const markedField = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  field: z.string().min(1),
+  blankValues: z.array(z.string()).default([]),
+});
+const MARITAL_STATUSES = [
+  "single",
+  "married",
+  "stable_union",
+  "divorced",
+  "separated",
+  "widowed",
+];
+const COUPLE_STATUSES = new Set(["married", "stable_union"]);
+const ATTACHMENT_KINDS = [
+  "identity",
+  "tax_id",
+  "address_proof",
+  "birth_certificate",
+  "marriage_certificate",
+  "annotation",
+  "spouse_identity",
+  "company",
+  "other",
+];
+// A registration has a handful of linked people; more than this is not a couple's
+const MAX_SPOUSES = 2;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const bodyFormat = z.enum(["form", "json"]).default("form");
 const selector = z.string().min(1);
 const pattern = z
@@ -204,6 +236,99 @@ const profileSchema = z.object({
       }),
     })
     .optional(),
+  // The registration of the client of a contract, for the audit. The person is found by the client's
+  // name ("{name}") among the clients of the contract's seller ("{seller}"), then among everyone's, and
+  // read by the document the search gives ("{document}"), which never leaves this file. Of the
+  // registration only marks leave: which required field is blank, how many reference contacts there are,
+  // which document is not attached. No value of any field leaves.
+  registration: z
+    .object({
+      search: z.object({
+        path: z.string().startsWith("/"),
+        query: z.record(z.string(), z.string()),
+        items: fieldPath,
+        fields: z.object({ name: fieldPath, document: fieldPath }),
+      }),
+      detail: z.object({
+        path: z.string().startsWith("/"),
+        body: z.record(z.string(), z.unknown()),
+        bodyFormat,
+        // Where the person is in the answer: the answer itself when left out
+        root: fieldPath.optional(),
+        // The field that tells a company from a person, and its values for a company. A company's
+        // registration is not audited.
+        company: z
+          .object({ field: fieldPath, values: z.array(z.string()).min(1) })
+          .optional(),
+        required: z.array(markedField).min(1),
+        maritalStatus: z
+          .object({
+            field: fieldPath,
+            // The value, in capitals and without accents, to the app's status; the first match wins
+            statuses: z
+              .array(z.object({ status: z.enum(MARITAL_STATUSES), pattern }))
+              .min(1),
+            // What cannot be blank when the person is married or in a stable union
+            coupleRequired: z.array(markedField).default([]),
+          })
+          .optional(),
+        // The second address: blank, incomplete, or a copy of the first when every pair of sameAs
+        // (second, first) has the same value
+        secondAddress: z
+          .object({
+            fields: z.array(fieldPath).min(1),
+            sameAs: z.array(z.tuple([fieldPath, fieldPath])).default([]),
+          })
+          .optional(),
+        // The phones: the ones of a reference type are reference contacts, and so are the others but
+        // one, the client's own
+        phones: z
+          .object({
+            items: fieldPath,
+            type: fieldPath,
+            referenceTypes: z.array(z.string()).min(1),
+            minimumReferences: z.number().int().positive(),
+          })
+          .optional(),
+        email: fieldPath.optional(),
+        // The people linked to the registration. A spouse has a registration of their own, read too.
+        linked: z
+          .object({
+            items: fieldPath,
+            document: fieldPath,
+            kind: fieldPath,
+            spouseKinds: z.array(z.string()).min(1),
+            spouseRequired: z.array(markedField).default([]),
+          })
+          .optional(),
+      }),
+      attachments: z.object({
+        path: z.string().startsWith("/"),
+        body: z.record(z.string(), z.unknown()),
+        bodyFormat,
+        root: fieldPath.optional(),
+        type: fieldPath,
+        // The system's attachment type to the app's kind; a type left out is "other"
+        kinds: z.record(z.string(), z.enum(ATTACHMENT_KINDS)),
+        // What has to be attached: one attachment of any of the kinds, for the marital statuses of
+        // "when" (everyone when left out). "inSpouse" are the kinds that also count when they are in
+        // the spouse's own registration. People pick any type for any document, so a document is
+        // only certainly missing when the person has no attachment to spare: each one is the
+        // document of another of these rules.
+        required: z
+          .array(
+            z.object({
+              id: z.string().min(1),
+              label: z.string().min(1),
+              anyOf: z.array(z.enum(ATTACHMENT_KINDS)).min(1),
+              when: z.array(z.enum(MARITAL_STATUSES)).optional(),
+              inSpouse: z.array(z.enum(ATTACHMENT_KINDS)).default([]),
+            }),
+          )
+          .default([]),
+      }),
+    })
+    .optional(),
 });
 
 const pageSchema = z.object({
@@ -227,6 +352,17 @@ const chatSchema = z.array(
     sentAt: z.string().min(1),
     text: z.string().nullable(),
     data: z.unknown(),
+  }),
+);
+
+// Of the search for a person only the name, to compare, and the document, to read the registration with
+const peopleSchema = z.array(
+  z.object({
+    name: z.string().nullable(),
+    document: z
+      .union([z.string(), z.number()])
+      .nullable()
+      .transform((document) => (document === null ? null : String(document))),
   }),
 );
 
@@ -393,17 +529,22 @@ async function connect() {
       profile.signatureList?.path,
       profile.signatureDetail?.path,
       profile.chatHistory?.path,
+      profile.registration?.search.path,
+      profile.registration?.detail.path,
+      profile.registration?.attachments.path,
     ].filter(Boolean),
   );
   // Two calls that find the session gone at the same time sign in once
   let renewing = null;
+  // The pause between two calls about the same client
+  const pauseMs = readPause();
 
   async function call(path, { method = "POST", query, headers, body }) {
     if (!allowedPaths.has(path)) {
       throw new SourceError({
         message: "Consulta fora da lista permitida.",
         action:
-          "O Terene só lê a lista de contratos, o andamento das assinaturas e o chat dos contratos.",
+          "O Terene só lê a lista de contratos, o andamento das assinaturas, o chat dos contratos e o cadastro dos clientes.",
       });
     }
 
@@ -1062,20 +1203,383 @@ async function connect() {
     );
   }
 
+  function registrationSettings() {
+    if (!profile.registration) {
+      throw new SourceError({
+        message:
+          "O perfil do sistema de origem não tem as consultas do cadastro do cliente.",
+        action:
+          "Acrescente registration ao perfil apontado por SOURCE_PROFILE.",
+      });
+    }
+
+    return profile.registration;
+  }
+
+  // The answer of one of the registration's queries as JSON. A page instead of data is the sign-in page
+  // of an expired session: it signs in again, once.
+  async function fetchRegistration(path, request, what) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const answer = await call(path, request);
+
+      if (!SESSION_STATUSES.includes(answer.status)) {
+        if (answer.status !== 200) {
+          throw new SourceError({
+            message: `O sistema de origem recusou a consulta ${what} (HTTP ${answer.status}).`,
+          });
+        }
+
+        try {
+          return JSON.parse(answer.text);
+        } catch {
+          // falls through to sign in again
+        }
+      }
+
+      if (attempt === 1) {
+        await renewSession();
+      }
+    }
+
+    throw new SourceError({
+      message: "O sistema de origem não manteve a sessão do robô.",
+    });
+  }
+
+  // The documents of the people with exactly this name, among the seller's clients or, with no seller,
+  // among everyone's
+  async function searchPeople(name, seller) {
+    const { search } = registrationSettings();
+    const body = await fetchRegistration(
+      search.path,
+      {
+        method: "GET",
+        query: fillTemplate(search.query, { name, seller }),
+      },
+      "da busca do cliente",
+    );
+    const items = get(body, search.items);
+    const parsed = peopleSchema.safeParse(
+      Array.isArray(items)
+        ? items.map((item) => ({
+            name: get(item, search.fields.name) ?? null,
+            document: get(item, search.fields.document) ?? null,
+          }))
+        : items,
+    );
+
+    if (!parsed.success) {
+      throw unexpectedFormat(parsed.error);
+    }
+
+    const wanted = labelKey(name);
+
+    return new Set(
+      parsed.data
+        .filter((person) => person.document && labelKey(person.name) === wanted)
+        .map((person) => person.document),
+    );
+  }
+
+  // One person's registration and the kinds of what is attached to it
+  async function readPerson(document) {
+    const { detail, attachments } = registrationSettings();
+    const body = await fetchRegistration(
+      detail.path,
+      encodeBody(detail.bodyFormat, fillTemplate(detail.body, { document })),
+      "do cadastro do cliente",
+    );
+    const record = detail.root ? get(body, detail.root) : body;
+
+    if (!record || typeof record !== "object" || Array.isArray(record)) {
+      throw unexpectedFields(["registration.detail.root"]);
+    }
+
+    await sleep(pauseMs);
+    const filesBody = await fetchRegistration(
+      attachments.path,
+      encodeBody(
+        attachments.bodyFormat,
+        fillTemplate(attachments.body, { document }),
+      ),
+      "dos anexos do cliente",
+    );
+    const files = attachments.root
+      ? get(filesBody, attachments.root)
+      : filesBody;
+
+    if (!Array.isArray(files)) {
+      throw unexpectedFields(["registration.attachments.root"]);
+    }
+
+    return {
+      record,
+      kinds: files.map(
+        (file) =>
+          attachments.kinds[String(get(file, attachments.type))] ?? "other",
+      ),
+    };
+  }
+
+  // The registration of the client of one contract, as marks: { person: "not_found" } when nobody has
+  // the client's name, { person: "ambiguous" } when two people do, or what registrationMarks tells of
+  // the person. The seller's clients come first; without one there, everyone's.
+  async function readRegistration({ clientName, seller }) {
+    const settings = registrationSettings();
+    const bySeller = Object.values(settings.search.query).includes("{seller}");
+    const sellers = bySeller && seller ? [seller, ""] : [""];
+    let document = null;
+    let outsideSeller = false;
+
+    for (const [index, from] of sellers.entries()) {
+      if (index > 0) {
+        await sleep(pauseMs);
+      }
+
+      const documents = await searchPeople(clientName, from);
+
+      if (documents.size > 1) {
+        return { person: "ambiguous" };
+      }
+
+      if (documents.size === 1) {
+        [document] = documents;
+        outsideSeller = index > 0;
+        break;
+      }
+    }
+
+    if (document === null) {
+      return { person: "not_found" };
+    }
+
+    await sleep(pauseMs);
+    const holder = await readPerson(document);
+    const spouses = [];
+
+    for (const spouseDocument of spouseDocuments(holder.record, settings)) {
+      await sleep(pauseMs);
+      spouses.push(await readPerson(spouseDocument));
+    }
+
+    return {
+      person: "found",
+      outsideSeller,
+      ...registrationMarks(settings, holder, spouses),
+    };
+  }
+
   await signIn();
 
   return {
     cities,
     timeZone: profile.timeZone,
-    pauseMs: readPause(),
+    pauseMs,
     readsChat: Boolean(profile.chatHistory),
+    readsRegistration: Boolean(profile.registration),
+    // Changes when the profile changes what the registration has to have: the audit starts over
+    registrationVersion: profile.registration
+      ? createHash("sha256")
+          .update(JSON.stringify(profile.registration))
+          .digest("hex")
+          .slice(0, 8)
+      : null,
     readContracts,
     findContract,
     readSignatureRequests,
     findSignatureRequests,
     readSignatureDetail,
     readChat,
+    readRegistration,
   };
+}
+
+// The documents of the spouses linked to a registration, to read theirs
+function spouseDocuments(record, { detail }) {
+  if (!detail.linked) {
+    return [];
+  }
+
+  const linked = get(record, detail.linked.items);
+
+  if (linked === undefined) {
+    throw unexpectedFields([detail.linked.items]);
+  }
+
+  return (Array.isArray(linked) ? linked : [])
+    .filter((person) =>
+      detail.linked.spouseKinds.includes(
+        String(get(person, detail.linked.kind)),
+      ),
+    )
+    .map((person) => get(person, detail.linked.document))
+    .filter((document) => !isBlank(document))
+    .map(String)
+    .slice(0, MAX_SPOUSES);
+}
+
+// What the audit needs of a registration, and nothing else: no value of any field, only whether it is
+// filled in, how many there are of something, and which document is not attached. A field the profile
+// names and the answer does not have at all means the system changed, and stops the reading: every
+// client would look incomplete otherwise.
+function registrationMarks({ detail, attachments }, holder, spouses) {
+  const { record, kinds } = holder;
+  const blankOf = (fields, from) =>
+    fields
+      .filter(({ field, blankValues }) => {
+        const value = requireField(from, field);
+        return isBlank(value) || blankValues.includes(String(value));
+      })
+      .map(({ id, label }) => ({ id, label }));
+
+  const company =
+    detail.company !== undefined &&
+    detail.company.values.includes(
+      String(requireField(record, detail.company.field)),
+    );
+
+  if (company) {
+    return { company: true };
+  }
+
+  const status = maritalStatusOf(record, detail.maritalStatus);
+  const couple = COUPLE_STATUSES.has(status);
+  const marks = {
+    company: false,
+    blank: blankOf(detail.required, record),
+    couple,
+    coupleBlank: couple
+      ? blankOf(detail.maritalStatus.coupleRequired, record)
+      : [],
+    spouse: null,
+    secondAddress: null,
+    phones: null,
+    referenceContacts: null,
+    minimumReferences: null,
+    invalidEmail: false,
+    attachments: kinds.length,
+    missingAttachments: [],
+  };
+
+  if (couple && detail.linked) {
+    marks.spouse = {
+      linked: spouses.length > 0,
+      blank: uniqueById(
+        spouses.flatMap((spouse) =>
+          blankOf(detail.linked.spouseRequired, spouse.record),
+        ),
+      ),
+    };
+  }
+
+  if (detail.secondAddress) {
+    const { fields, sameAs } = detail.secondAddress;
+    const filled = fields.filter(
+      (field) => !isBlank(requireField(record, field)),
+    ).length;
+
+    if (filled === 0) {
+      marks.secondAddress = "blank";
+    } else if (filled < fields.length) {
+      marks.secondAddress = "partial";
+    } else {
+      marks.secondAddress =
+        sameAs.length > 0 &&
+        sameAs.every(
+          ([second, first]) =>
+            labelKey(requireField(record, second)) ===
+            labelKey(requireField(record, first)),
+        )
+          ? "same"
+          : "complete";
+    }
+  }
+
+  if (detail.phones) {
+    const phones = requireField(record, detail.phones.items);
+    const list = Array.isArray(phones) ? phones : [];
+    const references = list.filter((phone) =>
+      detail.phones.referenceTypes.includes(
+        String(get(phone, detail.phones.type)),
+      ),
+    ).length;
+
+    marks.phones = list.length;
+    marks.referenceContacts =
+      references + Math.max(0, list.length - references - 1);
+    marks.minimumReferences = detail.phones.minimumReferences;
+  }
+
+  if (detail.email) {
+    const email = requireField(record, detail.email);
+    marks.invalidEmail = !isBlank(email) && !EMAIL.test(String(email).trim());
+  }
+
+  const spouseKinds = spouses.flatMap((spouse) => spouse.kinds);
+  const asked = attachments.required.filter(
+    ({ when }) => when === undefined || when.includes(status),
+  );
+  const attached = asked.filter(({ anyOf }) =>
+    kinds.some((kind) => anyOf.includes(kind)),
+  );
+  // An attachment to spare may be the missing document under the wrong type: a second one of a
+  // kind, or one of a kind nothing asks for
+  const spare = kinds.length > attached.length;
+
+  marks.missingAttachments = asked
+    .filter(
+      (rule) =>
+        !attached.includes(rule) &&
+        !spouseKinds.some((kind) => rule.inSpouse.includes(kind)),
+    )
+    .map(({ id, label }) => ({ id, label, certain: !spare }));
+
+  return marks;
+}
+
+// The person's marital status in the app's words: null when blank or when the profile does not read
+// it, "unknown" when no pattern of the profile matches
+function maritalStatusOf(record, settings) {
+  if (!settings) {
+    return null;
+  }
+
+  const value = requireField(record, settings.field);
+
+  if (isBlank(value)) {
+    return null;
+  }
+
+  const key = labelKey(value);
+
+  return (
+    settings.statuses.find(({ pattern: source }) =>
+      new RegExp(source).test(key),
+    )?.status ?? "unknown"
+  );
+}
+
+function requireField(record, field) {
+  const value = get(record, field);
+
+  if (value === undefined) {
+    throw unexpectedFields([field]);
+  }
+
+  return value;
+}
+
+function isBlank(value) {
+  return (
+    value === null ||
+    value === undefined ||
+    (typeof value === "string" && value.trim() === "") ||
+    (Array.isArray(value) && value.length === 0)
+  );
+}
+
+function uniqueById(items) {
+  return [...new Map(items.map((item) => [item.id, item])).values()];
 }
 
 // "Missing:" then "1 - Proof of address;" lines, as the automatic reviewer writes its state. Null when
@@ -1288,6 +1792,15 @@ function unexpectedFormat(error) {
 
   return new SourceError({
     cause: error,
+    message: `O sistema de origem respondeu num formato inesperado (campos: ${fields.join(", ")}).`,
+    action:
+      "As consultas podem ter mudado: confira o perfil apontado por SOURCE_PROFILE.",
+  });
+}
+
+// The same error for a field the answer does not have: only the field's name goes in it
+function unexpectedFields(fields) {
+  return new SourceError({
     message: `O sistema de origem respondeu num formato inesperado (campos: ${fields.join(", ")}).`,
     action:
       "As consultas podem ter mudado: confira o perfil apontado por SOURCE_PROFILE.",

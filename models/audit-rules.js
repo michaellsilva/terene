@@ -1,0 +1,249 @@
+// What the audit says of one contract, from the marks the source client gives about the registration of
+// its client (infra/source.js, readRegistration): the findings, and a verdict. The audit only reads and
+// only tells: it never approves a contract and never writes to the external system. What has to be
+// filled in and attached is in the source profile, outside the code; here are the words for each
+// finding. No database, so the screens use it too.
+
+// Goes up when a rule here changes: the contracts are audited again with the new rules
+const VERSION = 1;
+
+// The color is decoration next to the text, which always says the verdict in words
+const VERDICTS = [
+  {
+    id: "findings",
+    label: "Com achados",
+    short: "Com achados",
+    color: "#c47913",
+  },
+  {
+    id: "clear",
+    label: "Sem achados",
+    short: "Sem achados",
+    color: "#0b4a38",
+  },
+  {
+    id: "unknown",
+    label: "Não deu para dizer",
+    short: "Sem resposta",
+    color: "#9ba6a2",
+  },
+  {
+    id: "unaudited",
+    label: "Ainda não auditado",
+    short: "Não auditado",
+    color: "#d5dad8",
+  },
+];
+
+// The screen splits the contracts in two: the approved ones, where a finding means the review let
+// something through, and the ones still on their way
+const SCOPES = [
+  {
+    id: "approved",
+    label: "Aprovados",
+    statuses: ["approved", "approved_with_pending"],
+  },
+  {
+    id: "open",
+    label: "Em andamento",
+    statuses: [
+      "awaiting",
+      "in_review",
+      "pending",
+      "corrected",
+      "reviewed_awaiting_broker",
+      "approved_by_broker",
+    ],
+  },
+];
+
+const GROUPS = [
+  { id: "registration", label: "Cadastro incompleto" },
+  { id: "attachment", label: "Documento não anexado" },
+];
+
+// Why the audit could not tell, when it found nothing
+const UNKNOWN_REASONS = {
+  not_found: "Cliente não encontrado no cadastro pelo nome do contrato",
+  ambiguous: "Mais de um cliente com o mesmo nome",
+  company: "Cliente pessoa jurídica: o cadastro não é auditado",
+};
+
+const verdictById = new Map(VERDICTS.map((verdict) => [verdict.id, verdict]));
+
+// registration: what readRegistration answered. Gives { verdict, findings, facts }: the facts are the
+// counts worth keeping next to the verdict, never a value of the registration.
+function evaluate(registration) {
+  const facts = { person: registration.person };
+
+  if (registration.person !== "found") {
+    return { verdict: "unknown", findings: [], facts };
+  }
+
+  if (registration.company) {
+    return {
+      verdict: "unknown",
+      findings: [],
+      facts: { person: "company" },
+    };
+  }
+
+  const findings = [
+    ...registration.blank.map(({ id, label }) => ({
+      kind: "blank_field",
+      id,
+      label,
+    })),
+    ...registration.coupleBlank.map(({ id, label }) => ({
+      kind: "blank_field",
+      id,
+      label,
+    })),
+  ];
+
+  if (registration.invalidEmail) {
+    findings.push({ kind: "invalid_email" });
+  }
+
+  if (registration.spouse && !registration.spouse.linked) {
+    findings.push({ kind: "spouse_missing" });
+  }
+
+  for (const { id, label } of registration.spouse?.blank ?? []) {
+    findings.push({ kind: "blank_spouse_field", id, label });
+  }
+
+  if (
+    registration.secondAddress !== null &&
+    registration.secondAddress !== "complete"
+  ) {
+    findings.push({
+      kind: "second_address",
+      state: registration.secondAddress,
+    });
+  }
+
+  if (
+    registration.referenceContacts !== null &&
+    registration.referenceContacts < registration.minimumReferences
+  ) {
+    findings.push({
+      kind: "reference_contacts",
+      count: registration.referenceContacts,
+      minimum: registration.minimumReferences,
+    });
+  }
+
+  for (const { id, label, certain } of registration.missingAttachments) {
+    findings.push({ kind: "missing_attachment", id, label, certain });
+  }
+
+  Object.assign(facts, {
+    outside_seller: registration.outsideSeller,
+    attachments: registration.attachments,
+    phones: registration.phones,
+    reference_contacts: registration.referenceContacts,
+  });
+
+  // A document that may be attached under another type is something to look at, not a finding
+  const certain = findings.filter(isCertain);
+
+  return {
+    verdict:
+      certain.length > 0
+        ? "findings"
+        : findings.length > 0
+          ? "unknown"
+          : "clear",
+    findings,
+    facts,
+  };
+}
+
+function isCertain(finding) {
+  return finding.certain !== false;
+}
+
+function groupOf(finding) {
+  return finding.kind === "missing_attachment" ? "attachment" : "registration";
+}
+
+// The same finding in two contracts has the same key, to count by
+function keyOf(finding) {
+  if (finding.kind === "second_address") {
+    return `second_address:${finding.state}`;
+  }
+
+  return finding.id ? `${finding.kind}:${finding.id}` : finding.kind;
+}
+
+// The finding in the words of the screen
+function describe(finding) {
+  switch (finding.kind) {
+    case "blank_field":
+      return `${finding.label} em branco`;
+    case "blank_spouse_field":
+      return `Cônjuge: ${lowerFirst(finding.label)} em branco`;
+    case "invalid_email":
+      return "E-mail fora do formato";
+    case "spouse_missing":
+      return "Cônjuge não vinculado ao cadastro";
+    case "second_address":
+      return {
+        blank: "Endereço secundário em branco",
+        partial: "Endereço secundário incompleto",
+        same: "Endereço secundário igual ao principal",
+      }[finding.state];
+    case "reference_contacts":
+      return describeReferences(finding);
+    case "missing_attachment":
+      return finding.certain === false
+        ? `Conferir nos anexos: ${lowerFirst(finding.label)}`
+        : `Falta anexar: ${lowerFirst(finding.label)}`;
+    default:
+      return "Achado desconhecido";
+  }
+}
+
+// The words to count a finding by: the number of contacts each client has is left out
+function describeKind(finding) {
+  return finding.kind === "reference_contacts"
+    ? `Menos de ${finding.minimum} contatos de referência`
+    : describe(finding);
+}
+
+function describeReferences({ count, minimum }) {
+  if (count === 0) {
+    return `Nenhum contato de referência (mínimo ${minimum})`;
+  }
+
+  return `${count} contato${count === 1 ? "" : "s"} de referência (mínimo ${minimum})`;
+}
+
+// "Nome da mãe" in the middle of a sentence; "CEP" and "E-mail" stay as they are
+function lowerFirst(label) {
+  return /^\p{Lu}\p{Ll}/u.test(label)
+    ? label[0].toLowerCase() + label.slice(1)
+    : label;
+}
+
+const auditRules = {
+  version: VERSION,
+  verdicts: VERDICTS,
+  scopes: SCOPES,
+  defaultScope: "approved",
+  // The page opens on the contracts with something to fix
+  defaultVerdict: "findings",
+  allVerdicts: "all",
+  groups: GROUPS,
+  unknownReasons: UNKNOWN_REASONS,
+  findVerdict: (id) => verdictById.get(id) ?? verdictById.get("unaudited"),
+  evaluate,
+  isCertain,
+  groupOf,
+  keyOf,
+  describe,
+  describeKind,
+};
+
+export default auditRules;

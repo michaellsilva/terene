@@ -37,7 +37,8 @@ const SEARCH_FEATURES = [
   "create:signature_sweep",
 ];
 
-// Given by an administrator with `npm run users:grant`: the database and other people's accounts
+// Given by an administrator with `npm run users:grant`: the database, other people's accounts and the
+// audit of the clients' registrations, which only administrators see while its rules are being tuned
 const PRIVILEGED_FEATURES = [
   "read:migration",
   "create:migration",
@@ -45,6 +46,8 @@ const PRIVILEGED_FEATURES = [
   "update:user:others",
   "read:user:others",
   "update:user:permissions",
+  "read:audit",
+  "create:audit_run",
 ];
 
 const ALL_FEATURES = new Set([
@@ -93,6 +96,12 @@ function canSeeCity(user, cityCode) {
 }
 
 const CHAT_COUNTERS = ["chat_total", "chat_read", "chat_failed"];
+const AUDIT_COUNTERS = [
+  "target_count",
+  "waiting_count",
+  "audited_count",
+  "failed_count",
+];
 const SWEEP_COUNTERS = [
   "contract_count",
   "listed_count",
@@ -230,6 +239,22 @@ function filterOutput(user, feature, output) {
       ...output,
       cities: output.cities && seen,
       ...sumsOverCities(seen, SWEEP_COUNTERS),
+    };
+  }
+
+  // A run of the audit, like a signature sweep: the counters of the user's cities, and only those cities
+  if (feature === "read:audit_run") {
+    if (visibleCities(user) === null) {
+      return output;
+    }
+
+    const seen =
+      output.cities?.filter((city) => canSeeCity(user, city.code)) ?? [];
+
+    return {
+      ...output,
+      cities: output.cities && seen,
+      ...sumsOverCities(seen, AUDIT_COUNTERS),
     };
   }
 

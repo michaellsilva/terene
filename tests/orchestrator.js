@@ -286,6 +286,43 @@ async function waitForSignatureSweep(id) {
   }
 }
 
+// The audit is asked for by an administrator, who is the one who sees it
+async function requestAuditRun() {
+  const response = await fetch(
+    "http://localhost:3000/api/v1/audit-runs",
+    await asAdministrator({ method: "POST" }),
+  );
+
+  if (response.status !== 201) {
+    throw new Error(`Audit run request returned ${response.status}`);
+  }
+
+  return response.json();
+}
+
+// Waits until the worker finishes the audit run, however it ends
+async function waitForAuditRun(id) {
+  return retry(fetchRun, {
+    retries: 120,
+    minTimeout: 250,
+    factor: 1,
+  });
+
+  async function fetchRun() {
+    const response = await fetch(
+      `http://localhost:3000/api/v1/audit-runs/${id}`,
+      await asAdministrator(),
+    );
+    const run = await response.json();
+
+    if (["queued", "running"].includes(run.status)) {
+      throw new Error(`Audit run is still ${run.status}`);
+    }
+
+    return run;
+  }
+}
+
 async function requestContractRefresh(sourceCode) {
   const response = await fetch(
     "http://localhost:3000/api/v1/contract-refreshes",
@@ -404,6 +441,8 @@ const orchestrator = {
   waitForSignatureSweep,
   requestContractRefresh,
   waitForContractRefresh,
+  requestAuditRun,
+  waitForAuditRun,
   stopDatabase,
   startDatabase,
   startWorker,

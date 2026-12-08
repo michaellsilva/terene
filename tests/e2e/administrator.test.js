@@ -20,7 +20,7 @@ test.beforeAll(async () => {
   await orchestrator.clearDatabase();
   await orchestrator.runPendingMigrations();
   // A reading of two cities, so the users page lists them
-  await seed.insertDoneReading({
+  const readingId = await seed.insertDoneReading({
     cities: [seed.CITY, BETA],
     totals: [
       {
@@ -37,6 +37,37 @@ test.beforeAll(async () => {
       },
     ],
   });
+  // Two approved contracts the audit already read: one with something missing in the registration
+  await seed.insertContracts(readingId, [
+    [
+      1,
+      "Residencial Alfa",
+      "QD 01 LT 02",
+      "Corretor Um",
+      "Atendente Ana",
+      "approved",
+      null,
+      null,
+      {
+        verdict: "findings",
+        findings: [
+          { kind: "blank_field", id: "mother_name", label: "Nome da mãe" },
+          { kind: "second_address", state: "blank" },
+        ],
+      },
+    ],
+    [
+      2,
+      "Residencial Alfa",
+      "QD 01 LT 01",
+      "Corretor Um",
+      "Atendente Ana",
+      "approved",
+      null,
+      null,
+      { verdict: "clear" },
+    ],
+  ]);
   await orchestrator.createAuthenticatedUser({
     username: "administradora",
     ...administrator,
@@ -51,7 +82,7 @@ test.beforeAll(async () => {
 });
 
 test.describe("An administrator", () => {
-  test("Gives a new colleague a city, then lets them search", async ({
+  test("Gives a new colleague a city, lets them search and opens the audit", async ({
     page: colleaguePage,
     browser,
   }) => {
@@ -119,12 +150,48 @@ test.describe("An administrator", () => {
       ).toBeVisible();
     });
 
-    await test.step("The colleague may not open the users page", async () => {
+    await test.step("The administrator opens the audit and sees what is missing in a registration", async () => {
+      await adminPage.goto("/");
+      await adminPage
+        .getByRole("link", { name: "Auditoria dos cadastros" })
+        .click();
+
+      await expect(
+        adminPage.getByRole("heading", { name: "Auditoria dos cadastros" }),
+      ).toBeVisible();
+
+      const found = adminPage
+        .getByRole("row")
+        .filter({ hasText: "QD 01 LT 02" });
+
+      await expect(found).toContainText("Nome da mãe em branco");
+      await expect(found).toContainText("Endereço secundário em branco");
+      await expect(adminPage.getByText("QD 01 LT 01")).toHaveCount(0);
+
+      await adminPage.getByRole("link", { name: /^Sem achados/ }).click();
+
+      await expect(
+        adminPage.getByRole("row").filter({ hasText: "QD 01 LT 01" }),
+      ).toContainText("Sem achados");
+    });
+
+    await test.step("The colleague may not open the users page or the audit", async () => {
       await expect(
         colleaguePage.getByRole("link", { name: "Usuários" }),
       ).toHaveCount(0);
 
       await colleaguePage.goto("/usuarios");
+
+      await expect(
+        colleaguePage.getByText(
+          "Sua conta não tem permissão para ver esta tela. Peça a um administrador.",
+        ),
+      ).toBeVisible();
+      await expect(
+        colleaguePage.getByRole("link", { name: "Auditoria dos cadastros" }),
+      ).toHaveCount(0);
+
+      await colleaguePage.goto("/auditoria");
 
       await expect(
         colleaguePage.getByText(

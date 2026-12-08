@@ -11,6 +11,7 @@ const {
   SIGNATURE,
   REQUEST_STATE,
   sourceContract,
+  sourcePerson,
   sourceProposal,
   signersOf,
   correctionRequest,
@@ -38,7 +39,7 @@ afterAll(async () => {
 beforeEach(async () => {
   source.reset();
   await database.query(
-    "TRUNCATE readings, contracts, contract_status_changes, sheet_syncs, signature_sweeps, contract_signatures, contract_pendencies, contract_refreshes;",
+    "TRUNCATE readings, contracts, contract_status_changes, sheet_syncs, signature_sweeps, contract_signatures, contract_pendencies, contract_refreshes, audit_runs, contract_audits;",
   );
 });
 
@@ -314,8 +315,9 @@ describe("Worker process", () => {
       ]);
     });
 
-    test("Reads the list and the chats, then sweeps the signatures", async () => {
+    test("Reads the list and the chats, sweeps the signatures, then audits the registrations", async () => {
       source.setContracts([pending(1), sourceContract(2)]);
+      source.setPeople([sourcePerson(1), sourcePerson(2, { mother: "" })]);
       source.setProposals([
         sourceProposal(1, [[101, REQUEST.open]]),
         sourceProposal(2, [[102, REQUEST.done]]),
@@ -373,6 +375,33 @@ describe("Worker process", () => {
       );
       expect((await listed("pending"))[1].signature.state).toBe("company_only");
       expect((await listed("approved"))[2].signature.state).toBe("signed");
+
+      const run = await retry(
+        async () => {
+          const response = await fetch(
+            "http://localhost:3000/api/v1/audit-runs",
+            await orchestrator.asAdministrator(),
+          );
+          const [latest] = await response.json();
+
+          if (!latest) {
+            throw new Error("No audit run yet");
+          }
+
+          return orchestrator.waitForAuditRun(latest.id);
+        },
+        { retries: 40, minTimeout: 250, factor: 1 },
+      );
+
+      expect(run).toMatchObject({
+        status: "done",
+        reading_id: reading.id,
+        audited_count: 2,
+        error: null,
+      });
+      expect(Date.parse(run.created_at)).toBeGreaterThanOrEqual(
+        Date.parse(sweep.finished_at),
+      );
     });
 
     test("Is turned off by an empty NIGHTLY_REFRESH_CRON", async () => {
