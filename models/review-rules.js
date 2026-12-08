@@ -52,6 +52,7 @@ const kindRank = new Map(KINDS.map(({ id }, index) => [id, index]));
 //   registration;
 // - items: what the chat says is still open (models/pendency.js), or null when it was never read;
 // - signature: where the signatures stand (models/signature-status.js), or null when nobody looked.
+// The chat and the signatures only count in the statuses where the app reads them.
 // Gives { verdict, reasons }, the reasons always in the same order. A contract is only "approve" when
 // every rule could be told and none found anything.
 function opine({ status, audit = null, items = null, signature = null }) {
@@ -87,10 +88,14 @@ function opine({ status, audit = null, items = null, signature = null }) {
     }
   }
 
-  if (!SIGNED.has(signature)) {
+  // The same for the signatures: what a sweep saw while the contract was in another status may be of
+  // a contract printed again since
+  const signatures = stage.withSignature ? signature : null;
+
+  if (!SIGNED.has(signatures)) {
     reasons.push(
-      NOT_SIGNED.has(signature)
-        ? { kind: "signature", state: signature }
+      NOT_SIGNED.has(signatures)
+        ? { kind: "signature", state: signatures }
         : { kind: "signature_unchecked" },
     );
   }

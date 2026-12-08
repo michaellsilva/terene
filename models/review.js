@@ -197,8 +197,6 @@ async function record() {
 }
 
 function opinionOf(row) {
-  const stage = contractStatus.find(row.status);
-
   return reviewRules.opine({
     status: row.status,
     audit: row.audit_verdict && {
@@ -206,8 +204,7 @@ function opinionOf(row) {
       findings: row.findings ?? [],
       facts: row.facts,
     },
-    // What was seen in the chat before the contract came to a status whose chat is not read is left out
-    items: stage.withChat ? row.pendency_items : null,
+    items: row.pendency_items,
     signature: row.signature_state,
   });
 }

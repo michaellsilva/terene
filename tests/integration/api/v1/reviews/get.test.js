@@ -109,8 +109,8 @@ beforeAll(async () => {
       "Corretor Dois",
       "Atendente Bia",
       "in_review",
-      null,
-      // Left from an earlier status: not looked at
+      // Both left from an earlier status: not looked at
+      "signed",
       { items: [request("Endereço › CEP", "Falta o endereço secundário")] },
       CLEAR,
     ],
