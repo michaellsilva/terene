@@ -191,6 +191,11 @@ function HomeContent({ user, summary, pendingSignatures, databaseError }) {
                     Auditoria dos cadastros
                   </Link>
                 )}
+                {authorization.can(user, "read:audit") && (
+                  <Link href={reportHref("/parecer", city)}>
+                    Parecer do bot
+                  </Link>
+                )}
               </nav>
             )}
           </div>

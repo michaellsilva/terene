@@ -68,6 +68,32 @@ test.beforeAll(async () => {
       null,
       { verdict: "clear" },
     ],
+    // Two contracts still on their way: one with nothing left to do, one with something to fix
+    [
+      3,
+      "Residencial Alfa",
+      "QD 02 LT 01",
+      "Corretor Um",
+      "Atendente Ana",
+      "pending",
+      "signed",
+      { items: [] },
+      { verdict: "clear" },
+    ],
+    [
+      4,
+      "Residencial Alfa",
+      "QD 02 LT 02",
+      "Corretor Um",
+      "Atendente Ana",
+      "pending",
+      "signed",
+      { items: [] },
+      {
+        verdict: "findings",
+        findings: [{ kind: "second_address", state: "blank" }],
+      },
+    ],
   ]);
   await orchestrator.createAuthenticatedUser({
     username: "administradora",
@@ -191,6 +217,25 @@ test.describe("An administrator", () => {
         "SELECT scope, status FROM audit_runs;",
       );
       expect(runs.rows).toEqual([{ scope: "open", status: "queued" }]);
+    });
+
+    await test.step("The administrator opens the bot's opinions and sees which contract can be approved", async () => {
+      await adminPage.goto("/");
+      await adminPage.getByRole("link", { name: "Parecer do bot" }).click();
+
+      await expect(
+        adminPage.getByRole("heading", { name: "Parecer do bot" }),
+      ).toBeVisible();
+      await expect(
+        adminPage.getByRole("row").filter({ hasText: "QD 02 LT 01" }),
+      ).toContainText("Pode aprovar");
+      await expect(adminPage.getByText("QD 02 LT 02")).toHaveCount(0);
+
+      await adminPage.getByRole("link", { name: /^Tem pendência/ }).click();
+
+      await expect(
+        adminPage.getByRole("row").filter({ hasText: "QD 02 LT 02" }),
+      ).toContainText("Endereço secundário em branco");
     });
 
     await test.step("The colleague may not open the users page or the audit", async () => {
