@@ -150,6 +150,32 @@ describe("GET /parecer", () => {
             null,
             "awaiting",
           ],
+          // The reviewer found the identity document unreadable, and a file was sent after that
+          [
+            7,
+            "Residencial Alfa",
+            "QD 04 LT 01",
+            "Corretor Dois",
+            "Atendente Bia",
+            "pending",
+            "signed",
+            {
+              items: [
+                request("Dados Pessoais › Nome", "RG ilegível, anexar de novo"),
+              ],
+            },
+            {
+              verdict: "clear",
+              facts: {
+                person: "found",
+                sent_since: {
+                  at: "2026-12-01T15:00:00.000Z",
+                  files: 1,
+                  undated: 0,
+                },
+              },
+            },
+          ],
           // Approved after the bot had said it could be
           [
             6,
@@ -167,16 +193,16 @@ describe("GET /parecer", () => {
         const text = textOf(html);
 
         expect(text).toContain(
-          "Todas as cidades · 1 de 5 em andamento pode ser aprovado · leitura de 04/12 às 15h00",
+          "Todas as cidades · 1 de 6 em andamento pode ser aprovado · leitura de 04/12 às 15h00",
         );
         // The cards
-        expect(text).toContain("Pode aprovar 1 20,0% dos 5 em andamento");
+        expect(text).toContain("Pode aprovar 1 16,7% dos 6 em andamento");
         expect(text).toContain(
-          "Só falta assinatura 1 20,0% dos 5 em andamento",
+          "Só falta assinatura 1 16,7% dos 6 em andamento",
         );
-        expect(text).toContain("Conferir de novo 1 20,0% dos 5 em andamento");
-        expect(text).toContain("Tem pendência 1 20,0% dos 5 em andamento");
-        expect(text).toContain("Não sei 1 20,0% dos 5 em andamento");
+        expect(text).toContain("Conferir de novo 2 33,3% dos 6 em andamento");
+        expect(text).toContain("Tem pendência 1 16,7% dos 6 em andamento");
+        expect(text).toContain("Não sei 1 16,7% dos 6 em andamento");
         // The list
         expect(text).toContain("Pode aprovar 1 contrato");
         expect(text).toContain(
@@ -202,6 +228,9 @@ describe("GET /parecer", () => {
         );
         expect(text).toContain(
           "QD 03 LT 01 Corretor Um – Aguardando conferência Não sei Cadastro ainda não auditado Assinatura ainda não verificada",
+        );
+        expect(text).toContain(
+          "QD 04 LT 01 Corretor Dois Atendente Bia Com pendência Conferir de novo Anexo novo depois do pedido: documento de identidade",
         );
         // The words of the request stay in the chat
         expect(text).not.toContain("ilegível");

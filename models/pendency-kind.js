@@ -56,11 +56,23 @@ function openSince(items) {
   return dates[0] ?? null;
 }
 
+// The newest request still open that is not for a signature, as a Date: a file sent after it came
+// after everything the reviewers asked for. Null when nothing of the kind is open.
+function lastAskedAt(items) {
+  const times = (items ?? [])
+    .filter((item) => item.kind !== "signature" && item.at)
+    .map((item) => Date.parse(item.at))
+    .filter(Number.isFinite);
+
+  return times.length > 0 ? new Date(Math.max(...times)) : null;
+}
+
 const pendencyKind = {
   list: KINDS,
   find: (id) => byId.get(id),
   classify,
   openSince,
+  lastAskedAt,
 };
 
 export default pendencyKind;

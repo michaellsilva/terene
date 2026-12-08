@@ -13,6 +13,7 @@ import auditRules from "#models/audit-rules.js";
 import authorization from "#models/authorization.js";
 import cityCounters from "#models/city-counters.js";
 import contract from "#models/contract.js";
+import pendencyKind from "#models/pendency-kind.js";
 import pendencySubject from "#models/pendency-subject.js";
 import pendency from "#models/pendency.js";
 
@@ -52,9 +53,10 @@ const CANDIDATES = `
     contracts.id, contracts.source_code, contracts.city_code, contracts.client_name,
     contracts.seller, contracts.status,
     contract_audits.verdict, contract_audits.contract_status, contract_audits.rules,
-    contract_audits.checked_at
+    contract_audits.checked_at, contract_pendencies.items AS pendency_items
   FROM contracts
   LEFT JOIN contract_audits ON contract_audits.contract_id = contracts.id
+  LEFT JOIN contract_pendencies ON contract_pendencies.contract_id = contracts.id
   WHERE contracts.last_reading_id = $1 AND contracts.status = ANY($2::text[]);
 `;
 
@@ -403,6 +405,10 @@ async function auditTargets({
         clientName: target.client_name,
         seller: target.seller,
         reader,
+        // Where the chat is read and a reviewer asked for something: was a file sent since?
+        since: pendency.statuses.includes(target.status)
+          ? pendencyKind.lastAskedAt(target.pendency_items)
+          : null,
         signal,
       });
     } catch (error) {

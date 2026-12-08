@@ -3,7 +3,8 @@ import database from "#infra/database.js";
 import fakeSource from "#tests/fake-source.js";
 import orchestrator from "#tests/orchestrator.js";
 
-const { STATUS, sourceContract, sourcePerson, correctionRequest } = fakeSource;
+const { STATUS, FILE, sourceContract, sourcePerson, correctionRequest } =
+  fakeSource;
 const NO_SECOND_ADDRESS = { other: { street: "", number: null, zip: "" } };
 const KEPT = "[worker] review opinions:";
 
@@ -122,7 +123,7 @@ describe("Worker process", () => {
             { kind: "signature_unchecked" },
           ],
           contract_status: "pending",
-          rules: "1",
+          rules: "2",
           seen_again: false,
         },
         {
@@ -130,7 +131,7 @@ describe("Worker process", () => {
           verdict: "signature",
           reasons: [{ kind: "signature_unchecked" }],
           contract_status: "in_review",
-          rules: "1",
+          rules: "2",
           seen_again: false,
         },
         {
@@ -141,7 +142,7 @@ describe("Worker process", () => {
             { kind: "signature_unchecked" },
           ],
           contract_status: "pending",
-          rules: "1",
+          rules: "2",
           seen_again: false,
         },
       ]);
@@ -160,6 +161,99 @@ describe("Worker process", () => {
       ]) {
         expect(text).not.toContain(secret);
       }
+    });
+
+    test("Says to check again when a file was sent after the reviewer asked for a document", async () => {
+      // The same request in two chats: the identity document cannot be read
+      for (const code of [2, 4]) {
+        source.setChat(code, [
+          correctionRequest(code * 100, "2026-12-01T10:00:00.000", {
+            field: "Personal data › Name",
+            note: "RG ILEGÍVEL, ANEXAR DE NOVO",
+          }),
+        ]);
+      }
+
+      await read([
+        contractIn(STATUS.pending, 2),
+        contractIn(STATUS.inReview, 3),
+        contractIn(STATUS.pending, 4),
+      ]);
+      const sent = (type, sentAt) => ({ type, sentAt });
+      source.setPeople([
+        // A new identity document two days later; the file host tells nothing of the third file
+        sourcePerson(2, {
+          files: [
+            sent(FILE.identity, "2026-12-03T12:00:00Z"),
+            sent(FILE.addressProof, "2026-11-20T12:00:00Z"),
+            FILE.birthCertificate,
+          ],
+        }),
+        sourcePerson(3),
+        // Everything sent before the request
+        sourcePerson(4, {
+          files: [
+            sent(FILE.identity, "2026-11-20T12:00:00Z"),
+            sent(FILE.addressProof, "2026-11-20T12:00:00Z"),
+            sent(FILE.birthCertificate, "2026-11-20T12:00:00Z"),
+          ],
+        }),
+      ]);
+
+      await audit();
+
+      expect(
+        (await opinions()).map(({ source_code: code, verdict, reasons }) => [
+          code,
+          verdict,
+          reasons,
+        ]),
+      ).toEqual([
+        [
+          2,
+          "recheck",
+          [
+            { kind: "new_file", subject: "identity_document" },
+            { kind: "signature_unchecked" },
+          ],
+        ],
+        [3, "signature", [{ kind: "signature_unchecked" }]],
+        [
+          4,
+          "pendency",
+          [
+            { kind: "request", subject: "identity_document" },
+            { kind: "signature_unchecked" },
+          ],
+        ],
+      ]);
+
+      // Only the headers of the files, only of who has a request open, and without the session; the
+      // newest contract is audited first
+      expect(source.state.fileDownloads).toEqual([]);
+      expect(source.state.fileChecks).toEqual(
+        [4, 2].flatMap((code) =>
+          [1, 2, 3].map((number) => ({
+            path: `/files/9000000000${code}/${number}`,
+            cookie: null,
+          })),
+        ),
+      );
+
+      // What is kept: how many files came after the request, never when
+      const saved = await database.query(`
+        SELECT contracts.source_code, contract_audits.facts->'sent_since' AS sent_since
+        FROM contract_audits JOIN contracts ON contracts.id = contract_audits.contract_id
+        ORDER BY contracts.source_code;
+      `);
+
+      expect(saved.rows.map((row) => row.sent_since)).toEqual([
+        { at: expect.any(String), files: 1, undated: 1 },
+        null,
+        { at: expect.any(String), files: 0, undated: 0 },
+      ]);
+      expect(JSON.stringify(saved.rows)).not.toContain("2026-12-03");
+      expect(JSON.stringify(saved.rows)).not.toContain("2026-11-20");
     });
 
     test("Keeps a new opinion only when it changes, and tells what the reviewers did afterwards", async () => {

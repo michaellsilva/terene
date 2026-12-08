@@ -223,8 +223,9 @@ const FILE = {
   unlisted: 79,
 };
 
-// An attachment is its type alone, or { type, content, url }: content are the bytes of its file
-// (tests/fake-documents.js makes them) and url another address for it
+// An attachment is its type alone, or { type, content, url, sentAt }: content are the bytes of its file
+// (tests/fake-documents.js makes them), url another address for it and sentAt when it was sent, which
+// the file host tells in Last-Modified
 function typeOf(file) {
   return typeof file === "object" ? file.type : file;
 }
@@ -318,6 +319,8 @@ async function start() {
       fileRequests: [],
       // Each file asked for: its path and the cookie that came with the request, if any
       fileDownloads: [],
+      // The files whose headers alone were asked for
+      fileChecks: [],
       // Documents whose registration answers with an error, and the HTTP status of it
       failingPeople: new Map(),
       // Milliseconds each registration takes, to stop the worker in the middle
@@ -340,7 +343,10 @@ async function start() {
     }
 
     // The files are read as from a file host: no header of the client, no session
-    if (request.method === "GET" && request.url.startsWith("/files/")) {
+    if (
+      ["GET", "HEAD"].includes(request.method) &&
+      request.url.startsWith("/files/")
+    ) {
       return personFile(request, response);
     }
 
@@ -672,7 +678,8 @@ async function start() {
   // attachment that is only a type
   function personFile(request, response) {
     const [, , document, number] = request.url.split("/");
-    state.fileDownloads.push({
+    const headersOnly = request.method === "HEAD";
+    (headersOnly ? state.fileChecks : state.fileDownloads).push({
       path: request.url,
       cookie: request.headers.cookie ?? null,
     });
@@ -680,15 +687,18 @@ async function start() {
       (candidate) => candidate.document === document,
     )?.files[Number(number) - 1];
 
-    if (!file?.content) {
+    if (file === undefined || (!headersOnly && !file.content)) {
       return send(response, 404, "text/plain", "Not found");
     }
 
     response.writeHead(200, {
       "content-type": "application/octet-stream",
-      "content-length": file.content.length,
+      "content-length": file.content?.length ?? 0,
+      ...(file.sentAt && {
+        "last-modified": new Date(file.sentAt).toUTCString(),
+      }),
     });
-    response.end(file.content);
+    response.end(headersOnly ? undefined : file.content);
   }
 
   function listContracts(request, body, response) {

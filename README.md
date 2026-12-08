@@ -189,7 +189,7 @@ A leitura acontece na máquina do worker e na memória: o arquivo não é gravad
 
 No perfil, em `registration.attachments`:
 
-- `file`: o campo com o endereço do arquivo (`url`) e os servidores de onde um arquivo pode ser lido (`hosts`), além do próprio sistema de origem. Um endereço de outro servidor não é lido. A sessão do robô não vai junto do pedido.
+- `file`: o campo com o endereço do arquivo (`url`) e os servidores de onde um arquivo pode ser lido (`hosts`), além do próprio sistema de origem. Um endereço de outro servidor não é lido. A sessão do robô não vai junto do pedido. Com `lastModified: true`, o servidor dos arquivos diz quando cada um foi enviado (cabeçalho `Last-Modified`): veja "Parecer do bot".
 - `recognize`: as palavras de cada documento, em maiúsculas e sem acento. Uma página é do primeiro documento da lista que tiver pelo menos uma das palavras de `anyOf` e, somando as de `support`, `minimum` delas. A ordem importa: uma certidão também traz palavras de documento de identidade.
 
 O que muda no achado:
@@ -224,14 +224,15 @@ A página inicial tem, para administradores, o link do parecer (`/parecer`): o q
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | Pode aprovar        | Nada a corrigir no cadastro, nenhum pedido aberto no chat e corretor e comprador assinaram                                                   |
 | Só falta assinatura | O mesmo, menos a assinatura: falta, o pedido não foi enviado ou ninguém verificou ainda                                                      |
-| Conferir de novo    | Há pedido aberto no chat, mas a auditoria não acha mais o que ele pedia                                                                      |
+| Conferir de novo    | Há pedido aberto no chat, mas a auditoria não acha mais o que ele pedia, ou entrou anexo novo depois dele                                    |
 | Tem pendência       | A auditoria tem certeza de um achado, ou há pedido aberto que ela não tem como dar por atendido                                              |
 | Não sei             | O cadastro não foi auditado, o cliente não foi achado, um documento ficou em "Conferir nos anexos" ou o chat de "Com pendência" não foi lido |
 
 Como o bot decide (`models/review-rules.js`):
 
 - Vale o motivo mais forte: algo a corrigir, depois o que não deu para ver, depois o pedido que parece atendido, depois a assinatura. "Pode aprovar" só sai quando todas as regras puderam ser avaliadas.
-- Um pedido do chat conta pelo assunto (`models/pendency-subject.js`), nunca pelo texto. Parece atendido quando o assunto é um dos que a auditoria vê (endereço secundário, contatos de referência, cônjuge, um documento que faltava) e ela não aponta mais nada nele. Pedido sobre documento vencido, ilegível ou diferente do cadastro continua aberto: só lendo o documento. Pedido de assinatura fica por conta das assinaturas.
+- Um pedido do chat conta pelo assunto (`models/pendency-subject.js`), nunca pelo texto. Parece atendido quando o assunto é um dos que a auditoria vê (endereço secundário, contatos de referência, cônjuge, um documento que faltava) e ela não aponta mais nada nele. Pedido sobre documento vencido, ilegível ou diferente do cadastro continua aberto, porque só lendo o documento dá para saber, a menos que um anexo tenha chegado depois dele (veja abaixo). Pedido de assinatura fica por conta das assinaturas.
+- Anexo novo depois do pedido: nos contratos com pedido aberto no chat, a auditoria pergunta ao servidor dos arquivos só os cabeçalhos de cada anexo do cliente e do cônjuge, sem baixar nada, e guarda quantos foram enviados depois do pedido mais recente, nunca a data de nenhum. Com pelo menos um, os pedidos sobre documento feitos até ali passam a "Conferir de novo". Precisa de `registration.attachments.file.lastModified` no perfil; sem ele, esses pedidos continuam abertos.
 - O chat só é lido em "Com pendência", e as assinaturas, em "Com pendência" e nos aprovados. Nos outros status o parecer vai, no máximo, até "Só falta assinatura".
 - Quando o último a escrever no chat foi o corretor, a linha diz quando: é a vez do conferente.
 
