@@ -30,7 +30,7 @@ const WORKER_STATES = {
 
 // Whether the worker is up, when the nightly reading runs, and how the latest readings and signature
 // sweeps went, with the database next to them. The numbers of the readings and sweeps go through
-// filterOutput, like in their routes: an account that sees no city gets no counter of every city.
+// filterOutput, like in their routes: an account that sees some cities gets the counters of those.
 export const getServerSideProps = controller.guardPage(
   "read:reading",
   loadProps,
@@ -439,7 +439,7 @@ function describeChats(row) {
     : read;
 }
 
-// A reading goes on with the chats after its list. The chat counters go only to who sees a city, but
+// A reading goes on with the chats after its list. The chat counters go only to who sees its cities, but
 // the end of the chats goes to everyone, so the duration is the same for all.
 function endOfReading(row) {
   if (row.chat_finished_at) {

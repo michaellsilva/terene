@@ -104,21 +104,19 @@ async function listLatest({
       )
     : inStatus;
 
+  // The chat counters of the user's cities
+  const shownReading =
+    reading && authorization.filterOutput(user, "read:reading", reading);
+
   return {
-    latestReading: reading && {
-      id: reading.id,
-      finished_at: reading.finished_at.toISOString(),
-      chat_total: reading.chat_total,
-      chat_read: reading.chat_read,
-      chat_failed: reading.chat_failed,
-      chat_finished_at: reading.chat_finished_at?.toISOString() ?? null,
-      chat_error: reading.chat_error,
-      // The counters cover every city
-      ...(authorization.seesNoCity(user) && {
-        chat_total: null,
-        chat_read: null,
-        chat_failed: null,
-      }),
+    latestReading: shownReading && {
+      id: shownReading.id,
+      finished_at: shownReading.finished_at.toISOString(),
+      chat_total: shownReading.chat_total,
+      chat_read: shownReading.chat_read,
+      chat_failed: shownReading.chat_failed,
+      chat_finished_at: shownReading.chat_finished_at?.toISOString() ?? null,
+      chat_error: shownReading.chat_error,
     },
     latestSweep:
       sweeps.latest &&

@@ -29,7 +29,7 @@ Toda tela e toda rota da API pedem login, menos as de criar conta, entrar, ativa
 
 Na tela de usuários, o administrador escolhe para cada conta:
 
-- **Cidades**: o que ela vê no resumo, nos contratos e nas leituras. "Todas" inclui as cidades que entrarem depois em `SOURCE_CITIES`; uma lista vale só para aquelas. De uma cidade que não vê, a leitura mostra só que ela existe, sem nome nem números, e o "Atualizar" responde que o contrato não existe.
+- **Cidades**: o que ela vê no resumo, nos contratos e nas leituras. "Todas" inclui as cidades que entrarem depois em `SOURCE_CITIES`; uma lista vale só para aquelas. De uma cidade que não vê, a leitura mostra só que ela existe, sem nome nem números, e o "Atualizar" responde que o contrato não existe. Os contadores do chat e da verificação de assinaturas somam só as cidades dela: cada leitura e cada verificação os guardam cidade por cidade. As leituras e verificações anteriores a essa contagem não mostram contadores a quem vê só algumas cidades.
 - **Pode buscar**: Ler agora, Atualizar e Verificar assinaturas, que consultam o sistema de origem de novo (`create:reading`, `create:contract_refresh` e `create:signature_sweep`). Sem isso, a conta só vê o que as leituras já gravaram, e os botões somem.
 
 A mudança vale a partir do próximo clique da conta, sem precisar entrar de novo. As contas ativadas antes da tela de usuários continuaram vendo todas as cidades e podendo buscar.

@@ -184,6 +184,18 @@ describe("Worker process", () => {
         checked_count: 8,
         failed_count: 1,
         unknown_signers: 0,
+        // The same counters city by city, for the accounts that see some cities
+        cities: [
+          {
+            code: "10",
+            contract_count: 12,
+            listed_count: 11,
+            target_count: 9,
+            checked_count: 8,
+            failed_count: 1,
+            unknown_signers: 0,
+          },
+        ],
         error: null,
         created_at: result.created_at,
         started_at: result.started_at,
@@ -574,6 +586,26 @@ describe("Worker process", () => {
         contract_count: 2,
         listed_count: 2,
         target_count: 2,
+        cities: [
+          {
+            code: "10",
+            contract_count: 1,
+            listed_count: 1,
+            target_count: 1,
+            checked_count: 1,
+            failed_count: 0,
+            unknown_signers: 0,
+          },
+          {
+            code: "20",
+            contract_count: 1,
+            listed_count: 1,
+            target_count: 1,
+            checked_count: 1,
+            failed_count: 0,
+            unknown_signers: 0,
+          },
+        ],
       });
       expect(source.state.signatureCities).toEqual(["10", "20"]);
       expect(source.state.detailRequests.toSorted()).toEqual([101, 102]);

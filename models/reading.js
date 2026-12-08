@@ -255,7 +255,7 @@ async function readAndSave(readingId) {
     }
 
     await saveProgress(readingId, progress);
-    await save(readingId, connection, contracts);
+    await save(readingId, connection, contracts, cities);
     return connection;
   } catch (error) {
     await recordFailure(readingId, error);
@@ -346,15 +346,27 @@ function describePass(current, previous) {
   return `${shape}; since the previous pass: ${added} added, ${removed} removed, changed fields: ${changes || "none"}`;
 }
 
-async function save(readingId, connection, contracts) {
+// Saves the contracts and closes the reading, with the chats to read and the status codes the profile does
+// not know, in all and city by city
+async function save(readingId, connection, contracts, cities) {
   const totals = countByDevelopmentAndStatus(contracts);
-  const unknownStatuses = [
-    ...new Set(
-      contracts
-        .filter((contract) => contract.status === "unknown")
-        .map((contract) => contract.sourceStatus),
-    ),
-  ].sort((first, second) => first - second);
+  const unknownStatuses = unknownStatusesOf(contracts);
+  const chatTotalOf = (some) =>
+    connection.readsChat
+      ? some.filter((contract) => pendency.statuses.includes(contract.status))
+          .length
+      : null;
+  const citiesWithCounters = cities.map((city) => {
+    const own = contracts.filter((contract) => contract.cityCode === city.code);
+
+    return {
+      ...city,
+      chat_total: chatTotalOf(own),
+      chat_read: 0,
+      chat_failed: 0,
+      unknown_statuses: unknownStatusesOf(own),
+    };
+  });
 
   if (unknownStatuses.length > 0) {
     console.warn(
@@ -389,7 +401,7 @@ async function save(readingId, connection, contracts) {
       text: `
         UPDATE readings
         SET status = 'done', contract_count = $2, totals = $3, unknown_statuses = $4, finished_at = now(),
-          chat_total = $5
+          chat_total = $5, cities = $6
         WHERE id = $1;
       `,
       values: [
@@ -397,11 +409,8 @@ async function save(readingId, connection, contracts) {
         contracts.length,
         JSON.stringify(totals),
         JSON.stringify(unknownStatuses),
-        connection.readsChat
-          ? contracts.filter((contract) =>
-              pendency.statuses.includes(contract.status),
-            ).length
-          : null,
+        chatTotalOf(contracts),
+        JSON.stringify(citiesWithCounters),
       ],
     });
     await client.query("COMMIT;");
@@ -412,6 +421,16 @@ async function save(readingId, connection, contracts) {
   } finally {
     await client.end();
   }
+}
+
+function unknownStatusesOf(contracts) {
+  return [
+    ...new Set(
+      contracts
+        .filter((contract) => contract.status === "unknown")
+        .map((contract) => contract.sourceStatus),
+    ),
+  ].sort((first, second) => first - second);
 }
 
 function countByDevelopmentAndStatus(contracts) {

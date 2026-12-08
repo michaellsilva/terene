@@ -9,6 +9,7 @@ import {
 } from "#infra/errors.js";
 import queue from "#infra/queue.js";
 import source from "#infra/source.js";
+import cityCounters from "#models/city-counters.js";
 import contractStatus from "#models/contract-status.js";
 
 // The team approves a contract only after the broker and the buyer signed it, so the sweep looks at the
@@ -39,7 +40,7 @@ const DETAIL_STATES = new Set([
 
 const PUBLIC_COLUMNS = `
   id, status, reading_id, reading_finished_at, contract_count, listed_count, target_count,
-  checked_count, failed_count, unknown_signers, error, created_at, started_at, finished_at
+  checked_count, failed_count, unknown_signers, cities, error, created_at, started_at, finished_at
 `;
 
 const LATEST_READING =
@@ -47,7 +48,7 @@ const LATEST_READING =
 
 const APPROVED_CONTRACTS = `
   SELECT
-    contracts.id, contracts.source_code, contracts.broker,
+    contracts.id, contracts.source_code, contracts.city_code, contracts.broker,
     contract_signatures.state, contract_signatures.request_code,
     contract_signatures.broker AS broker_side, contract_signatures.buyer AS buyer_side,
     contract_signatures.company AS company_side, contract_signatures.checked_at
@@ -197,7 +198,7 @@ async function run(sweepId, { signal } = {}) {
       text: `
         UPDATE signature_sweeps
         SET reading_id = $2, reading_finished_at = $3, contract_count = $4, listed_count = $5,
-          target_count = $6
+          target_count = $6, cities = $7
         WHERE id = $1;
       `,
       values: [
@@ -207,6 +208,7 @@ async function run(sweepId, { signal } = {}) {
         contracts.length,
         plan.listedCount,
         plan.targets.length,
+        JSON.stringify(plan.cities),
       ],
     });
     await database.query({
@@ -305,14 +307,28 @@ async function checkContract(connection, contract) {
   await saveDetail(null, target, classify(signers, target.hasBroker));
 }
 
-// Settles from the list what it can tell on its own, and leaves the open requests to read
+// Settles from the list what it can tell on its own, and leaves the open requests to read. Counts the
+// contracts, the listed ones and the requests to read city by city too, for models/city-counters.js.
 function planSweep(contracts, listed) {
   const settled = [];
   const targets = [];
+  const cities = new Map();
   let listedCount = 0;
 
   for (const contract of contracts) {
     const requests = listed.get(Number(contract.source_code));
+    const city = cities.get(contract.city_code) ?? {
+      code: contract.city_code,
+      contract_count: 0,
+      listed_count: 0,
+      target_count: 0,
+      checked_count: 0,
+      failed_count: 0,
+      unknown_signers: 0,
+    };
+
+    cities.set(contract.city_code, city);
+    city.contract_count++;
 
     // Out of the list (it covers the last 366 days), the contract keeps what was saved before
     if (requests === undefined) {
@@ -320,6 +336,7 @@ function planSweep(contracts, listed) {
     }
 
     listedCount++;
+    city.listed_count++;
     const request = latestRequest(requests);
     const sameRequest =
       request !== null &&
@@ -338,6 +355,7 @@ function planSweep(contracts, listed) {
         company: contract.company_side,
       });
     } else {
+      city.target_count++;
       targets.push({
         contractId: contract.id,
         hasBroker: contract.broker !== null,
@@ -351,7 +369,14 @@ function planSweep(contracts, listed) {
   // Requests never read first, then the ones read longest ago
   targets.sort((first, second) => first.lastChecked - second.lastChecked);
 
-  return { settled, targets, listedCount };
+  return {
+    settled,
+    targets,
+    listedCount,
+    cities: [...cities.values()].sort((first, second) =>
+      first.code.localeCompare(second.code, "en", { numeric: true }),
+    ),
+  };
 }
 
 // The latest request that was not cancelled: a new request has a higher code
@@ -502,7 +527,8 @@ async function saveDetail(sweepId, target, result) {
     text: `
       WITH saved AS (${SAVE_STATE})
       UPDATE signature_sweeps
-      SET checked_count = checked_count + 1, unknown_signers = unknown_signers + $3
+      SET checked_count = checked_count + 1, unknown_signers = unknown_signers + $3,
+        cities = ${cityCounters.raise(cityCounters.cityOfContract("$4::uuid"), { checked_count: 1, unknown_signers: "$3::integer" })}
       WHERE id = $2;
     `,
     values: [
@@ -518,6 +544,7 @@ async function saveDetail(sweepId, target, result) {
       ]),
       sweepId,
       result.unknownSigners,
+      target.contractId,
     ],
   });
 }
@@ -546,7 +573,9 @@ async function saveRefusal(sweepId, target, message) {
   await database.query({
     text: `
       WITH saved AS (${save})
-      UPDATE signature_sweeps SET failed_count = failed_count + 1 WHERE id = $1;
+      UPDATE signature_sweeps
+      SET failed_count = failed_count + 1, cities = ${cityCounters.raise(cityCounters.cityOfContract("$2"), { failed_count: 1 })}
+      WHERE id = $1;
     `,
     values: [sweepId, target.contractId, target.requestCode, message],
   });

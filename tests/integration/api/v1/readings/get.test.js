@@ -159,6 +159,92 @@ describe("GET /api/v1/readings", () => {
         "2026-11-24",
       ]);
     });
+
+    test("Counts the chats and the unknown statuses of its cities only", async () => {
+      const readingId = await seed.insertDoneReading({
+        cities: [
+          {
+            ...seed.CITY,
+            chat: { total: 6, read: 4, failed: 2 },
+            unknownStatuses: [77],
+          },
+          {
+            code: "20",
+            name: "Cidade Beta",
+            chat: { total: 3, read: 1 },
+            unknownStatuses: [91, 5],
+          },
+        ],
+        chat: { total: 9, read: 5, failed: 2 },
+      });
+      const { cookie } = await orchestrator.createAuthenticatedUser({
+        cities: ["20"],
+      });
+
+      const response = await fetch(
+        `http://localhost:3000/api/v1/readings/${readingId}`,
+        { headers: { cookie } },
+      );
+      expect(response.status).toBe(200);
+
+      const reading = await response.json();
+
+      expect(reading).toMatchObject({
+        chat_total: 3,
+        chat_read: 1,
+        chat_failed: 0,
+        unknown_statuses: [5, 91],
+      });
+      expect(reading.cities).toMatchObject([
+        {
+          code: "10",
+          chat_total: null,
+          chat_read: null,
+          chat_failed: null,
+          unknown_statuses: null,
+        },
+        {
+          code: "20",
+          chat_total: 3,
+          chat_read: 1,
+          chat_failed: 0,
+          unknown_statuses: [91, 5],
+        },
+      ]);
+
+      const everyCity = await fetch(
+        `http://localhost:3000/api/v1/readings/${readingId}`,
+        await orchestrator.asOperator(),
+      );
+      expect(everyCity.status).toBe(200);
+      expect(await everyCity.json()).toMatchObject({
+        chat_total: 9,
+        chat_read: 5,
+        chat_failed: 2,
+      });
+    });
+
+    test("Gets no chat counters from a reading that counted every city together", async () => {
+      const readingId = await seed.insertDoneReading({
+        cities: [seed.CITY, { code: "20", name: "Cidade Beta" }],
+        chat: { total: 9, read: 9, finished: true },
+      });
+      const { cookie } = await orchestrator.createAuthenticatedUser({
+        cities: ["20"],
+      });
+
+      const response = await fetch(
+        `http://localhost:3000/api/v1/readings/${readingId}`,
+        { headers: { cookie } },
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        chat_total: null,
+        chat_read: null,
+        chat_failed: null,
+        unknown_statuses: null,
+      });
+    });
   });
 
   describe("User who sees no city", () => {

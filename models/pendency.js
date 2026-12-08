@@ -5,6 +5,7 @@ import {
   ServiceError,
   SourceError,
 } from "#infra/errors.js";
+import cityCounters from "#models/city-counters.js";
 import contractStatus from "#models/contract-status.js";
 
 // After a reading saves the contracts, it reads the chat of the ones with a pendência, one at a time,
@@ -106,7 +107,9 @@ async function readChats(readingId, connection, { signal } = {}) {
         await database.query({
           text: `
             WITH saved AS (${SAVE_REFUSAL})
-            UPDATE readings SET chat_failed = chat_failed + 1 WHERE id = $1;
+            UPDATE readings
+            SET chat_failed = chat_failed + 1, cities = ${cityCounters.raise(cityCounters.cityOfContract("$2"), { chat_failed: 1 })}
+            WHERE id = $1;
           `,
           values: [readingId, target.id, error.message],
         });
@@ -126,7 +129,9 @@ async function readChats(readingId, connection, { signal } = {}) {
       await database.query({
         text: `
           WITH saved AS (${SAVE_READ})
-          UPDATE readings SET chat_read = chat_read + 1 WHERE id = $1;
+          UPDATE readings
+          SET chat_read = chat_read + 1, cities = ${cityCounters.raise(cityCounters.cityOfContract("$2"), { chat_read: 1 })}
+          WHERE id = $1;
         `,
         values: [readingId, target.id, ...summaryValues(messages, target)],
       });
