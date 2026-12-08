@@ -316,6 +316,29 @@
         "77": "spouse_identity",
         "78": "other"
       },
+      "file": {
+        "url": "url"
+      },
+      "recognize": [
+        {
+          "kind": "birth_certificate",
+          "anyOf": ["BIRTH CERTIFICATE"]
+        },
+        {
+          "kind": "marriage_certificate",
+          "anyOf": ["MARRIAGE CERTIFICATE"]
+        },
+        {
+          "kind": "address_proof",
+          "anyOf": ["MONTHLY BILL"],
+          "support": ["CONSUMPTION", "DUE DATE"],
+          "minimum": 2
+        },
+        {
+          "kind": "identity",
+          "anyOf": ["IDENTITY CARD", "DRIVING LICENSE"]
+        }
+      ],
       "required": [
         {
           "id": "identity",

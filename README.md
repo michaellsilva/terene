@@ -173,13 +173,35 @@ Do cadastro só saem marcas, nunca um valor: qual campo obrigatório está em br
 Os achados:
 
 - **Cadastro incompleto**: campo obrigatório em branco; regime de bens (ou outro campo do casal) em branco; cônjuge não vinculado ou com campo em branco no cadastro dele; endereço secundário em branco, incompleto ou igual ao principal; menos contatos de referência que o mínimo. Contam como contato de referência os telefones do tipo de referência e, dos outros, todos menos um, que é o do próprio cliente.
-- **Documento não anexado**: pelo tipo que cada anexo recebeu. Como as pessoas escolhem qualquer tipo para qualquer documento, a falta só é certa quando não sobra anexo: cada um é o documento de outra regra. Sobrando um (o segundo de um tipo, ou um de um tipo que nenhuma regra pede), o achado vira "Conferir nos anexos" e, sozinho, deixa o contrato em "Não deu para dizer". O documento do cônjuge também vale quando está no cadastro do próprio cônjuge.
+- **Documento não anexado**: pelo tipo que cada anexo recebeu. Como as pessoas escolhem qualquer tipo para qualquer documento, a falta só é certa quando não sobra anexo: cada um é o documento de outra regra. Sobrando um (o segundo de um tipo, ou um de um tipo que nenhuma regra pede), o achado vira "Conferir nos anexos" e, sozinho, deixa o contrato em "Não deu para dizer". O documento do cônjuge também vale quando está no cadastro do próprio cônjuge. Quando o perfil diz como reconhecer cada documento, o worker lê os anexos para tirar a dúvida (veja "Leitura dos anexos").
 
 O que o cadastro tem de ter fica no perfil do sistema de origem, em `registration` (veja `tests/fake-source.profile.json`): os campos obrigatórios, os do casal e os do cônjuge, o endereço secundário, o mínimo de contatos e os documentos de cada estado civil. Mudar essa seção faz a auditoria recomeçar. Sem ela, a rodada para logo, com o aviso de que o perfil não tem as consultas do cadastro.
 
 A rodada pedida pelo botão audita o grupo que está na tela: os aprovados ou os em andamento. A da madrugada audita os dois.
 
 Cada rodada lê no máximo `AUDIT_RUN_LIMIT` contratos (padrão: 500) e deixa os outros para a seguinte. Vêm primeiro os que nunca foram auditados, os aprovados na frente e, deles, os mais novos; depois os em andamento já auditados, que mudam de um dia para o outro, e por fim os aprovados que tinham algo a corrigir. Um aprovado sem achados não é lido de novo; os com achados, os que não deu para dizer e os que ainda estão em andamento são lidos a cada rodada, porque o cadastro pode ter sido corrigido. Se o sistema de origem recusar um cadastro, fica o que a auditoria viu antes, com o aviso ao lado; com 8 recusas seguidas a rodada para. A leitura da madrugada pede a auditoria depois da verificação das assinaturas.
+
+### Leitura dos anexos
+
+Um documento que falta pelo tipo dos anexos muitas vezes está lá: anexado com outro tipo, ou dentro de um arquivo com vários documentos. Para dizer, o worker lê os anexos da pessoa, um arquivo de cada vez, e para assim que acha tudo o que faltava. Só os contratos com documento faltando são lidos, e só no worker: as páginas do app não carregam o leitor.
+
+A leitura acontece na máquina do worker e na memória: o arquivo não é gravado em disco nem mandado para outro serviço. Foto (JPEG, PNG) e PDF são lidos; de um PDF, o texto do próprio arquivo e, nas páginas escaneadas, o da imagem (`infra/documents.js`: `pdfjs-dist` desenha a página, `tesseract.js` lê, com o modelo de português que vem no pacote, e acerta o lado de uma foto tirada com o celular deitado). O texto lido não sai do conector: dele fica só qual documento cada página é.
+
+No perfil, em `registration.attachments`:
+
+- `file`: o campo com o endereço do arquivo (`url`) e os servidores de onde um arquivo pode ser lido (`hosts`), além do próprio sistema de origem. Um endereço de outro servidor não é lido. A sessão do robô não vai junto do pedido.
+- `recognize`: as palavras de cada documento, em maiúsculas e sem acento. Uma página é do primeiro documento da lista que tiver pelo menos uma das palavras de `anyOf` e, somando as de `support`, `minimum` delas. A ordem importa: uma certidão também traz palavras de documento de identidade.
+
+O que muda no achado:
+
+- O documento foi reconhecido num anexo, qualquer que seja o tipo dele: não falta.
+- Todos os anexos foram lidos por inteiro, cada página é outro documento, e o que falta não apareceu: "Falta anexar", com certeza.
+- Um arquivo não pôde ser lido (outro formato, mais de 15 MB, fora dos servidores do perfil, mais de 90 segundos), tem mais de 6 páginas, uma página não foi reconhecida ou a pessoa tem mais de 12 anexos: continua "Conferir nos anexos".
+- De quem é um documento de identidade, a leitura não diz: o documento do cônjuge continua como os tipos deixaram.
+
+A leitura só responde se o documento está nos anexos. Se ele está vencido, ilegível ou diferente do cadastro, continua com os conferentes. Sem `file` ou sem `recognize` no perfil, nada é lido e a auditoria fica só com os tipos. Mudar essas duas partes do perfil não faz a auditoria recomeçar: os contratos com documento faltando já são lidos a cada rodada.
+
+Durante a leitura o worker usa perto de 1 GB de memória e, por contrato com documento faltando, de alguns segundos a um minuto.
 
 ### Auditoria e conferentes
 

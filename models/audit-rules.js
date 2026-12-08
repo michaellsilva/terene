@@ -145,6 +145,12 @@ function evaluate(registration) {
     reference_contacts: registration.referenceContacts,
   });
 
+  // Only when the attachments were read, to tell what was missing by their types
+  if (registration.documentsRead !== undefined) {
+    facts.documents_read = registration.documentsRead;
+    facts.documents_unread = registration.documentsUnread;
+  }
+
   // A document that may be attached under another type is something to look at, not a finding
   const certain = findings.filter(isCertain);
 

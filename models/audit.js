@@ -220,7 +220,7 @@ async function findLatest() {
 
 // Run by the worker for each run in the queue. The signal stops it between two contracts when the
 // worker shuts down; whatever it saved until then stays.
-async function run(runId, { signal } = {}) {
+async function run(runId, { signal, documents = null } = {}) {
   const started = await database.query({
     text: "UPDATE audit_runs SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING scope;",
     values: [runId],
@@ -280,13 +280,22 @@ async function run(runId, { signal } = {}) {
       `[worker] audit run ${runId}: ${plan.targets.length} registrations to read, ${plan.waiting} left for the next run`,
     );
 
-    const outcome = await auditTargets({
-      runId,
-      connection,
-      targets: plan.targets,
-      rules,
-      signal,
-    });
+    // The reader of the attached documents, which only the worker has, opened for this run alone
+    const reader = documents?.open() ?? null;
+    let outcome;
+
+    try {
+      outcome = await auditTargets({
+        runId,
+        connection,
+        targets: plan.targets,
+        rules,
+        signal,
+        reader,
+      });
+    } finally {
+      await reader?.close();
+    }
 
     await database.query({
       text: "UPDATE audit_runs SET status = 'done', finished_at = now() WHERE id = $1;",
@@ -367,7 +376,14 @@ function planRun(candidates, rules, limit) {
 }
 
 // Reads the registrations one at a time and saves each contract as soon as its answer arrives
-async function auditTargets({ runId, connection, targets, rules, signal }) {
+async function auditTargets({
+  runId,
+  connection,
+  targets,
+  rules,
+  signal,
+  reader,
+}) {
   const outcome = { audited: 0, failed: 0 };
   let failuresInARow = 0;
 
@@ -390,6 +406,8 @@ async function auditTargets({ runId, connection, targets, rules, signal }) {
       registration = await connection.readRegistration({
         clientName: target.client_name,
         seller: target.seller,
+        reader,
+        signal,
       });
     } catch (error) {
       if (!(error instanceof SourceError || error instanceof ServiceError)) {

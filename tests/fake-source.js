@@ -223,6 +223,12 @@ const FILE = {
   unlisted: 79,
 };
 
+// An attachment is its type alone, or { type, content, url }: content are the bytes of its file
+// (tests/fake-documents.js makes them) and url another address for it
+function typeOf(file) {
+  return typeof file === "object" ? file.type : file;
+}
+
 // The registration of the client of contract `id` as the external system keeps it, with nothing for the
 // audit to find: a single person, the second address filled in, two reference contacts and the three
 // documents attached. The personal data around what the app reads is there like in the real one, and the
@@ -310,6 +316,8 @@ async function start() {
       // The documents whose registration and attachments were read
       personRequests: [],
       fileRequests: [],
+      // Each file asked for: its path and the cookie that came with the request, if any
+      fileDownloads: [],
       // Documents whose registration answers with an error, and the HTTP status of it
       failingPeople: new Map(),
       // Milliseconds each registration takes, to stop the worker in the middle
@@ -329,6 +337,11 @@ async function start() {
       state.requestsToDrop--;
       request.socket.destroy();
       return;
+    }
+
+    // The files are read as from a file host: no header of the client, no session
+    if (request.method === "GET" && request.url.startsWith("/files/")) {
+      return personFile(request, response);
     }
 
     if (request.headers["x-client"] !== "terene-tests") {
@@ -646,13 +659,36 @@ async function start() {
       200,
       "application/json",
       JSON.stringify(
-        (found?.files ?? []).map((type, index) => ({
+        (found?.files ?? []).map((file, index) => ({
           id: index + 1,
-          type: { id: type, name: `Type ${type}` },
-          url: `https://files.example.com/${document}-${index + 1}.pdf`,
+          type: { id: typeOf(file), name: `Type ${typeOf(file)}` },
+          url: file.url ?? `${address.origin}/files/${document}/${index + 1}`,
         })),
       ),
     );
+  }
+
+  // The file of an attachment: the bytes the test gave it ({ type, content }), or nothing for an
+  // attachment that is only a type
+  function personFile(request, response) {
+    const [, , document, number] = request.url.split("/");
+    state.fileDownloads.push({
+      path: request.url,
+      cookie: request.headers.cookie ?? null,
+    });
+    const file = state.people.find(
+      (candidate) => candidate.document === document,
+    )?.files[Number(number) - 1];
+
+    if (!file?.content) {
+      return send(response, 404, "text/plain", "Not found");
+    }
+
+    response.writeHead(200, {
+      "content-type": "application/octet-stream",
+      "content-length": file.content.length,
+    });
+    response.end(file.content);
   }
 
   function listContracts(request, body, response) {
