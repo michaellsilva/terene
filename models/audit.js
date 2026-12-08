@@ -38,7 +38,7 @@ const RECENT_LIMIT = 20;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const PUBLIC_COLUMNS = `
-  id, status, reading_id, reading_finished_at, target_count, waiting_count, audited_count,
+  id, status, scope, reading_id, reading_finished_at, target_count, waiting_count, audited_count,
   failed_count, cities, error, created_at, started_at, finished_at
 `;
 
@@ -102,17 +102,25 @@ const collator = new Intl.Collator("pt-BR", {
   numeric: true,
 });
 
-// Creates a run and hands it to the worker, or returns the one already queued or running
-async function request() {
+// Creates a run and hands it to the worker, or returns the one already queued or running. With a
+// scope the run audits only that group of contracts; without one, all of them.
+async function request({ scope = null } = {}) {
+  if (scope !== null && !SCOPES.some((candidate) => candidate.id === scope)) {
+    throw new ValidationError({
+      message: `Grupo desconhecido: use ${listIds(SCOPES)}.`,
+    });
+  }
+
   if (!(await findLatestReading())) {
     throw noReading();
   }
 
   // Between the insert and the select the active run can finish, so it tries again
   for (let attempt = 1; attempt <= 3; attempt++) {
-    const inserted = await database.query(
-      `INSERT INTO audit_runs DEFAULT VALUES ON CONFLICT DO NOTHING RETURNING ${PUBLIC_COLUMNS};`,
-    );
+    const inserted = await database.query({
+      text: `INSERT INTO audit_runs (scope) VALUES ($1) ON CONFLICT DO NOTHING RETURNING ${PUBLIC_COLUMNS};`,
+      values: [scope],
+    });
 
     if (inserted.rowCount === 1) {
       const [run] = inserted.rows;
@@ -206,13 +214,15 @@ async function findLatest() {
 // worker shuts down; whatever it saved until then stays.
 async function run(runId, { signal } = {}) {
   const started = await database.query({
-    text: "UPDATE audit_runs SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING id;",
+    text: "UPDATE audit_runs SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING scope;",
     values: [runId],
   });
 
   if (started.rowCount === 0) {
     return;
   }
+
+  const scope = SCOPES.find(({ id }) => id === started.rows[0].scope);
 
   try {
     const reading = await findLatestReading();
@@ -236,7 +246,7 @@ async function run(runId, { signal } = {}) {
     const candidates = (
       await database.query({
         text: CANDIDATES,
-        values: [reading.id, AUDITED_STATUSES],
+        values: [reading.id, scope?.statuses ?? AUDITED_STATUSES],
       })
     ).rows;
     const plan = planRun(candidates, rules, readLimit());
@@ -291,9 +301,17 @@ async function run(runId, { signal } = {}) {
 // Which contracts this run reads. An approved contract with nothing to fix stays as it is; one with
 // findings is read again, in case it was fixed, and so are the ones not approved yet. A change of the
 // rules, or an approval after the audit, asks for a new look. The contracts never audited come first,
-// the approved ones ahead, then the ones looked at longest ago, and of those the newest contract,
-// which is the one the team can still fix; past the limit they wait for the next run.
+// the approved ones ahead. Of the ones audited before, the ones still on their way come first: they
+// are the ones that change from one day to the next. Then the ones looked at longest ago, and of those
+// the newest contract, which is the one the team can still fix; past the limit they wait for the next
+// run.
 function planRun(candidates, rules, limit) {
+  const onItsWay = (candidate) => !SETTLED_STATUSES.has(candidate.status);
+  // 0: approved and never audited; 1: on its way and never audited; 2: on its way; 3: approved
+  const turn = (candidate) =>
+    candidate.verdict === null
+      ? Number(onItsWay(candidate))
+      : 3 - Number(onItsWay(candidate));
   const due = candidates
     .filter(
       (candidate) =>
@@ -301,13 +319,11 @@ function planRun(candidates, rules, limit) {
         candidate.rules !== rules ||
         candidate.contract_status !== candidate.status ||
         candidate.verdict !== "clear" ||
-        !SETTLED_STATUSES.has(candidate.status),
+        onItsWay(candidate),
     )
     .sort(
       (first, second) =>
-        Number(first.verdict !== null) - Number(second.verdict !== null) ||
-        Number(!SETTLED_STATUSES.has(first.status)) -
-          Number(!SETTLED_STATUSES.has(second.status)) ||
+        turn(first) - turn(second) ||
         (first.checked_at?.getTime() ?? 0) -
           (second.checked_at?.getTime() ?? 0) ||
         Number(second.source_code) - Number(first.source_code),

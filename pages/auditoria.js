@@ -151,7 +151,12 @@ function AuditContent({ user, list, databaseError }) {
     setRequestError(null);
 
     try {
-      const response = await fetch("/api/v1/audit-runs", { method: "POST" });
+      // The run audits the group on the screen: the approved ones or the ones on their way
+      const response = await fetch("/api/v1/audit-runs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scope: list.scope }),
+      });
       const body = await response.json();
 
       if (response.ok) {

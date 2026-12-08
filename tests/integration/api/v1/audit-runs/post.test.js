@@ -7,10 +7,16 @@ beforeAll(async () => {
   await orchestrator.runPendingMigrations();
 });
 
-async function post() {
+async function post(body) {
   return fetch(
     "http://localhost:3000/api/v1/audit-runs",
-    await orchestrator.asAdministrator({ method: "POST" }),
+    await orchestrator.asAdministrator({
+      method: "POST",
+      ...(body && {
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    }),
   );
 }
 
@@ -75,6 +81,7 @@ describe("POST /api/v1/audit-runs", () => {
         expect(responseBody).toEqual({
           id: responseBody.id,
           status: "queued",
+          scope: null,
           reading_id: null,
           reading_finished_at: null,
           target_count: null,
@@ -116,6 +123,39 @@ describe("POST /api/v1/audit-runs", () => {
         const response = await post();
         expect(response.status).toBe(201);
         expect((await response.json()).id).not.toBe(firstId);
+      });
+
+      test("Queues a run of one group of contracts", async () => {
+        await database.query(
+          "UPDATE audit_runs SET status = 'done', finished_at = now();",
+        );
+
+        const response = await post({ scope: "open" });
+        expect(response.status).toBe(201);
+        expect(await response.json()).toMatchObject({
+          status: "queued",
+          scope: "open",
+        });
+      });
+
+      test("Refuses a group that does not exist", async () => {
+        await database.query(
+          "UPDATE audit_runs SET status = 'done', finished_at = now();",
+        );
+
+        const response = await post({ scope: "everything" });
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual({
+          name: "ValidationError",
+          message: 'Grupo desconhecido: use "approved", "open".',
+          action: "Confira os dados enviados e tente de novo.",
+          status_code: 400,
+        });
+
+        const count = await database.query(
+          "SELECT count(*)::int AS count FROM audit_runs WHERE status = 'queued';",
+        );
+        expect(count.rows[0].count).toBe(0);
       });
     });
   });

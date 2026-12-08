@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import database from "#infra/database.js";
 import authorization from "#models/authorization.js";
 import person from "#tests/e2e/person.js";
 import orchestrator from "#tests/orchestrator.js";
@@ -173,6 +174,23 @@ test.describe("An administrator", () => {
       await expect(
         adminPage.getByRole("row").filter({ hasText: "QD 01 LT 01" }),
       ).toContainText("Sem achados");
+    });
+
+    await test.step("The administrator asks for an audit of the contracts still on their way", async () => {
+      await adminPage.getByRole("link", { name: /^Em andamento/ }).click();
+      await expect(adminPage).toHaveURL(/grupo=open/);
+      await adminPage
+        .getByRole("button", { name: "Auditar cadastros" })
+        .click();
+
+      await expect(
+        adminPage.getByRole("button", { name: "Auditando…" }),
+      ).toBeDisabled();
+
+      const runs = await database.query(
+        "SELECT scope, status FROM audit_runs;",
+      );
+      expect(runs.rows).toEqual([{ scope: "open", status: "queued" }]);
     });
 
     await test.step("The colleague may not open the users page or the audit", async () => {

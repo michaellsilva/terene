@@ -23,9 +23,12 @@ async function getHandler(request, response) {
     );
 }
 
-// A run already queued or running comes back instead of a new one
+// A run already queued or running comes back instead of a new one. "scope" in the body audits only the
+// approved contracts or only the ones on their way.
 async function postHandler(request, response) {
-  const { run, created } = await audit.request();
+  const { run, created } = await audit.request({
+    scope: request.body?.scope ?? null,
+  });
   return response
     .status(created ? 201 : 200)
     .json(
