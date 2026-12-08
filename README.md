@@ -201,6 +201,32 @@ npm test -- tests/integration/api/v1/status/get.test.js  # uma suíte
 
 Os testes usam um banco próprio (`local_test_db`) e o `.env.test`, nunca o `.env.local`. O sistema de origem é um servidor falso (`tests/fake-source.js`) que escuta onde o `SOURCE_URL` aponta: `127.0.0.1:4010` no `.env.test`, ou outra porta pelo ambiente (`SOURCE_URL=http://127.0.0.1:4011 npm test`). Os emails vão para o Mailpit, e os testes os leem pela API dele. Pare o `npm run dev` antes do `npm test`: os dois usam a porta 3000.
 
+### O bot
+
+O bot usa o app como uma pessoa, num navegador de verdade (Chromium, com o Playwright), no mesmo ambiente dos testes. São três jornadas:
+
+- **Pessoa nova** (`tests/e2e/new-account.test.js`): cria a conta, ativa pelo link do email e entra. Também troca a senha esquecida e volta, depois do login, para um link que alguém mandou.
+- **Administrador** (`tests/e2e/administrator.test.js`): libera uma cidade para uma conta nova na tela de usuários e, depois, o "pode buscar". A colega vê só aquela cidade e, depois, o "Ler agora".
+- **Operadora** (`tests/e2e/operator.test.js`):
+  - clica em "Ler agora";
+  - abre os contratos com pendência, com o que o chat de cada um diz;
+  - busca por corretor;
+  - verifica as assinaturas dos aprovados;
+  - atualiza um contrato que mudou no sistema de origem;
+  - abre os três relatórios e baixa a imagem do primeiro;
+  - confere o worker na tela de status.
+
+```bash
+npx playwright install chromium                  # uma vez: o navegador do bot
+npm run test:e2e                                 # todas as jornadas
+npm run test:e2e -- tests/e2e/operator.test.js   # uma jornada
+npm run test:e2e -- --headed                     # com a janela do navegador aberta
+npm run test:e2e -- --ui                         # passo a passo, na interface do Playwright
+npx playwright show-report                       # o relatório da última rodada
+```
+
+Como o `npm test`, ele sobe o `next dev` na porta 3000, e recusa rodar se outro servidor já estiver nela: pare o `npm run dev` antes. Quando uma jornada falha, o relatório guarda o passo em que ela parou, a tela e o trace.
+
 ## Qualidade
 
 - `npm run lint` roda Prettier, ESLint e secretlint; `npm run lint:prettier:fix` formata.
