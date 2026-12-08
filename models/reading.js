@@ -192,7 +192,7 @@ async function collect(readingId, { signal, sweepAfter = false } = {}) {
 
   if (connection && sweepAfter && !signal?.aborted) {
     try {
-      await signature.request();
+      await signature.request({ auditAfter: true });
     } catch (error) {
       console.error(
         `[worker] reading ${readingId}: the signature sweep after it was not queued: ${error.message}`,

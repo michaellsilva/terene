@@ -207,8 +207,13 @@ async function countPendingSignatures(readingId, user) {
   return result.rows;
 }
 
+// "QD 032 LT 008" as { block: "032", lot: "008" }; both null for a unit out of the pattern
+function unitOf(identifier) {
+  const unit = UNIT.exec(identifier);
+  return { block: unit?.[1] ?? null, lot: unit?.[2] ?? null };
+}
+
 function toContract(row) {
-  const unit = UNIT.exec(row.identifier);
   const withSignatures = SIGNED_STATUSES.has(row.status);
 
   return {
@@ -217,8 +222,7 @@ function toContract(row) {
     city: row.city_name,
     development: row.development,
     identifier: row.identifier,
-    block: unit?.[1] ?? null,
-    lot: unit?.[2] ?? null,
+    ...unitOf(row.identifier),
     broker: row.broker,
     reviewer: row.reviewer,
     status: row.status,
@@ -321,6 +325,7 @@ const contract = {
   listLatest,
   findLatest,
   narrow,
+  unitOf,
   byUnit,
   countPendingSignatures,
 };

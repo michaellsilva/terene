@@ -205,6 +205,55 @@ function robotRequest(id, at, { field }) {
   return correctionRequest(id, at, { field, name: ROBOT, note: "Round card" });
 }
 
+// Codes of tests/fake-source.profile.json for the registration of a client
+const PERSON = { person: 1, company: 2 };
+const PHONE = { mobile: 60, reference: 61 };
+const LINKED = { spouse: 80, representative: 81 };
+const FILE = {
+  identity: 70,
+  driverLicense: 71,
+  taxId: 72,
+  addressProof: 73,
+  birthCertificate: 74,
+  marriageCertificate: 75,
+  annotation: 76,
+  spouseIdentity: 77,
+  other: 78,
+  // A type the profile does not list
+  unlisted: 79,
+};
+
+// The registration of the client of contract `id` as the external system keeps it, with nothing for the
+// audit to find: a single person, the second address filled in, two reference contacts and the three
+// documents attached. The personal data around what the app reads is there like in the real one, and the
+// app must keep none of it.
+function sourcePerson(id, overrides = {}) {
+  return {
+    document: `9${String(id).padStart(10, "0")}`,
+    name: `Cliente ${id}`,
+    seller: "vendedor.teste",
+    kind: PERSON.person,
+    born: "01/02/1990",
+    marital: "Single",
+    regime: "",
+    idNumber: "1234567",
+    mother: `Mãe do Cliente ${id}`,
+    job: "Analista",
+    email: `cliente${id}@example.com`,
+    origin: 3,
+    home: { street: "Rua Um", number: "10", zip: "57000000" },
+    other: { street: "Rua Dois", number: "20", zip: "57000001" },
+    phones: [
+      { type: PHONE.mobile, number: "82999990000" },
+      { type: PHONE.reference, number: "82999990001" },
+      { type: PHONE.reference, number: "82999990002" },
+    ],
+    linked: [],
+    files: [FILE.identity, FILE.addressProof, FILE.birthCertificate],
+    ...overrides,
+  };
+}
+
 async function start() {
   // Where the worker looks for it: the SOURCE_URL of .env.test, unless the environment gives another
   const address = new URL(process.env.SOURCE_URL);
@@ -254,6 +303,17 @@ async function start() {
       chatDelay: 0,
       // Runs before each chat is served, before the session is checked: (code) => void
       onChat: null,
+      // The clients' registrations, as sourcePerson makes them
+      people: [],
+      // The name and the seller of each search for a person
+      peopleSearches: [],
+      // The documents whose registration and attachments were read
+      personRequests: [],
+      fileRequests: [],
+      // Documents whose registration answers with an error, and the HTTP status of it
+      failingPeople: new Map(),
+      // Milliseconds each registration takes, to stop the worker in the middle
+      personDelay: 0,
     });
   }
 
@@ -293,6 +353,18 @@ async function start() {
 
     if (request.method === "GET" && request.url.startsWith("/chat?")) {
       return chat(request, response);
+    }
+
+    if (request.method === "GET" && request.url.startsWith("/people?")) {
+      return searchPeople(request, response);
+    }
+
+    if (request.method === "POST" && request.url === "/person") {
+      return person(request, body, response);
+    }
+
+    if (request.method === "POST" && request.url === "/person-files") {
+      return personFiles(request, body, response);
     }
 
     return send(response, 404, "text/plain", "Not found");
@@ -483,6 +555,106 @@ async function start() {
     );
   }
 
+  // Like the real one, the search finds the name inside longer names, and lists each person with the
+  // document and the phone
+  function searchPeople(request, response) {
+    if (!hasSession(request)) {
+      return redirectToSignIn(response);
+    }
+
+    const query = new URL(request.url, address.origin).searchParams;
+    const name = query.get("name");
+    const seller = query.get("seller");
+
+    if (!name || seller === null || query.get("document") !== "") {
+      return send(response, 400, "text/plain", "Bad request");
+    }
+
+    state.peopleSearches.push({ name, seller });
+
+    return send(
+      response,
+      200,
+      "application/json",
+      JSON.stringify({
+        result: state.people
+          .filter(
+            (candidate) =>
+              candidate.name.toUpperCase().includes(name.toUpperCase()) &&
+              (seller === "" || candidate.seller === seller),
+          )
+          .map((found) => ({
+            name: found.name,
+            document: found.document,
+            seller: found.seller,
+            phone: found.phones[0]?.number ?? null,
+            files: found.files.length,
+          })),
+      }),
+    );
+  }
+
+  async function person(request, body, response) {
+    if (!hasSession(request)) {
+      return redirectToSignIn(response);
+    }
+
+    const document = new URLSearchParams(body).get("document");
+    state.personRequests.push(document);
+
+    if (state.personDelay > 0) {
+      await new Promise((resolve) => setTimeout(resolve, state.personDelay));
+    }
+
+    if (state.failingPeople.has(document)) {
+      return send(
+        response,
+        state.failingPeople.get(document),
+        "text/plain",
+        "Server error",
+      );
+    }
+
+    const found = state.people.find(
+      (candidate) => candidate.document === document,
+    );
+    const registration = found && { ...found };
+    delete registration?.files;
+
+    return send(
+      response,
+      200,
+      "application/json",
+      JSON.stringify({ result: registration ?? null }),
+    );
+  }
+
+  // The attachments of a person: the type and where the file is
+  function personFiles(request, body, response) {
+    if (!hasSession(request)) {
+      return redirectToSignIn(response);
+    }
+
+    const document = new URLSearchParams(body).get("document");
+    state.fileRequests.push(document);
+    const found = state.people.find(
+      (candidate) => candidate.document === document,
+    );
+
+    return send(
+      response,
+      200,
+      "application/json",
+      JSON.stringify(
+        (found?.files ?? []).map((type, index) => ({
+          id: index + 1,
+          type: { id: type, name: `Type ${type}` },
+          url: `https://files.example.com/${document}-${index + 1}.pdf`,
+        })),
+      ),
+    );
+  }
+
   function listContracts(request, body, response) {
     if (!hasSession(request)) {
       return redirectToSignIn(response);
@@ -576,6 +748,12 @@ async function start() {
     failChat(code, status = 500) {
       state.failingChats.set(code, status);
     },
+    setPeople(people) {
+      state.people = people;
+    },
+    failPerson(document, status = 500) {
+      state.failingPeople.set(document, status);
+    },
     expireSessions() {
       state.sessions.clear();
     },
@@ -598,6 +776,11 @@ const fakeSource = {
   CHAT,
   AUTHOR,
   REQUEST_STATE,
+  PERSON,
+  PHONE,
+  LINKED,
+  FILE,
+  sourcePerson,
   chatText,
   correctionRequest,
   requestStatusChange,

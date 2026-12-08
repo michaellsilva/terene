@@ -69,8 +69,10 @@ async function insertDoneReading({
   return result.rows[0].id;
 }
 
-// [code, development, identifier, broker, reviewer, status, signature state or null, pendency or null]
+// [code, development, identifier, broker, reviewer, status, signature state or null, pendency or null,
+// audit or null]
 // A pendency is { items, automatic, last_message, error }, read at 2026-12-01T16:00Z unless items is null.
+// An audit is { verdict, findings, facts, error }, given at 2026-12-01T17:00Z unless verdict is null.
 // The contracts are of city: { code, name }, sent at sentAt.
 async function insertContracts(
   readingId,
@@ -86,6 +88,7 @@ async function insertContracts(
     status,
     signature,
     pendency,
+    audit,
   ] of rows) {
     const inserted = await database.query({
       text: `
@@ -117,6 +120,31 @@ async function insertContracts(
       await database.query({
         text: "INSERT INTO contract_signatures (contract_id, state, checked_at) VALUES ($1, $2, '2026-12-01T15:30:00Z');",
         values: [inserted.rows[0].id, signature],
+      });
+    }
+
+    if (audit) {
+      await database.query({
+        text: `
+          INSERT INTO contract_audits (
+            contract_id, verdict, findings, facts, contract_status, rules, audited_at, error, checked_at
+          )
+          VALUES (
+            $1, $2::text, $3, $4, $5, 'seed',
+            CASE WHEN $2::text IS NOT NULL THEN '2026-12-01T17:00:00Z'::timestamptz END, $6,
+            '2026-12-01T17:00:00Z'
+          );
+        `,
+        values: [
+          inserted.rows[0].id,
+          audit.verdict ?? null,
+          audit.verdict ? JSON.stringify(audit.findings ?? []) : null,
+          audit.verdict
+            ? JSON.stringify(audit.facts ?? { person: "found" })
+            : null,
+          status,
+          audit.error ?? null,
+        ],
       });
     }
 

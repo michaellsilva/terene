@@ -1,0 +1,679 @@
+import { setTimeout as sleep } from "node:timers/promises";
+import database from "#infra/database.js";
+import {
+  InternalServerError,
+  NotFoundError,
+  ServiceError,
+  SourceError,
+  ValidationError,
+} from "#infra/errors.js";
+import queue from "#infra/queue.js";
+import source from "#infra/source.js";
+import auditRules from "#models/audit-rules.js";
+import authorization from "#models/authorization.js";
+import cityCounters from "#models/city-counters.js";
+import contract from "#models/contract.js";
+
+// The audit reads the registration of the client of each contract in the external system and says what
+// is missing in it: a required field in blank, the second address, the reference contacts, a document
+// not attached (models/audit-rules.js). It only reads, and keeps no value of the registration: what is
+// saved of each contract is the verdict, the findings and a few counts.
+//
+// An approved contract with nothing to fix in the registration is not read again. The ones still on
+// their way are read again at every run: the broker is still fixing them.
+const SCOPES = auditRules.scopes;
+const DEFAULT_SCOPE = auditRules.defaultScope;
+const DEFAULT_VERDICT = auditRules.defaultVerdict;
+const ALL_VERDICTS = auditRules.allVerdicts;
+const AUDITED_STATUSES = SCOPES.flatMap((scope) => scope.statuses);
+const SETTLED_STATUSES = new Set(
+  SCOPES.find((scope) => scope.id === DEFAULT_SCOPE).statuses,
+);
+// A run reads this many registrations and leaves the rest for the next one, so no run weighs on the
+// external system for hours: AUDIT_RUN_LIMIT changes it
+const DEFAULT_RUN_LIMIT = 500;
+const MAX_BACKOFF_MS = 30_000;
+const MAX_FAILURES_IN_A_ROW = 8;
+const RECENT_LIMIT = 20;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const PUBLIC_COLUMNS = `
+  id, status, reading_id, reading_finished_at, target_count, waiting_count, audited_count,
+  failed_count, cities, error, created_at, started_at, finished_at
+`;
+
+const LATEST_READING =
+  "SELECT id, finished_at FROM readings WHERE status = 'done' ORDER BY finished_at DESC LIMIT 1;";
+
+const CANDIDATES = `
+  SELECT
+    contracts.id, contracts.source_code, contracts.city_code, contracts.client_name,
+    contracts.seller, contracts.status,
+    contract_audits.verdict, contract_audits.contract_status, contract_audits.rules,
+    contract_audits.checked_at
+  FROM contracts
+  LEFT JOIN contract_audits ON contract_audits.contract_id = contracts.id
+  WHERE contracts.last_reading_id = $1 AND contracts.status = ANY($2::text[]);
+`;
+
+// $1 is the run
+const SAVE_AUDIT = `
+  INSERT INTO contract_audits (
+    contract_id, verdict, findings, facts, contract_status, rules, audited_at, error, checked_at,
+    run_id
+  )
+  VALUES ($2, $3, $4, $5, $6, $7, now(), NULL, now(), $1::uuid)
+  ON CONFLICT (contract_id) DO UPDATE SET
+    verdict = EXCLUDED.verdict,
+    findings = EXCLUDED.findings,
+    facts = EXCLUDED.facts,
+    contract_status = EXCLUDED.contract_status,
+    rules = EXCLUDED.rules,
+    audited_at = EXCLUDED.audited_at,
+    error = NULL,
+    checked_at = EXCLUDED.checked_at,
+    run_id = EXCLUDED.run_id
+`;
+
+// A refused registration keeps the verdict it had before, with the reason next to it
+const SAVE_REFUSAL = `
+  INSERT INTO contract_audits (contract_id, error, checked_at, run_id)
+  VALUES ($2, $3, now(), $1::uuid)
+  ON CONFLICT (contract_id) DO UPDATE SET
+    error = EXCLUDED.error,
+    checked_at = EXCLUDED.checked_at,
+    run_id = EXCLUDED.run_id
+`;
+
+const LATEST_AUDITS = `
+  SELECT
+    contracts.source_code, contracts.city_name, contracts.development, contracts.identifier,
+    contracts.broker, contracts.reviewer, contracts.status, contracts.sent_at,
+    contract_audits.verdict, contract_audits.findings, contract_audits.facts,
+    contract_audits.audited_at, contract_audits.error, contract_audits.checked_at
+  FROM contracts
+  LEFT JOIN contract_audits ON contract_audits.contract_id = contracts.id
+  WHERE contracts.last_reading_id = $1 AND contracts.status = ANY($2::text[])
+    AND ($3::text[] IS NULL OR contracts.city_code = ANY($3::text[]));
+`;
+
+const collator = new Intl.Collator("pt-BR", {
+  sensitivity: "base",
+  numeric: true,
+});
+
+// Creates a run and hands it to the worker, or returns the one already queued or running
+async function request() {
+  if (!(await findLatestReading())) {
+    throw noReading();
+  }
+
+  // Between the insert and the select the active run can finish, so it tries again
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const inserted = await database.query(
+      `INSERT INTO audit_runs DEFAULT VALUES ON CONFLICT DO NOTHING RETURNING ${PUBLIC_COLUMNS};`,
+    );
+
+    if (inserted.rowCount === 1) {
+      const [run] = inserted.rows;
+
+      try {
+        await queue.send(queue.names.auditRuns, { runId: run.id });
+      } catch (error) {
+        await recordFailure(run.id, error);
+        throw error;
+      }
+
+      return { run: serialize(run), created: true };
+    }
+
+    const active = await database.query(
+      `SELECT ${PUBLIC_COLUMNS} FROM audit_runs WHERE status IN ('queued', 'running') LIMIT 1;`,
+    );
+
+    if (active.rowCount === 1) {
+      return { run: serialize(active.rows[0]), created: false };
+    }
+  }
+
+  throw new ServiceError({
+    message: "Não deu para pôr a auditoria dos cadastros na fila.",
+  });
+}
+
+// After the nightly signature sweep, when the profile reads the registrations. A run that cannot be
+// queued does not fail the sweep's job.
+async function requestAfterSweep(connection) {
+  if (!connection?.readsRegistration) {
+    return;
+  }
+
+  try {
+    await request();
+  } catch (error) {
+    console.error(
+      `[worker] the audit after the nightly sweep was not queued: ${error.message}`,
+    );
+  }
+}
+
+async function findRecent() {
+  const result = await database.query(
+    `SELECT ${PUBLIC_COLUMNS} FROM audit_runs ORDER BY created_at DESC LIMIT ${RECENT_LIMIT};`,
+  );
+
+  return result.rows.map(serialize);
+}
+
+async function findById(id) {
+  const notFound = new NotFoundError({
+    message: "Auditoria não encontrada.",
+    action: "Verifique se o id da auditoria está certo.",
+  });
+
+  if (!UUID.test(String(id))) {
+    throw notFound;
+  }
+
+  const result = await database.query({
+    text: `SELECT ${PUBLIC_COLUMNS} FROM audit_runs WHERE id = $1;`,
+    values: [id],
+  });
+
+  if (result.rowCount === 0) {
+    throw notFound;
+  }
+
+  return serialize(result.rows[0]);
+}
+
+// The latest run, whatever its status, and the latest one that finished well
+async function findLatest() {
+  const [latest, latestDone] = await Promise.all([
+    database.query(
+      `SELECT ${PUBLIC_COLUMNS} FROM audit_runs ORDER BY created_at DESC LIMIT 1;`,
+    ),
+    database.query(
+      `SELECT ${PUBLIC_COLUMNS} FROM audit_runs WHERE status = 'done' ORDER BY finished_at DESC LIMIT 1;`,
+    ),
+  ]);
+  const first = (result) => (result.rows[0] ? serialize(result.rows[0]) : null);
+
+  return { latest: first(latest), latestDone: first(latestDone) };
+}
+
+// Run by the worker for each run in the queue. The signal stops it between two contracts when the
+// worker shuts down; whatever it saved until then stays.
+async function run(runId, { signal } = {}) {
+  const started = await database.query({
+    text: "UPDATE audit_runs SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING id;",
+    values: [runId],
+  });
+
+  if (started.rowCount === 0) {
+    return;
+  }
+
+  try {
+    const reading = await findLatestReading();
+
+    if (!reading) {
+      throw noReading();
+    }
+
+    const connection = await source.connect();
+
+    if (!connection.readsRegistration) {
+      throw new SourceError({
+        message:
+          "O perfil do sistema de origem não tem as consultas do cadastro do cliente.",
+        action:
+          "Acrescente registration ao perfil apontado por SOURCE_PROFILE.",
+      });
+    }
+
+    const rules = `${auditRules.version}.${connection.registrationVersion}`;
+    const candidates = (
+      await database.query({
+        text: CANDIDATES,
+        values: [reading.id, AUDITED_STATUSES],
+      })
+    ).rows;
+    const plan = planRun(candidates, rules, readLimit());
+
+    await database.query({
+      text: `
+        UPDATE audit_runs
+        SET reading_id = $2, reading_finished_at = $3, target_count = $4, waiting_count = $5,
+          cities = $6
+        WHERE id = $1;
+      `,
+      values: [
+        runId,
+        reading.id,
+        reading.finished_at,
+        plan.targets.length,
+        plan.waiting,
+        JSON.stringify(plan.cities),
+      ],
+    });
+
+    console.log(
+      `[worker] audit run ${runId}: ${plan.targets.length} registrations to read, ${plan.waiting} left for the next run`,
+    );
+
+    const outcome = await auditTargets({
+      runId,
+      connection,
+      targets: plan.targets,
+      rules,
+      signal,
+    });
+
+    await database.query({
+      text: "UPDATE audit_runs SET status = 'done', finished_at = now() WHERE id = $1;",
+      values: [runId],
+    });
+
+    console.log(
+      `[worker] audit run ${runId}: done, ${outcome.audited} registrations read, ${outcome.failed} refused`,
+    );
+  } catch (error) {
+    if (signal?.aborted) {
+      await saveFailure(runId, INTERRUPTED);
+      return;
+    }
+
+    await recordFailure(runId, error);
+  }
+}
+
+// Which contracts this run reads. An approved contract with nothing to fix stays as it is; one with
+// findings is read again, in case it was fixed, and so are the ones not approved yet. A change of the
+// rules, or an approval after the audit, asks for a new look. The contracts never audited come first,
+// the approved ones ahead, then the ones looked at longest ago, and of those the newest contract,
+// which is the one the team can still fix; past the limit they wait for the next run.
+function planRun(candidates, rules, limit) {
+  const due = candidates
+    .filter(
+      (candidate) =>
+        candidate.verdict === null ||
+        candidate.rules !== rules ||
+        candidate.contract_status !== candidate.status ||
+        candidate.verdict !== "clear" ||
+        !SETTLED_STATUSES.has(candidate.status),
+    )
+    .sort(
+      (first, second) =>
+        Number(first.verdict !== null) - Number(second.verdict !== null) ||
+        Number(!SETTLED_STATUSES.has(first.status)) -
+          Number(!SETTLED_STATUSES.has(second.status)) ||
+        (first.checked_at?.getTime() ?? 0) -
+          (second.checked_at?.getTime() ?? 0) ||
+        Number(second.source_code) - Number(first.source_code),
+    );
+  const targets = due.slice(0, limit);
+  const cities = new Map();
+
+  for (const [index, candidate] of due.entries()) {
+    const city = cities.get(candidate.city_code) ?? {
+      code: candidate.city_code,
+      target_count: 0,
+      waiting_count: 0,
+      audited_count: 0,
+      failed_count: 0,
+    };
+
+    cities.set(candidate.city_code, city);
+
+    if (index < limit) {
+      city.target_count++;
+    } else {
+      city.waiting_count++;
+    }
+  }
+
+  return {
+    targets,
+    waiting: due.length - targets.length,
+    cities: [...cities.values()].sort((first, second) =>
+      first.code.localeCompare(second.code, "en", { numeric: true }),
+    ),
+  };
+}
+
+// Reads the registrations one at a time and saves each contract as soon as its answer arrives
+async function auditTargets({ runId, connection, targets, rules, signal }) {
+  const outcome = { audited: 0, failed: 0 };
+  let failuresInARow = 0;
+
+  for (const [index, target] of targets.entries()) {
+    signal?.throwIfAborted();
+
+    if (index > 0) {
+      await sleep(
+        failuresInARow > 0
+          ? Math.min(connection.pauseMs * 4 * failuresInARow, MAX_BACKOFF_MS)
+          : connection.pauseMs,
+        undefined,
+        { signal },
+      );
+    }
+
+    let registration;
+
+    try {
+      registration = await connection.readRegistration({
+        clientName: target.client_name,
+        seller: target.seller,
+      });
+    } catch (error) {
+      if (!(error instanceof SourceError || error instanceof ServiceError)) {
+        throw error;
+      }
+
+      failuresInARow++;
+      outcome.failed++;
+      await database.query({
+        text: `
+          WITH saved AS (${SAVE_REFUSAL})
+          UPDATE audit_runs
+          SET failed_count = failed_count + 1, cities = ${cityCounters.raise(cityCounters.cityOfContract("$2"), { failed_count: 1 })}
+          WHERE id = $1;
+        `,
+        values: [runId, target.id, error.message],
+      });
+
+      if (failuresInARow >= MAX_FAILURES_IN_A_ROW) {
+        throw new SourceError({
+          message: `O sistema de origem recusou ${MAX_FAILURES_IN_A_ROW} consultas de cadastro seguidas.`,
+          action:
+            "O que já foi auditado ficou salvo. Tente de novo em alguns minutos.",
+        });
+      }
+
+      continue;
+    }
+
+    failuresInARow = 0;
+    outcome.audited++;
+    const { verdict, findings, facts } = auditRules.evaluate(registration);
+
+    await database.query({
+      text: `
+        WITH saved AS (${SAVE_AUDIT})
+        UPDATE audit_runs
+        SET audited_count = audited_count + 1, cities = ${cityCounters.raise(cityCounters.cityOfContract("$2"), { audited_count: 1 })}
+        WHERE id = $1;
+      `,
+      values: [
+        runId,
+        target.id,
+        verdict,
+        JSON.stringify(findings),
+        JSON.stringify(facts),
+        target.status,
+        rules,
+      ],
+    });
+  }
+
+  return outcome;
+}
+
+// The contracts of the latest reading with what the audit found, of one city and development or of all
+// the cities the user sees: the approved ones or the ones on their way, with one verdict or all. With
+// each contract goes what the team needs to find it (block and lot, broker and attendant), never the
+// client. The counts by finding and by attendant are of the whole scope, whatever the verdict chosen.
+async function listLatest({
+  user,
+  city = null,
+  development = null,
+  scope = DEFAULT_SCOPE,
+  verdict = DEFAULT_VERDICT,
+} = {}) {
+  const selectedScope = SCOPES.find((candidate) => candidate.id === scope);
+
+  if (!selectedScope) {
+    throw new ValidationError({
+      message: `Grupo desconhecido: use ${listIds(SCOPES)}.`,
+    });
+  }
+
+  if (
+    verdict !== ALL_VERDICTS &&
+    !auditRules.verdicts.some((candidate) => candidate.id === verdict)
+  ) {
+    throw new ValidationError({
+      message: `Resultado desconhecido: use "${ALL_VERDICTS}", ${listIds(auditRules.verdicts)}.`,
+    });
+  }
+
+  const [reading, runs] = await Promise.all([
+    findLatestReading(),
+    findLatest(),
+  ]);
+  const rows = reading
+    ? (
+        await database.query({
+          text: LATEST_AUDITS,
+          values: [
+            reading.id,
+            AUDITED_STATUSES,
+            authorization.visibleCities(user),
+          ],
+        })
+      ).rows.map(toContract)
+    : [];
+  const place = contract.narrow(rows, { city, development });
+  const inScope = place.contracts.filter((row) =>
+    selectedScope.statuses.includes(row.status),
+  );
+  const shown =
+    verdict === ALL_VERDICTS
+      ? inScope
+      : inScope.filter((row) => row.verdict === verdict);
+
+  return {
+    latestReading: reading && {
+      id: reading.id,
+      finished_at: reading.finished_at.toISOString(),
+    },
+    latestRun:
+      runs.latest &&
+      authorization.filterOutput(user, "read:audit_run", runs.latest),
+    latestDoneRun:
+      runs.latestDone &&
+      authorization.filterOutput(user, "read:audit_run", runs.latestDone),
+    cities: place.cities,
+    city: place.city,
+    developments: place.developments,
+    development: place.development,
+    scope: selectedScope.id,
+    scope_counts: Object.fromEntries(
+      SCOPES.map(({ id, statuses }) => [
+        id,
+        place.contracts.filter((row) => statuses.includes(row.status)).length,
+      ]),
+    ),
+    verdict,
+    verdict_counts: {
+      [ALL_VERDICTS]: inScope.length,
+      ...Object.fromEntries(
+        auditRules.verdicts.map(({ id }) => [
+          id,
+          inScope.filter((row) => row.verdict === id).length,
+        ]),
+      ),
+    },
+    finding_counts: countFindings(inScope),
+    reviewers: countByReviewer(inScope),
+    contracts: shown.sort(contract.byUnit),
+  };
+}
+
+function toContract(row) {
+  return {
+    source_code: Number(row.source_code),
+    city: row.city_name,
+    development: row.development,
+    identifier: row.identifier,
+    ...contract.unitOf(row.identifier),
+    broker: row.broker,
+    reviewer: row.reviewer,
+    status: row.status,
+    sent_at: row.sent_at.toISOString(),
+    verdict: row.verdict ?? "unaudited",
+    findings: row.findings ?? [],
+    facts: row.facts,
+    audited_at: row.audited_at?.toISOString() ?? null,
+    error: row.error,
+    checked_at: row.checked_at?.toISOString() ?? null,
+  };
+}
+
+// How many contracts have each finding, the most common first: { key, label, group, count }. A document
+// that may be attached under another type is not counted.
+function countFindings(contracts) {
+  const counts = new Map();
+
+  for (const row of contracts) {
+    const seen = new Set();
+
+    for (const finding of row.findings.filter(auditRules.isCertain)) {
+      const key = auditRules.keyOf(finding);
+
+      if (seen.has(key)) {
+        continue;
+      }
+
+      seen.add(key);
+      const count = counts.get(key) ?? {
+        key,
+        label: auditRules.describeKind(finding),
+        group: auditRules.groupOf(finding),
+        count: 0,
+      };
+      count.count++;
+      counts.set(key, count);
+    }
+  }
+
+  return [...counts.values()].sort(
+    (first, second) =>
+      second.count - first.count || collator.compare(first.label, second.label),
+  );
+}
+
+// Each attendant's contracts by verdict, the ones with more findings first: { reviewer, total,
+// findings, clear, unknown, unaudited }. A contract without an attendant goes under null.
+function countByReviewer(contracts) {
+  const reviewers = new Map();
+
+  for (const row of contracts) {
+    const reviewer = reviewers.get(row.reviewer) ?? {
+      reviewer: row.reviewer,
+      total: 0,
+      findings: 0,
+      clear: 0,
+      unknown: 0,
+      unaudited: 0,
+    };
+
+    reviewer.total++;
+    reviewer[row.verdict]++;
+    reviewers.set(row.reviewer, reviewer);
+  }
+
+  return [...reviewers.values()].sort(
+    (first, second) =>
+      second.findings - first.findings ||
+      second.total - first.total ||
+      collator.compare(first.reviewer ?? "", second.reviewer ?? ""),
+  );
+}
+
+function readLimit() {
+  const value = Number(process.env.AUDIT_RUN_LIMIT);
+  return Number.isInteger(value) && value > 0 ? value : DEFAULT_RUN_LIMIT;
+}
+
+function listIds(items) {
+  return items.map(({ id }) => `"${id}"`).join(", ");
+}
+
+async function findLatestReading() {
+  const result = await database.query(LATEST_READING);
+  return result.rows[0] ?? null;
+}
+
+async function recordFailure(runId, error) {
+  const publicError =
+    error instanceof SourceError ||
+    error instanceof ServiceError ||
+    error instanceof ValidationError
+      ? error
+      : new InternalServerError({ cause: error });
+
+  console.error(
+    `[worker] audit run ${runId} failed: ${publicError.message}`,
+    publicError instanceof InternalServerError ? error : "",
+  );
+
+  const { name, message, action } = publicError.toJSON();
+  await saveFailure(runId, { name, message, action });
+}
+
+async function saveFailure(runId, error) {
+  await database.query({
+    text: "UPDATE audit_runs SET status = 'failed', error = $2, finished_at = now() WHERE id = $1;",
+    values: [runId, JSON.stringify(error)],
+  });
+}
+
+const INTERRUPTED = {
+  name: "InterruptedError",
+  message:
+    "A auditoria dos cadastros parou no meio porque o worker foi desligado.",
+  action:
+    "O que já foi auditado ficou salvo. Clique em Auditar cadastros para continuar.",
+};
+
+// A run the worker was doing when it stopped would stay "running" forever
+async function failInterrupted() {
+  await database.query({
+    text: "UPDATE audit_runs SET status = 'failed', error = $1, finished_at = now() WHERE status = 'running';",
+    values: [JSON.stringify(INTERRUPTED)],
+  });
+}
+
+function noReading() {
+  return new ValidationError({
+    message:
+      "Ainda não há leitura concluída para saber quais contratos auditar.",
+    action:
+      "Clique em Ler agora na conferência de contratos e peça a auditoria de novo.",
+  });
+}
+
+function serialize(row) {
+  return Object.fromEntries(
+    Object.entries(row).map(([key, value]) => [
+      key,
+      value instanceof Date ? value.toISOString() : value,
+    ]),
+  );
+}
+
+const audit = {
+  request,
+  requestAfterSweep,
+  findRecent,
+  findById,
+  findLatest,
+  listLatest,
+  run,
+  failInterrupted,
+};
+
+export default audit;

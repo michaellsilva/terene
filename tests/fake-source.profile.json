@@ -179,5 +179,174 @@
         }
       ]
     }
+  },
+  "registration": {
+    "search": {
+      "path": "/people",
+      "query": {
+        "name": "{name}",
+        "seller": "{seller}",
+        "document": ""
+      },
+      "items": "result",
+      "fields": {
+        "name": "name",
+        "document": "document"
+      }
+    },
+    "detail": {
+      "path": "/person",
+      "body": {
+        "document": "{document}"
+      },
+      "bodyFormat": "form",
+      "root": "result",
+      "company": {
+        "field": "kind",
+        "values": ["2"]
+      },
+      "required": [
+        {
+          "id": "birth_date",
+          "label": "Nascimento",
+          "field": "born"
+        },
+        {
+          "id": "mother_name",
+          "label": "Nome da mãe",
+          "field": "mother"
+        },
+        {
+          "id": "zip",
+          "label": "CEP",
+          "field": "home.zip"
+        },
+        {
+          "id": "email",
+          "label": "E-mail",
+          "field": "email"
+        },
+        {
+          "id": "origin",
+          "label": "Origem do contato",
+          "field": "origin",
+          "blankValues": ["0"]
+        }
+      ],
+      "maritalStatus": {
+        "field": "marital",
+        "statuses": [
+          {
+            "status": "single",
+            "pattern": "^SINGLE$"
+          },
+          {
+            "status": "married",
+            "pattern": "^MARRIED$"
+          },
+          {
+            "status": "stable_union",
+            "pattern": "UNION"
+          },
+          {
+            "status": "divorced",
+            "pattern": "^DIVORCED$"
+          },
+          {
+            "status": "widowed",
+            "pattern": "^WIDOW"
+          }
+        ],
+        "coupleRequired": [
+          {
+            "id": "regime",
+            "label": "Regime de bens",
+            "field": "regime"
+          }
+        ]
+      },
+      "secondAddress": {
+        "fields": ["other.street", "other.number", "other.zip"],
+        "sameAs": [
+          ["other.zip", "home.zip"],
+          ["other.number", "home.number"]
+        ]
+      },
+      "phones": {
+        "items": "phones",
+        "type": "type",
+        "referenceTypes": ["61"],
+        "minimumReferences": 2
+      },
+      "email": "email",
+      "linked": {
+        "items": "linked",
+        "document": "document",
+        "kind": "role",
+        "spouseKinds": ["80"],
+        "spouseRequired": [
+          {
+            "id": "mother_name",
+            "label": "Nome da mãe",
+            "field": "mother"
+          },
+          {
+            "id": "job",
+            "label": "Profissão",
+            "field": "job"
+          }
+        ]
+      }
+    },
+    "attachments": {
+      "path": "/person-files",
+      "body": {
+        "document": "{document}"
+      },
+      "bodyFormat": "form",
+      "type": "type.id",
+      "kinds": {
+        "70": "identity",
+        "71": "identity",
+        "72": "tax_id",
+        "73": "address_proof",
+        "74": "birth_certificate",
+        "75": "marriage_certificate",
+        "76": "annotation",
+        "77": "spouse_identity",
+        "78": "other"
+      },
+      "required": [
+        {
+          "id": "identity",
+          "label": "Documento de identidade",
+          "anyOf": ["identity"]
+        },
+        {
+          "id": "address_proof",
+          "label": "Comprovante de endereço",
+          "anyOf": ["address_proof"]
+        },
+        {
+          "id": "birth_certificate",
+          "label": "Certidão de nascimento",
+          "anyOf": ["birth_certificate"],
+          "when": ["single"]
+        },
+        {
+          "id": "marriage_certificate",
+          "label": "Certidão de casamento",
+          "anyOf": ["marriage_certificate", "annotation"],
+          "when": ["married", "stable_union", "divorced", "widowed"]
+        },
+        {
+          "id": "spouse_identity",
+          "label": "Documento do cônjuge",
+          "anyOf": ["spouse_identity"],
+          "when": ["married", "stable_union"],
+          "inSpouse": ["identity"]
+        }
+      ]
+    }
   }
 }

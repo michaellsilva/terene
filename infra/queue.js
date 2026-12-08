@@ -12,6 +12,9 @@ const QUEUES = {
   "signature-sweeps": { retryLimit: 0, expireInSeconds: 7_200 },
   // One contract read again by the button on its row: a few calls, a few seconds
   "contract-refreshes": { retryLimit: 0, expireInSeconds: 300 },
+  // The audit reads the registration of one client at a time, up to its limit of contracts; it saves as
+  // it goes, and a new run goes on with the contracts left
+  "audit-runs": { retryLimit: 0, expireInSeconds: 10_800 },
   // Once a night the worker asks for a reading, and a signature sweep after it
   "nightly-refresh": { retryLimit: 0, expireInSeconds: 300 },
 };
@@ -82,6 +85,7 @@ const queue = {
     readings: "readings",
     signatureSweeps: "signature-sweeps",
     contractRefreshes: "contract-refreshes",
+    auditRuns: "audit-runs",
     nightlyRefresh: "nightly-refresh",
   },
   createQueues,

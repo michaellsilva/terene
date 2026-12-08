@@ -2,6 +2,7 @@ import "#infra/env.js";
 import { PgBoss } from "pg-boss";
 import database from "#infra/database.js";
 import queue from "#infra/queue.js";
+import audit from "#models/audit.js";
 import contractRefresh from "#models/contract-refresh.js";
 import pendency from "#models/pendency.js";
 import reading from "#models/reading.js";
@@ -22,6 +23,7 @@ await reading.failInterrupted();
 await pendency.failInterrupted();
 await signature.failInterrupted();
 await contractRefresh.failInterrupted();
+await audit.failInterrupted();
 
 await boss.work(
   queue.names.readings,
@@ -38,9 +40,13 @@ await boss.work(
   queue.names.signatureSweeps,
   { pollingIntervalSeconds: 1 },
   async ([job]) => {
-    await signature.run(job.data.sweepId, {
-      signal: AbortSignal.any([job.signal, shutdown.signal]),
-    });
+    const signal = AbortSignal.any([job.signal, shutdown.signal]);
+    const connection = await signature.run(job.data.sweepId, { signal });
+
+    // The nightly sweep: the audit of the registrations comes last, with the sweep over
+    if (job.data.auditAfter === true && !signal.aborted) {
+      await audit.requestAfterSweep(connection);
+    }
   },
 );
 
@@ -52,7 +58,18 @@ await boss.work(
   },
 );
 
-// Once a night: a reading, the chats of the contracts with a pendência, then a signature sweep
+await boss.work(
+  queue.names.auditRuns,
+  { pollingIntervalSeconds: 1 },
+  async ([job]) => {
+    await audit.run(job.data.runId, {
+      signal: AbortSignal.any([job.signal, shutdown.signal]),
+    });
+  },
+);
+
+// Once a night: a reading, the chats of the contracts with a pendência, a signature sweep, then the
+// audit of the registrations
 await boss.work(
   queue.names.nightlyRefresh,
   { pollingIntervalSeconds: 1 },

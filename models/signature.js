@@ -82,7 +82,7 @@ const SAVE_STATE = `
 `;
 
 // Creates a sweep and hands it to the worker, or returns the one already queued or running
-async function request() {
+async function request({ auditAfter = false } = {}) {
   if (!(await findLatestReading())) {
     throw noReading();
   }
@@ -97,7 +97,10 @@ async function request() {
       const [sweep] = inserted.rows;
 
       try {
-        await queue.send(queue.names.signatureSweeps, { sweepId: sweep.id });
+        await queue.send(queue.names.signatureSweeps, {
+          sweepId: sweep.id,
+          ...(auditAfter ? { auditAfter } : {}),
+        });
       } catch (error) {
         await recordFailure(sweep.id, error);
         throw error;
@@ -177,6 +180,8 @@ async function run(sweepId, { signal } = {}) {
     return;
   }
 
+  let connection;
+
   try {
     const reading = await findLatestReading();
 
@@ -184,7 +189,7 @@ async function run(sweepId, { signal } = {}) {
       throw noReading();
     }
 
-    const connection = await source.connect();
+    connection = await source.connect();
     const listed = await connection.readSignatureRequests();
     const contracts = (
       await database.query({
@@ -243,6 +248,9 @@ async function run(sweepId, { signal } = {}) {
 
     await recordFailure(sweepId, error);
   }
+
+  // The connection, for what the worker does after the nightly sweep; none when it could not sign in
+  return connection;
 }
 
 // One contract on its own, for the refresh button: its requests searched by its code in the list of its

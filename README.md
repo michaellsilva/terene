@@ -49,6 +49,7 @@ npm run users:grant -- <usuario> --revoke                      # tira as de admi
 | `update:user:others`                 | Mudar a conta de outra pessoa, como a senha de quem esqueceu (`PATCH /api/v1/users/<usuario>`) |
 | `read:user:others`                   | Abrir a tela de usuários e listar as contas, com o email (`GET /api/v1/users`)                 |
 | `update:user:permissions`            | Mudar as cidades e o "Pode buscar" de uma conta (`PATCH /api/v1/users/<usuario>/permissions`)  |
+| `read:audit`, `create:audit_run`     | Abrir a auditoria dos cadastros e pedir uma rodada (veja "Auditoria dos cadastros")            |
 
 As permissões de cada tipo de conta ficam em `models/authorization.js`.
 
@@ -99,7 +100,7 @@ Na página, "Ler agora" põe uma leitura na fila. O worker entra com a conta do 
 
 ### Leitura da madrugada
 
-Durante o dia, as leituras são pedidas na tela. Às 3h (horário de Brasília) o próprio worker pede uma leitura e, quando ela termina (lista e chats), uma varredura das assinaturas. Para isso o worker precisa estar ligado nessa hora. `NIGHTLY_REFRESH_CRON` muda o horário, em formato cron (padrão: `0 3 * * *`), e vazio desliga.
+Durante o dia, as leituras são pedidas na tela. Às 3h (horário de Brasília) o próprio worker pede uma leitura e, quando ela termina (lista e chats), uma varredura das assinaturas e, depois dela, a auditoria dos cadastros. Para isso o worker precisa estar ligado nessa hora. `NIGHTLY_REFRESH_CRON` muda o horário, em formato cron (padrão: `0 3 * * *`), e vazio desliga.
 
 ### Atualizar um contrato
 
@@ -157,6 +158,28 @@ Cada tela tem dois botões:
 
 - **Baixar PDF**: abre a impressão do navegador, já em A4 e sem os filtros e botões; é só escolher "Salvar como PDF". O PDF de pendências traz o resumo e, depois, os contratos de cada corretor.
 - **Baixar imagem**: baixa um PNG de 1080x1350, no formato dos posts que eram feitos à mão. A imagem vem de `/api/v1/report-images/summary`, `/api/v1/report-images/pendencies` e `/api/v1/report-images/signatures` (`city`, `development` e, no resumo, `day`). Ela é desenhada no servidor com o `next/og` e a fonte Inter (`@fontsource/inter`), que o `next.config.js` leva junto para a função na Vercel.
+
+## Auditoria dos cadastros
+
+A página inicial tem, para administradores, o link da auditoria (`/auditoria`): o Terene lê o cadastro do cliente de cada contrato e diz o que falta nele. Ela serve primeiro para olhar os contratos já aprovados; o grupo "Em andamento" mostra os que ainda estão a caminho.
+
+"Auditar cadastros" põe uma rodada na fila. Para cada contrato da última leitura, um de cada vez e com a pausa de `SOURCE_PAUSE_MS`, o worker:
+
+1. Procura a pessoa pelo nome do cliente, exatamente como está no contrato, entre os clientes do vendedor do contrato; se não achar, entre os de todos. O contrato não traz o código do cliente. Sem ninguém com o nome, com duas pessoas com o mesmo nome ou com o cadastro de uma empresa, o resultado é "Não deu para dizer", com o motivo.
+2. Lê o cadastro e a lista de anexos da pessoa e, quando ela é casada ou tem união estável, os do cônjuge vinculado.
+
+Do cadastro só saem marcas, nunca um valor: qual campo obrigatório está em branco, se o endereço secundário está em branco, pela metade ou igual ao principal, quantos contatos de referência há, se o e-mail tem formato de e-mail, quais documentos não estão anexados. CPF, RG, telefone, endereço e o endereço dos arquivos não são guardados nem escritos em log.
+
+Os achados:
+
+- **Cadastro incompleto**: campo obrigatório em branco; regime de bens (ou outro campo do casal) em branco; cônjuge não vinculado ou com campo em branco no cadastro dele; endereço secundário em branco, incompleto ou igual ao principal; menos contatos de referência que o mínimo. Contam como contato de referência os telefones do tipo de referência e, dos outros, todos menos um, que é o do próprio cliente.
+- **Documento não anexado**: pelo tipo que cada anexo recebeu. Como as pessoas escolhem qualquer tipo para qualquer documento, a falta só é certa quando não sobra anexo: cada um é o documento de outra regra. Sobrando um (o segundo de um tipo, ou um de um tipo que nenhuma regra pede), o achado vira "Conferir nos anexos" e, sozinho, deixa o contrato em "Não deu para dizer". O documento do cônjuge também vale quando está no cadastro do próprio cônjuge.
+
+O que o cadastro tem de ter fica no perfil do sistema de origem, em `registration` (veja `tests/fake-source.profile.json`): os campos obrigatórios, os do casal e os do cônjuge, o endereço secundário, o mínimo de contatos e os documentos de cada estado civil. Mudar essa seção faz a auditoria recomeçar. Sem ela, a rodada para logo, com o aviso de que o perfil não tem as consultas do cadastro.
+
+Cada rodada lê no máximo `AUDIT_RUN_LIMIT` contratos (padrão: 500), os aprovados primeiro e, deles, os mais novos, e deixa os outros para a seguinte. Um aprovado sem achados não é lido de novo; os com achados, os que não deu para dizer e os que ainda estão em andamento são lidos a cada rodada, porque o cadastro pode ter sido corrigido. Se o sistema de origem recusar um cadastro, fica o que a auditoria viu antes, com o aviso ao lado; com 8 recusas seguidas a rodada para. A leitura da madrugada pede a auditoria depois da verificação das assinaturas.
+
+A tela mostra os contratos por resultado (com achados, sem achados, não deu para dizer, ainda não auditado), o que mais falta e, por atendente, quantos dos contratos auditados têm achados. As rotas são `POST` e `GET /api/v1/audit-runs`, `GET /api/v1/audit-runs/<id>` e `GET /api/v1/audits` (`city`, `development`, `scope` e `verdict`).
 
 ## Status
 
