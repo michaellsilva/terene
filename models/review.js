@@ -1,0 +1,294 @@
+import database from "#infra/database.js";
+import { ValidationError } from "#infra/errors.js";
+import auditRules from "#models/audit-rules.js";
+import authorization from "#models/authorization.js";
+import contract from "#models/contract.js";
+import contractStatus from "#models/contract-status.js";
+import reviewRules from "#models/review-rules.js";
+
+// The review bot's opinion of each contract still on its way (models/review-rules.js), from what the
+// app already keeps: what the audit found in the registration, what the chat says is open and where
+// the signatures stand. Nothing is read from the external system here.
+//
+// The opinions are also kept as they change, without being shown to the reviewers ("shadow"): later
+// the app sets what the bot said next to what the reviewers did with the same contract.
+const OPEN_STATUSES = reviewRules.statuses;
+const APPROVED_STATUSES = auditRules.scopes.find(
+  ({ id }) => id === "approved",
+).statuses;
+const DEFAULT_VERDICT = reviewRules.defaultVerdict;
+const ALL_VERDICTS = reviewRules.allVerdicts;
+const RULES = String(reviewRules.version);
+
+const LATEST_READING =
+  "SELECT id, finished_at FROM readings WHERE status = 'done' ORDER BY finished_at DESC LIMIT 1;";
+
+// $1 is the reading, $2 the statuses and $3 the cities, or null for all of them
+const OPEN_CONTRACTS = `
+  SELECT
+    contracts.id, contracts.source_code, contracts.city_name, contracts.development,
+    contracts.identifier, contracts.broker, contracts.reviewer, contracts.status, contracts.sent_at,
+    contract_audits.verdict AS audit_verdict, contract_audits.findings, contract_audits.facts,
+    contract_audits.audited_at,
+    contract_signatures.state AS signature_state,
+    contract_pendencies.items AS pendency_items, contract_pendencies.last_message
+  FROM contracts
+  LEFT JOIN contract_audits ON contract_audits.contract_id = contracts.id
+  LEFT JOIN contract_signatures ON contract_signatures.contract_id = contracts.id
+  LEFT JOIN contract_pendencies ON contract_pendencies.contract_id = contracts.id
+  WHERE contracts.last_reading_id = $1 AND contracts.status = ANY($2::text[])
+    AND ($3::text[] IS NULL OR contracts.city_code = ANY($3::text[]));
+`;
+
+// Keeps an opinion only when it is not the one the bot gave of the contract the last time: the same
+// one again just moves seen_at. $1 is the opinions and $2 the version of the rules.
+const KEEP = `
+  WITH given AS (
+    SELECT * FROM jsonb_to_recordset($1::jsonb)
+      AS given(contract_id uuid, verdict text, reasons jsonb, contract_status text)
+  ), latest AS (
+    SELECT DISTINCT ON (contract_id) id, contract_id, verdict, reasons, contract_status, rules
+    FROM contract_reviews
+    WHERE contract_id IN (SELECT contract_id FROM given)
+    ORDER BY contract_id, created_at DESC
+  ), same AS (
+    UPDATE contract_reviews SET seen_at = now()
+    FROM latest
+    JOIN given USING (contract_id)
+    WHERE contract_reviews.id = latest.id
+      AND latest.verdict = given.verdict
+      AND latest.reasons = given.reasons
+      AND latest.contract_status = given.contract_status
+      AND latest.rules = $2
+    RETURNING contract_reviews.contract_id
+  )
+  INSERT INTO contract_reviews (contract_id, verdict, reasons, contract_status, rules)
+  SELECT contract_id, verdict, reasons, contract_status, $2 FROM given
+  WHERE contract_id NOT IN (SELECT contract_id FROM same)
+  RETURNING id;
+`;
+
+// The contracts of the latest reading that the bot gave an opinion of, with every opinion and how they
+// are now. $1 is the reading, $2 the cities or null.
+const HISTORY = `
+  SELECT
+    contracts.city_name, contracts.development, contracts.status,
+    array_agg(contract_reviews.verdict ORDER BY contract_reviews.created_at) AS verdicts,
+    min(contract_reviews.created_at) AS since
+  FROM contract_reviews
+  JOIN contracts ON contracts.id = contract_reviews.contract_id
+  WHERE contracts.last_reading_id = $1
+    AND ($2::text[] IS NULL OR contracts.city_code = ANY($2::text[]))
+  GROUP BY contracts.id;
+`;
+
+// The contracts on their way with the bot's opinion of each, of one city and development or of all
+// the cities the user sees, with one opinion or all. With each contract goes what the team needs to
+// find it (block and lot, broker and attendant), never the client.
+async function listLatest({
+  user,
+  city = null,
+  development = null,
+  verdict = DEFAULT_VERDICT,
+} = {}) {
+  if (
+    verdict !== ALL_VERDICTS &&
+    !reviewRules.verdicts.some((candidate) => candidate.id === verdict)
+  ) {
+    throw new ValidationError({
+      message: `Parecer desconhecido: use "${ALL_VERDICTS}", ${reviewRules.verdicts.map(({ id }) => `"${id}"`).join(", ")}.`,
+    });
+  }
+
+  const reading = await findLatestReading();
+  const cities = authorization.visibleCities(user);
+  const [open, history] = reading
+    ? await Promise.all([
+        database.query({
+          text: OPEN_CONTRACTS,
+          values: [reading.id, OPEN_STATUSES, cities],
+        }),
+        database.query({ text: HISTORY, values: [reading.id, cities] }),
+      ])
+    : [{ rows: [] }, { rows: [] }];
+  const place = contract.narrow(open.rows.map(toContract), {
+    city,
+    development,
+  });
+  const shown =
+    verdict === ALL_VERDICTS
+      ? place.contracts
+      : place.contracts.filter((row) => row.verdict === verdict);
+
+  return {
+    latestReading: reading && {
+      id: reading.id,
+      finished_at: reading.finished_at.toISOString(),
+    },
+    cities: place.cities,
+    city: place.city,
+    developments: place.developments,
+    development: place.development,
+    verdict,
+    verdict_counts: {
+      [ALL_VERDICTS]: place.contracts.length,
+      ...Object.fromEntries(
+        reviewRules.verdicts.map(({ id }) => [
+          id,
+          place.contracts.filter((row) => row.verdict === id).length,
+        ]),
+      ),
+    },
+    shadow: summarizeShadow(
+      history.rows.filter(
+        (row) =>
+          (place.city === null || row.city_name === place.city) &&
+          (place.development === null || row.development === place.development),
+      ),
+    ),
+    contracts: shown.sort(contract.byUnit),
+  };
+}
+
+// Run by the worker when an audit run ends, the moment the app knows most about each contract: keeps
+// the opinion of every contract on its way, of all the cities. A failure here does not fail the job.
+async function recordAfterAudit() {
+  try {
+    const { given, kept } = await record();
+    console.log(
+      `[worker] review opinions: ${given} given, ${kept} new or changed`,
+    );
+  } catch (error) {
+    console.error("[worker] the review opinions were not kept:", error);
+  }
+}
+
+async function record() {
+  const reading = await findLatestReading();
+
+  if (!reading) {
+    return { given: 0, kept: 0 };
+  }
+
+  const { rows } = await database.query({
+    text: OPEN_CONTRACTS,
+    values: [reading.id, OPEN_STATUSES, null],
+  });
+
+  if (rows.length === 0) {
+    return { given: 0, kept: 0 };
+  }
+
+  const kept = await database.query({
+    text: KEEP,
+    values: [
+      JSON.stringify(
+        rows.map((row) => ({
+          contract_id: row.id,
+          contract_status: row.status,
+          ...opinionOf(row),
+        })),
+      ),
+      RULES,
+    ],
+  });
+
+  return { given: rows.length, kept: kept.rowCount };
+}
+
+function opinionOf(row) {
+  return reviewRules.opine({
+    status: row.status,
+    audit: row.audit_verdict && {
+      verdict: row.audit_verdict,
+      findings: row.findings ?? [],
+      facts: row.facts,
+    },
+    items: row.pendency_items,
+    signature: row.signature_state,
+  });
+}
+
+function toContract(row) {
+  const stage = contractStatus.find(row.status);
+
+  return {
+    source_code: Number(row.source_code),
+    city: row.city_name,
+    development: row.development,
+    identifier: row.identifier,
+    ...contract.unitOf(row.identifier),
+    broker: row.broker,
+    reviewer: row.reviewer,
+    status: row.status,
+    sent_at: row.sent_at.toISOString(),
+    ...opinionOf(row),
+    audited_at: row.audited_at?.toISOString() ?? null,
+    // Who wrote last in the chat, and when: after the broker, it is the reviewer's turn
+    last_message: stage.withChat ? row.last_message : null,
+  };
+}
+
+// What became of the contracts the bot gave an opinion of: { since, verdicts: [{ verdict, approved,
+// turned_pendency }] }, or null before the first opinion was kept. approved: contracts approved since,
+// by the last opinion the bot had of each; turned_pendency: contracts the bot had this opinion of and
+// that later had something to fix, which for "approve" is the mistake that costs most.
+function summarizeShadow(history) {
+  if (history.length === 0) {
+    return null;
+  }
+
+  const verdicts = reviewRules.verdicts.map(({ id }) => ({
+    verdict: id,
+    approved: 0,
+    turned_pendency: 0,
+  }));
+  const byId = new Map(verdicts.map((counts) => [counts.verdict, counts]));
+
+  for (const row of history) {
+    if (APPROVED_STATUSES.includes(row.status)) {
+      const last = byId.get(row.verdicts.at(-1));
+
+      if (last) {
+        last.approved++;
+      }
+    }
+
+    const turned = new Set(
+      row.verdicts.filter(
+        (verdict, index) =>
+          verdict !== "pendency" &&
+          row.verdicts.indexOf("pendency", index + 1) !== -1,
+      ),
+    );
+
+    for (const verdict of turned) {
+      const counts = byId.get(verdict);
+
+      if (counts) {
+        counts.turned_pendency++;
+      }
+    }
+  }
+
+  return {
+    since: history
+      .map((row) => row.since)
+      .sort((first, second) => first - second)[0]
+      .toISOString(),
+    verdicts,
+  };
+}
+
+async function findLatestReading() {
+  const result = await database.query(LATEST_READING);
+  return result.rows[0] ?? null;
+}
+
+const review = {
+  listLatest,
+  record,
+  recordAfterAudit,
+};
+
+export default review;

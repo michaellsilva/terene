@@ -1,0 +1,258 @@
+import authorization from "#models/authorization.js";
+import orchestrator from "#tests/orchestrator.js";
+import seed from "#tests/seed.js";
+
+const CLEAR = { verdict: "clear" };
+const request = (field, description) => ({
+  kind: "request",
+  field,
+  description,
+  status: "open",
+  from: "reviewer",
+  at: "2026-12-01T15:00:00.000Z",
+});
+
+beforeAll(async () => {
+  await orchestrator.waitForAllServices();
+  await orchestrator.clearDatabase();
+  await orchestrator.runPendingMigrations();
+});
+
+async function getPage(path, options) {
+  const response = await fetch(
+    `http://localhost:3000${path}`,
+    options ?? (await orchestrator.asAdministrator()),
+  );
+  expect(response.status).toBe(200);
+  return response.text();
+}
+
+// The text a person reads, without tags and the markers React leaves between pieces of text
+function textOf(html) {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/g, " ")
+    .replace(/<!-- -->/g, "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
+}
+
+describe("GET /parecer", () => {
+  describe("Anonymous user", () => {
+    test("Goes to the login, and back here after it", async () => {
+      const response = await fetch(
+        "http://localhost:3000/parecer?parecer=pendency",
+        { redirect: "manual" },
+      );
+
+      expect(response.status).toBe(307);
+      expect(response.headers.get("location")).toBe(
+        "/login?next=%2Fparecer%3Fparecer%3Dpendency",
+      );
+    });
+  });
+
+  describe("User who may search but is not an administrator", () => {
+    test("Sees that the account may not open the screen", async () => {
+      const html = await getPage("/parecer", await orchestrator.asOperator());
+
+      expect(html).toContain(
+        "Sua conta não tem permissão para ver esta tela. Peça a um administrador.",
+      );
+      expect(html).not.toContain("Pode aprovar");
+    });
+  });
+
+  describe("Administrator", () => {
+    test("With no finished reading", async () => {
+      const text = textOf(await getPage("/parecer"));
+
+      expect(text).toContain("Parecer do bot");
+      expect(text).toContain("Nenhuma leitura concluída ainda.");
+      expect(text).not.toContain("Pode aprovar");
+    });
+
+    describe("With contracts on their way", () => {
+      beforeAll(async () => {
+        const readingId = await seed.insertDoneReading({
+          at: "2026-12-04T18:00:00Z",
+        });
+        await seed.insertContracts(readingId, [
+          [
+            1,
+            "Residencial Alfa",
+            "QD 01 LT 02",
+            "Corretor Um",
+            "Atendente Ana",
+            "pending",
+            "signed",
+            { items: [] },
+            CLEAR,
+          ],
+          [
+            2,
+            "Residencial Alfa",
+            "QD 01 LT 01",
+            "Corretor Um",
+            "Atendente Ana",
+            "pending",
+            "missing_buyer",
+            { items: [] },
+            CLEAR,
+          ],
+          // The reviewer asked for the second address, the audit no longer misses it, and the broker
+          // wrote last
+          [
+            3,
+            "Residencial Alfa",
+            "QD 02 LT 01",
+            "Corretor Dois",
+            "Atendente Bia",
+            "pending",
+            "signed",
+            {
+              items: [request("Endereço › CEP", "Falta o endereço secundário")],
+              last_message: { from: "broker", at: "2026-12-02T12:00:00.000Z" },
+            },
+            CLEAR,
+          ],
+          [
+            4,
+            "Residencial Alfa",
+            "QD 02 LT 02",
+            "Corretor Dois",
+            "Atendente Bia",
+            "pending",
+            "not_sent",
+            {
+              items: [
+                request("Dados Pessoais › Nome", "RG ilegível, anexar de novo"),
+              ],
+            },
+            {
+              verdict: "findings",
+              findings: [
+                { kind: "reference_contacts", count: 1, minimum: 2 },
+                {
+                  kind: "missing_attachment",
+                  id: "birth_certificate",
+                  label: "Certidão de nascimento",
+                  kinds: ["birth_certificate"],
+                  certain: false,
+                },
+              ],
+            },
+          ],
+          [
+            5,
+            "Residencial Alfa",
+            "QD 03 LT 01",
+            "Corretor Um",
+            null,
+            "awaiting",
+          ],
+          // Approved after the bot had said it could be
+          [
+            6,
+            "Residencial Alfa",
+            "QD 03 LT 02",
+            "Corretor Um",
+            null,
+            "approved",
+          ],
+        ]);
+      });
+
+      test("Shows the contracts that can be approved and the count of each opinion", async () => {
+        const html = await getPage("/parecer");
+        const text = textOf(html);
+
+        expect(text).toContain(
+          "Todas as cidades · 1 de 5 em andamento pode ser aprovado · leitura de 04/12 às 15h00",
+        );
+        // The cards
+        expect(text).toContain("Pode aprovar 1 20,0% dos 5 em andamento");
+        expect(text).toContain(
+          "Só falta assinatura 1 20,0% dos 5 em andamento",
+        );
+        expect(text).toContain("Conferir de novo 1 20,0% dos 5 em andamento");
+        expect(text).toContain("Tem pendência 1 20,0% dos 5 em andamento");
+        expect(text).toContain("Não sei 1 20,0% dos 5 em andamento");
+        // The list
+        expect(text).toContain("Pode aprovar 1 contrato");
+        expect(text).toContain(
+          "QD 01 LT 02 Corretor Um Atendente Ana Com pendência Pode aprovar",
+        );
+        expect(text).not.toContain("QD 01 LT 01");
+        // Nothing was kept of what the bot said before: nothing to set next to the reviewers
+        expect(text).not.toContain("Parecer e conferentes");
+        expect(html).not.toContain("Cliente Secreto");
+      });
+
+      test("Shows the reasons of each opinion", async () => {
+        const text = textOf(await getPage("/parecer?parecer=all"));
+
+        expect(text).toContain(
+          "QD 01 LT 01 Corretor Um Atendente Ana Com pendência Só falta assinatura Assinatura: falta o comprador",
+        );
+        expect(text).toContain(
+          "QD 02 LT 01 Corretor Dois Atendente Bia Com pendência Conferir de novo Pedido que parece atendido: endereço secundário Corretor respondeu em 02/12 às 09h00",
+        );
+        expect(text).toContain(
+          "QD 02 LT 02 Corretor Dois Atendente Bia Com pendência Tem pendência 1 contato de referência (mínimo 2) Pedido aberto no chat: documento de identidade Conferir nos anexos: certidão de nascimento Não enviado para assinatura",
+        );
+        expect(text).toContain(
+          "QD 03 LT 01 Corretor Um – Aguardando conferência Não sei Cadastro ainda não auditado Assinatura ainda não verificada",
+        );
+        // The words of the request stay in the chat
+        expect(text).not.toContain("ilegível");
+      });
+
+      test("Sets the bot next to what the reviewers did afterwards", async () => {
+        await seed.insertReviews(6, [
+          { verdict: "approve", at: "2026-12-03T06:30:00Z" },
+        ]);
+        await seed.insertReviews(4, [
+          { verdict: "signature", at: "2026-12-02T06:30:00Z" },
+          { verdict: "pendency", at: "2026-12-03T06:30:00Z" },
+        ]);
+
+        const text = textOf(await getPage("/parecer"));
+
+        expect(text).toContain(
+          "Parecer e conferentes Parecer do bot Aprovados depois Com pendência depois Pode aprovar 1 0 Só falta assinatura 0 1 Conferir de novo 0 0 Tem pendência 0 – Não sei 0 0",
+        );
+      });
+
+      test("Goes back to the page without filters when a filter does not exist", async () => {
+        const response = await fetch(
+          "http://localhost:3000/parecer?parecer=talvez",
+          await orchestrator.asAdministrator({ redirect: "manual" }),
+        );
+
+        expect(response.status).toBe(307);
+        expect(response.headers.get("location")).toBe("/parecer");
+      });
+
+      test("Is linked from the home page, for administrators only", async () => {
+        expect(await getPage("/")).toContain('href="/parecer"');
+        expect(
+          await getPage("/", await orchestrator.asOperator()),
+        ).not.toContain('href="/parecer"');
+      });
+    });
+  });
+
+  describe("Administrator who sees no city", () => {
+    test("Is told to ask for the cities", async () => {
+      const { cookie } = await orchestrator.createAuthenticatedUser({
+        features: authorization.features.privileged,
+        cities: [],
+      });
+
+      const html = await getPage("/parecer", { headers: { cookie } });
+
+      expect(html).toContain("Sua conta ainda não vê nenhuma cidade.");
+      expect(html).not.toContain("Residencial Alfa");
+    });
+  });
+});

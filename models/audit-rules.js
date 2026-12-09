@@ -216,6 +216,17 @@ const SUBJECTS = [
   { id: "identity_document", document: true },
 ];
 
+// A request about a document that is attached but old, unreadable or different from the registration:
+// the list of attachments does not tell, only reading the document
+const BEYOND_THE_LIST = new Set(["invalid", "divergent"]);
+
+// Whether the audit can tell if a request about this subject, of this nature, still stands
+function speaksOf(subject, nature) {
+  const known = SUBJECTS.find(({ id }) => id === subject);
+
+  return Boolean(known) && !(known.document && BEYOND_THE_LIST.has(nature));
+}
+
 // The same finding in two contracts has the same key, to count by
 function keyOf(finding) {
   if (finding.kind === "second_address") {
@@ -291,6 +302,7 @@ const auditRules = {
   groupOf,
   subjects: SUBJECTS,
   subjectOf,
+  speaksOf,
   keyOf,
   describe,
   describeKind,

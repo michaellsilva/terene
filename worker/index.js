@@ -7,6 +7,7 @@ import audit from "#models/audit.js";
 import contractRefresh from "#models/contract-refresh.js";
 import pendency from "#models/pendency.js";
 import reading from "#models/reading.js";
+import review from "#models/review.js";
 import signature from "#models/signature.js";
 
 // The worker's queue lives for hours, with its maintenance and schedules: it takes the direct connection
@@ -63,16 +64,19 @@ await boss.work(
   queue.names.auditRuns,
   { pollingIntervalSeconds: 1 },
   async ([job]) => {
+    const signal = AbortSignal.any([job.signal, shutdown.signal]);
     // Only the worker reads the attached documents: the reader stays out of the app's pages
-    await audit.run(job.data.runId, {
-      signal: AbortSignal.any([job.signal, shutdown.signal]),
-      documents,
-    });
+    await audit.run(job.data.runId, { signal, documents });
+
+    // With the registrations just read, the bot's opinion of each contract on its way is kept
+    if (!signal.aborted) {
+      await review.recordAfterAudit();
+    }
   },
 );
 
 // Once a night: a reading, the chats of the contracts with a pendência, a signature sweep, then the
-// audit of the registrations
+// audit of the registrations and the bot's opinions
 await boss.work(
   queue.names.nightlyRefresh,
   { pollingIntervalSeconds: 1 },

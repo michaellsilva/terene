@@ -1,0 +1,225 @@
+import retry from "async-retry";
+import database from "#infra/database.js";
+import fakeSource from "#tests/fake-source.js";
+import orchestrator from "#tests/orchestrator.js";
+
+const { STATUS, sourceContract, sourcePerson, correctionRequest } = fakeSource;
+const NO_SECOND_ADDRESS = { other: { street: "", number: null, zip: "" } };
+const KEPT = "[worker] review opinions:";
+
+let source;
+let worker;
+
+beforeAll(async () => {
+  await orchestrator.waitForAllServices();
+  await orchestrator.clearDatabase();
+  await orchestrator.runPendingMigrations();
+  source = await fakeSource.start();
+  worker = await orchestrator.startWorker();
+});
+
+afterAll(async () => {
+  await orchestrator.stopWorker(worker);
+  await source.close();
+});
+
+beforeEach(async () => {
+  source.reset();
+  await database.query(
+    "TRUNCATE readings, contracts, contract_status_changes, sheet_syncs, signature_sweeps, contract_signatures, contract_pendencies, contract_refreshes, audit_runs, contract_audits, contract_reviews;",
+  );
+});
+
+function contractIn(status, id) {
+  return sourceContract(id, { review: { status } });
+}
+
+async function read(contracts) {
+  source.setContracts(contracts);
+  const { id } = await orchestrator.requestReading();
+  const reading = await orchestrator.waitForReading(id);
+  expect(reading.status).toBe("done");
+  return reading;
+}
+
+// An audit run, and the opinions the worker keeps when it ends
+async function audit() {
+  const keptBefore = timesKept();
+  const { id } = await orchestrator.requestAuditRun();
+  const run = await orchestrator.waitForAuditRun(id);
+  expect(run.status).toBe("done");
+
+  await retry(
+    () => {
+      if (timesKept() === keptBefore) {
+        throw new Error("The opinions were not kept yet");
+      }
+    },
+    { retries: 80, minTimeout: 250, factor: 1 },
+  );
+}
+
+function timesKept() {
+  return worker.readOutput().split(KEPT).length - 1;
+}
+
+async function opinions() {
+  const result = await database.query(`
+    SELECT
+      contracts.source_code, contract_reviews.verdict, contract_reviews.reasons,
+      contract_reviews.contract_status, contract_reviews.rules,
+      contract_reviews.seen_at > contract_reviews.created_at AS seen_again
+    FROM contract_reviews
+    JOIN contracts ON contracts.id = contract_reviews.contract_id
+    ORDER BY contracts.source_code, contract_reviews.created_at;
+  `);
+
+  return result.rows.map((row) => ({
+    ...row,
+    source_code: Number(row.source_code),
+  }));
+}
+
+describe("Worker process", () => {
+  describe("Keeping the review bot's opinions", () => {
+    test("Keeps the opinion of each contract on its way when an audit run ends", async () => {
+      // Both reviewers ask for the second address: one client still lacks it, the other filled it in
+      for (const code of [2, 4]) {
+        source.setChat(code, [
+          correctionRequest(code * 100, "2026-12-01T10:00:00.000", {
+            field: "Address › Postal code",
+            note: "FALTA O ENDEREÇO SECUNDÁRIO DO CLIENTE",
+          }),
+        ]);
+      }
+
+      await read([
+        sourceContract(1),
+        contractIn(STATUS.pending, 2),
+        contractIn(STATUS.inReview, 3),
+        contractIn(STATUS.pending, 4),
+      ]);
+      source.setPeople([
+        sourcePerson(1),
+        sourcePerson(2, NO_SECOND_ADDRESS),
+        sourcePerson(3),
+        sourcePerson(4),
+      ]);
+
+      await audit();
+
+      // Nothing of the approved contract: the bot speaks of the ones still on their way
+      expect(await opinions()).toEqual([
+        {
+          source_code: 2,
+          verdict: "pendency",
+          // The finding says what the request asks for, and no sweep looked at the signatures yet
+          reasons: [
+            {
+              kind: "finding",
+              finding: { kind: "second_address", state: "blank" },
+            },
+            { kind: "signature_unchecked" },
+          ],
+          contract_status: "pending",
+          rules: "1",
+          seen_again: false,
+        },
+        {
+          source_code: 3,
+          verdict: "signature",
+          reasons: [{ kind: "signature_unchecked" }],
+          contract_status: "in_review",
+          rules: "1",
+          seen_again: false,
+        },
+        {
+          source_code: 4,
+          verdict: "recheck",
+          reasons: [
+            { kind: "answered", subject: "second_address" },
+            { kind: "signature_unchecked" },
+          ],
+          contract_status: "pending",
+          rules: "1",
+          seen_again: false,
+        },
+      ]);
+
+      const saved = await database.query(
+        "SELECT contract_reviews::text AS row FROM contract_reviews;",
+      );
+      const text = saved.rows.map(({ row }) => row).join("\n");
+
+      for (const secret of [
+        "Cliente",
+        "9000000000",
+        "example.com",
+        "ENDEREÇO",
+        "Rua Um",
+      ]) {
+        expect(text).not.toContain(secret);
+      }
+    });
+
+    test("Keeps a new opinion only when it changes, and tells what the reviewers did afterwards", async () => {
+      await read([
+        contractIn(STATUS.pending, 2),
+        contractIn(STATUS.inReview, 3),
+      ]);
+      source.setPeople([sourcePerson(2, NO_SECOND_ADDRESS), sourcePerson(3)]);
+
+      await audit();
+      await audit();
+
+      // The same opinions again: no new row, only the time they were last given
+      expect(await opinions()).toEqual([
+        expect.objectContaining({
+          source_code: 2,
+          verdict: "pendency",
+          seen_again: true,
+        }),
+        expect.objectContaining({
+          source_code: 3,
+          verdict: "signature",
+          seen_again: true,
+        }),
+      ]);
+
+      // The broker fills in the second address
+      source.setPeople([sourcePerson(2), sourcePerson(3)]);
+      await audit();
+
+      expect(
+        (await opinions()).map(({ source_code: code, verdict }) => [
+          code,
+          verdict,
+        ]),
+      ).toEqual([
+        [2, "pendency"],
+        [2, "signature"],
+        [3, "signature"],
+      ]);
+
+      // A reviewer approves the third contract, which the bot had nothing against
+      await read([contractIn(STATUS.pending, 2), sourceContract(3)]);
+
+      const response = await fetch(
+        "http://localhost:3000/api/v1/reviews?verdict=all",
+        await orchestrator.asAdministrator(),
+      );
+      const responseBody = await response.json();
+
+      expect(
+        responseBody.contracts.map(({ source_code: code }) => code),
+      ).toEqual([2]);
+      expect(responseBody.shadow.verdicts).toEqual([
+        { verdict: "approve", approved: 0, turned_pendency: 0 },
+        { verdict: "signature", approved: 1, turned_pendency: 0 },
+        { verdict: "recheck", approved: 0, turned_pendency: 0 },
+        { verdict: "pendency", approved: 0, turned_pendency: 0 },
+        { verdict: "unknown", approved: 0, turned_pendency: 0 },
+      ]);
+    });
+  });
+});

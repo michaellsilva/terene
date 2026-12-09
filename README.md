@@ -49,7 +49,7 @@ npm run users:grant -- <usuario> --revoke                      # tira as de admi
 | `update:user:others`                 | Mudar a conta de outra pessoa, como a senha de quem esqueceu (`PATCH /api/v1/users/<usuario>`) |
 | `read:user:others`                   | Abrir a tela de usuários e listar as contas, com o email (`GET /api/v1/users`)                 |
 | `update:user:permissions`            | Mudar as cidades e o "Pode buscar" de uma conta (`PATCH /api/v1/users/<usuario>/permissions`)  |
-| `read:audit`, `create:audit_run`     | Abrir a auditoria dos cadastros e pedir uma rodada (veja "Auditoria dos cadastros")            |
+| `read:audit`, `create:audit_run`     | Abrir a auditoria dos cadastros e o parecer do bot, e pedir uma rodada da auditoria            |
 
 As permissões de cada tipo de conta ficam em `models/authorization.js`.
 
@@ -100,7 +100,7 @@ Na página, "Ler agora" põe uma leitura na fila. O worker entra com a conta do 
 
 ### Leitura da madrugada
 
-Durante o dia, as leituras são pedidas na tela. Às 3h (horário de Brasília) o próprio worker pede uma leitura e, quando ela termina (lista e chats), uma varredura das assinaturas e, depois dela, a auditoria dos cadastros. Para isso o worker precisa estar ligado nessa hora. `NIGHTLY_REFRESH_CRON` muda o horário, em formato cron (padrão: `0 3 * * *`), e vazio desliga.
+Durante o dia, as leituras são pedidas na tela. Às 3h (horário de Brasília) o próprio worker pede uma leitura e, quando ela termina (lista e chats), uma varredura das assinaturas e, depois dela, a auditoria dos cadastros, que termina guardando o parecer do bot. Para isso o worker precisa estar ligado nessa hora. `NIGHTLY_REFRESH_CRON` muda o horário, em formato cron (padrão: `0 3 * * *`), e vazio desliga.
 
 ### Atualizar um contrato
 
@@ -215,6 +215,32 @@ Nos contratos com o chat lido ("Com pendência" e "Aprovado com pendência"), a 
 Entram só os contratos em que o cliente foi achado no cadastro.
 
 A tela mostra os contratos por resultado (com achados, sem achados, não deu para dizer, ainda não auditado), o que mais falta e, por atendente, quantos dos contratos auditados têm achados. As rotas são `POST` e `GET /api/v1/audit-runs`, `GET /api/v1/audit-runs/<id>` e `GET /api/v1/audits` (`city`, `development`, `scope` e `verdict`).
+
+## Parecer do bot
+
+A página inicial tem, para administradores, o link do parecer (`/parecer`): o que o bot de conferência diz de cada contrato que ainda não foi aprovado, olhando o que um conferente olha. Ele junta o que o Terene já guarda, sem ler nada de novo do sistema de origem: os achados da auditoria do cadastro, o que o chat diz que está aberto e as assinaturas. O bot só diz: não aprova contrato e não escreve no sistema de origem.
+
+| Parecer             | Quando                                                                                                                                       |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pode aprovar        | Nada a corrigir no cadastro, nenhum pedido aberto no chat e corretor e comprador assinaram                                                   |
+| Só falta assinatura | O mesmo, menos a assinatura: falta, o pedido não foi enviado ou ninguém verificou ainda                                                      |
+| Conferir de novo    | Há pedido aberto no chat, mas a auditoria não acha mais o que ele pedia                                                                      |
+| Tem pendência       | A auditoria tem certeza de um achado, ou há pedido aberto que ela não tem como dar por atendido                                              |
+| Não sei             | O cadastro não foi auditado, o cliente não foi achado, um documento ficou em "Conferir nos anexos" ou o chat de "Com pendência" não foi lido |
+
+Como o bot decide (`models/review-rules.js`):
+
+- Vale o motivo mais forte: algo a corrigir, depois o que não deu para ver, depois o pedido que parece atendido, depois a assinatura. "Pode aprovar" só sai quando todas as regras puderam ser avaliadas.
+- Um pedido do chat conta pelo assunto (`models/pendency-subject.js`), nunca pelo texto. Parece atendido quando o assunto é um dos que a auditoria vê (endereço secundário, contatos de referência, cônjuge, um documento que faltava) e ela não aponta mais nada nele. Pedido sobre documento vencido, ilegível ou diferente do cadastro continua aberto: só lendo o documento. Pedido de assinatura fica por conta das assinaturas.
+- O chat só é lido em "Com pendência", e as assinaturas, em "Com pendência" e nos aprovados. Nos outros status o parecer vai, no máximo, até "Só falta assinatura".
+- Quando o último a escrever no chat foi o corretor, a linha diz quando: é a vez do conferente.
+
+O parecer está em sombra: só administradores veem. Toda vez que uma rodada da auditoria termina, o worker guarda o parecer de cada contrato em andamento (`contract_reviews`), e só grava uma linha nova quando ele muda. Com isso a tela põe o bot ao lado do que os conferentes fizeram depois, em "Parecer e conferentes":
+
+- **Aprovados depois**: contratos aprovados desde então, pelo último parecer que o bot tinha de cada um.
+- **Com pendência depois**: contratos de que o bot tinha aquele parecer e que mais tarde passaram a "Tem pendência". Em "Pode aprovar", é o erro que mais custa.
+
+A rota é `GET /api/v1/reviews` (`city`, `development` e `verdict`).
 
 ## Status
 

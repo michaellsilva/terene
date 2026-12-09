@@ -101,10 +101,6 @@ const LATEST_AUDITS = `
     AND ($3::text[] IS NULL OR contracts.city_code = ANY($3::text[]));
 `;
 
-// A request about a document that is attached but old, unreadable or different from the registration:
-// the list of attachments does not tell, only reading the document
-const BEYOND_THE_LIST = new Set(["invalid", "divergent"]);
-
 const collator = new Intl.Collator("pt-BR", {
   sensitivity: "base",
   numeric: true,
@@ -660,7 +656,7 @@ function compareWithReviewers(contracts, requestsOf) {
       requests: requests.map((item) => pendencySubject.classify(item)),
     }));
 
-  const subjects = auditRules.subjects.map(({ id, document }) => {
+  const subjects = auditRules.subjects.map(({ id }) => {
     const counts = {
       subject: id,
       label: pendencySubject.find(id).label,
@@ -676,9 +672,7 @@ function compareWithReviewers(contracts, requestsOf) {
         (finding) => auditRules.subjectOf(finding) === id,
       );
 
-      if (
-        asked.some(({ nature }) => !document || !BEYOND_THE_LIST.has(nature))
-      ) {
+      if (asked.some(({ nature }) => auditRules.speaksOf(id, nature))) {
         counts.asked++;
         counts.matched += Number(pointed.length > 0);
       } else if (asked.length > 0) {
