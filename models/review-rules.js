@@ -10,7 +10,7 @@ import signatureStatus from "#models/signature-status.js";
 // the screens use it too.
 
 // Goes up when a rule here changes: an opinion is kept with the version that gave it
-const VERSION = 1;
+const VERSION = 2;
 
 // The color is decoration next to the text, which always says the opinion in words
 const VERDICTS = [
@@ -34,6 +34,7 @@ const KINDS = [
   { id: "look", verdict: "unknown" },
   { id: "chat_unread", verdict: "unknown" },
   { id: "answered", verdict: "recheck" },
+  { id: "new_file", verdict: "recheck" },
   { id: "signature", verdict: "signature" },
   { id: "signature_unchecked", verdict: "signature" },
 ];
@@ -43,6 +44,19 @@ const SIGNED = new Set(["signed", "company_only"]);
 const NOT_SIGNED = new Set(
   signatureStatus.findFilter(signatureStatus.defaultFilter).states,
 );
+
+// The requests a file sent afterwards may answer: the ones about a document
+const DOCUMENT_SUBJECTS = new Set([
+  "address_proof",
+  "civil_certificate",
+  "identity_document",
+  "attachment",
+  "validity",
+  "company",
+]);
+// How the requests about one subject stand, the one that decides first: one still open, one with a
+// file sent after it, one the audit no longer points at
+const REQUEST_STATES = ["request", "new_file", "answered"];
 
 const verdictsById = new Map(VERDICTS.map((verdict) => [verdict.id, verdict]));
 const kindRank = new Map(KINDS.map(({ id }, index) => [id, index]));
@@ -84,7 +98,13 @@ function opine({ status, audit = null, items = null, signature = null }) {
     if (items === null) {
       reasons.push({ kind: "chat_unread" });
     } else {
-      reasons.push(...requestsOf(items, told ? findings : null));
+      reasons.push(
+        ...requestsOf(
+          items,
+          told ? findings : null,
+          told ? audit.facts.sent_since : null,
+        ),
+      );
     }
   }
 
@@ -115,9 +135,10 @@ function opine({ status, audit = null, items = null, signature = null }) {
 }
 
 // One reason for each subject the open requests are about. A request for a signature is left to the
-// signatures themselves. findings: what the audit found, or null when it could not tell.
-function requestsOf(items, findings) {
-  // subject → whether every request about it looks answered
+// signatures themselves. findings: what the audit found, or null when it could not tell. sentSince:
+// how many attachments were sent after the reviewers' latest request, when the audit looked.
+function requestsOf(items, findings, sentSince) {
+  // subject → how the requests about it stand: the one that decides first wins
   const subjects = new Map();
 
   for (const item of items) {
@@ -127,12 +148,20 @@ function requestsOf(items, findings) {
       continue;
     }
 
-    subjects.set(
-      subject,
-      (subjects.get(subject) ?? true) &&
-        findings !== null &&
-        isAnswered(subject, nature, findings),
-    );
+    const state =
+      findings !== null && isAnswered(subject, nature, findings)
+        ? "answered"
+        : hasNewFile(subject, item, sentSince)
+          ? "new_file"
+          : "request";
+    const previous = subjects.get(subject);
+
+    if (
+      previous === undefined ||
+      REQUEST_STATES.indexOf(state) < REQUEST_STATES.indexOf(previous)
+    ) {
+      subjects.set(subject, state);
+    }
   }
 
   return [...subjects]
@@ -145,10 +174,18 @@ function requestsOf(items, findings) {
             auditRules.subjectOf(finding) === subject,
         ),
     )
-    .map(([subject, answered]) => ({
-      kind: answered ? "answered" : "request",
-      subject,
-    }));
+    .map(([subject, kind]) => ({ kind, subject }));
+}
+
+// A request about a document may have been answered by a file sent after it: the audit counted the
+// files sent after the latest request it knew of, so a request made later than that is still open
+function hasNewFile(subject, item, sentSince) {
+  return (
+    DOCUMENT_SUBJECTS.has(subject) &&
+    (sentSince?.files ?? 0) > 0 &&
+    Boolean(item.at) &&
+    Date.parse(item.at) <= Date.parse(sentSince.at)
+  );
 }
 
 // A request looks answered when it is about something the audit can tell and the audit no longer
@@ -173,6 +210,7 @@ function keyOf(reason) {
       return `${reason.kind}:${auditRules.keyOf(reason.finding)}`;
     case "request":
     case "answered":
+    case "new_file":
       return `${reason.kind}:${reason.subject}`;
     case "registration":
     case "signature":
@@ -192,6 +230,8 @@ function describe(reason) {
       return `Pedido aberto no chat: ${lowerFirst(pendencySubject.find(reason.subject).label)}`;
     case "answered":
       return `Pedido que parece atendido: ${lowerFirst(pendencySubject.find(reason.subject).label)}`;
+    case "new_file":
+      return `Anexo novo depois do pedido: ${lowerFirst(pendencySubject.find(reason.subject).label)}`;
     case "unaudited":
       return "Cadastro ainda não auditado";
     case "registration":

@@ -317,7 +317,8 @@
         "78": "other"
       },
       "file": {
-        "url": "url"
+        "url": "url",
+        "lastModified": true
       },
       "recognize": [
         {

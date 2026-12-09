@@ -151,6 +151,11 @@ function evaluate(registration) {
     facts.documents_unread = registration.documentsUnread;
   }
 
+  // Only when a reviewer's request was open: how many attachments were sent after the latest one
+  if (registration.sentSince) {
+    facts.sent_since = registration.sentSince;
+  }
+
   // A document that may be attached under another type is something to look at, not a finding
   const certain = findings.filter(isCertain);
 

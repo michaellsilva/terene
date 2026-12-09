@@ -321,6 +321,9 @@ const profileSchema = z.object({
           .object({
             url: fieldPath,
             hosts: z.array(z.string().min(1)).default([]),
+            // Whether the server of the files tells when each one was sent, in the Last-Modified
+            // header: with it the audit says if a file arrived after a reviewer's request
+            lastModified: z.boolean().default(false),
           })
           .optional(),
         // Which document a page is, by the words read in it, written here in capitals and without
@@ -1351,10 +1354,9 @@ async function connect() {
     };
   }
 
-  // The bytes of one attachment, or null when it cannot be read: an address out of the listed hosts,
-  // a file that is gone or too large, a host that does not answer. No cookie of the session goes with
-  // the request, and the address is never logged.
-  async function fetchFile(address, signal) {
+  // Where the file of an attachment is, or null for an address out of the system's own host and of
+  // the hosts the profile lists
+  function fileTarget(address) {
     const { file } = registrationSettings().attachments;
     let target;
 
@@ -1368,7 +1370,16 @@ async function connect() {
       ["http:", "https:"].includes(target.protocol) &&
       (target.host === new URL(url).host || file.hosts.includes(target.host));
 
-    if (!allowed) {
+    return allowed ? target : null;
+  }
+
+  // The bytes of one attachment, or null when it cannot be read: an address out of the listed hosts,
+  // a file that is gone or too large, a host that does not answer. No cookie of the session goes with
+  // the request, and the address is never logged.
+  async function fetchFile(address, signal) {
+    const target = fileTarget(address);
+
+    if (!target) {
       return null;
     }
 
@@ -1407,6 +1418,57 @@ async function connect() {
       signal?.throwIfAborted();
       return null;
     }
+  }
+
+  // When one attachment was sent, in milliseconds, as its server tells in Last-Modified, or null when
+  // it does not tell. Only the headers are asked for: the file is not read.
+  async function fileSentAt(address, signal) {
+    const target = fileTarget(address);
+
+    if (!target) {
+      return null;
+    }
+
+    await sleep(pauseMs, undefined, { signal });
+
+    try {
+      const response = await fetch(target, {
+        method: "HEAD",
+        redirect: "error",
+        signal: AbortSignal.any([
+          AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          ...(signal ? [signal] : []),
+        ]),
+      });
+      const sentAt = Date.parse(response.headers.get("last-modified") ?? "");
+
+      return response.ok && Number.isFinite(sentAt) ? sentAt : null;
+    } catch {
+      signal?.throwIfAborted();
+      return null;
+    }
+  }
+
+  // How many of the attachments were sent after a moment: { at, files, undated }, with undated the
+  // ones whose server did not tell. No date of a file leaves here, only the count.
+  async function countSentSince(addresses, since, signal) {
+    let files = 0;
+    let undated = Math.max(addresses.length - MAX_FILES_READ, 0);
+
+    for (const address of addresses.slice(0, MAX_FILES_READ)) {
+      signal?.throwIfAborted();
+
+      const sentAt =
+        address === null ? null : await fileSentAt(address, signal);
+
+      if (sentAt === null) {
+        undated++;
+      } else if (sentAt > since.getTime()) {
+        files++;
+      }
+    }
+
+    return { at: since.toISOString(), files, undated };
   }
 
   // What is still missing of a person's documents once the attachments are read, one file at a time
@@ -1458,11 +1520,13 @@ async function connect() {
 
   // The registration of the client of one contract, as marks: { person: "not_found" } when nobody has
   // the client's name, { person: "ambiguous" } when two people do, or what registrationMarks tells of
-  // the person. The seller's clients come first; without one there, everyone's.
+  // the person. The seller's clients come first; without one there, everyone's. since: the moment of
+  // a reviewer's request, to tell how many attachments were sent after it (sentSince).
   async function readRegistration({
     clientName,
     seller,
     reader = null,
+    since = null,
     signal,
   }) {
     const settings = registrationSettings();
@@ -1520,6 +1584,15 @@ async function connect() {
           reader,
           signal,
         ),
+      );
+    }
+
+    // A reviewer asked for something: whether a file of the client or of the spouse arrived since
+    if (since !== null && settings.attachments.file?.lastModified) {
+      marks.sentSince = await countSentSince(
+        [holder, ...spouses].flatMap(({ addresses }) => addresses),
+        since,
+        signal,
       );
     }
 

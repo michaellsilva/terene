@@ -28,6 +28,15 @@ const BUYER_TO_SIGN = {
   at: "2026-12-01T15:30:00.000Z",
 };
 const CLEAR = { verdict: "clear" };
+// Nothing found, and how many attachments were sent after a moment, as the audit keeps it
+const clearWithFiles = (at, files) => ({
+  verdict: "clear",
+  facts: { person: "found", sent_since: { at, files, undated: 0 } },
+});
+const UNREADABLE_IDENTITY = request(
+  "Dados Pessoais › Nome",
+  "RG ilegível, anexar de novo",
+);
 
 let readingId;
 
@@ -128,7 +137,7 @@ beforeAll(async () => {
       { error: "O sistema de origem recusou a consulta do chat (HTTP 500)." },
       { verdict: "unknown", facts: { person: "not_found" } },
     ],
-    // A request only reading the document can settle
+    // A request only reading the document can settle, with no file sent since
     [
       8,
       "Residencial Alfa",
@@ -137,12 +146,32 @@ beforeAll(async () => {
       "Atendente Ana",
       "pending",
       "signed",
-      {
-        items: [
-          request("Dados Pessoais › Nome", "RG ilegível, anexar de novo"),
-        ],
-      },
-      CLEAR,
+      { items: [UNREADABLE_IDENTITY] },
+      clearWithFiles("2026-12-01T15:00:00.000Z", 0),
+    ],
+    // The same request, and a file sent after it
+    [
+      12,
+      "Residencial Alfa",
+      "QD 06 LT 02",
+      "Corretor Um",
+      "Atendente Ana",
+      "pending",
+      "signed",
+      { items: [UNREADABLE_IDENTITY] },
+      clearWithFiles("2026-12-01T15:00:00.000Z", 1),
+    ],
+    // The files were counted from an older request: this one came later and still stands
+    [
+      13,
+      "Residencial Alfa",
+      "QD 06 LT 03",
+      "Corretor Um",
+      "Atendente Ana",
+      "pending",
+      "signed",
+      { items: [UNREADABLE_IDENTITY] },
+      clearWithFiles("2026-12-01T10:00:00.000Z", 2),
     ],
     // Approved since the bot gave its opinions, and one that is out of every list
     [9, "Residencial Alfa", "QD 05 LT 01", "Corretor Um", null, "approved"],
@@ -224,22 +253,22 @@ describe("GET /api/v1/reviews", () => {
           finished_at: "2026-12-04T18:00:00.000Z",
         },
         cities: [
-          { name: "Cidade Alfa", total: 8 },
+          { name: "Cidade Alfa", total: 10 },
           { name: "Cidade Beta", total: 1 },
         ],
         city: null,
         developments: [
           { name: "Jardim Beta", total: 1 },
-          { name: "Residencial Alfa", total: 8 },
+          { name: "Residencial Alfa", total: 10 },
         ],
         development: null,
         verdict: "approve",
         verdict_counts: {
-          all: 9,
+          all: 11,
           approve: 1,
           signature: 2,
-          recheck: 1,
-          pendency: 3,
+          recheck: 2,
+          pendency: 4,
           unknown: 2,
         },
         shadow: {
@@ -284,7 +313,9 @@ describe("GET /api/v1/reviews", () => {
     test("With every opinion, by block and lot, and the reasons of each", async () => {
       const responseBody = await (await get("?verdict=all")).json();
 
-      expect(codesOf(responseBody)).toEqual([2, 1, 3, 4, 5, 6, 7, 8, 21]);
+      expect(codesOf(responseBody)).toEqual([
+        2, 1, 3, 4, 5, 6, 7, 8, 12, 13, 21,
+      ]);
       expect(
         Object.fromEntries(
           responseBody.contracts.map((contract) => [
@@ -319,6 +350,8 @@ describe("GET /api/v1/reviews", () => {
           ],
         ],
         8: ["pendency", [{ kind: "request", subject: "identity_document" }]],
+        12: ["recheck", [{ kind: "new_file", subject: "identity_document" }]],
+        13: ["pendency", [{ kind: "request", subject: "identity_document" }]],
         21: [
           "pendency",
           [
@@ -344,10 +377,10 @@ describe("GET /api/v1/reviews", () => {
 
     test("With one opinion", async () => {
       expect(codesOf(await (await get("?verdict=recheck")).json())).toEqual([
-        3,
+        3, 12,
       ]);
       expect(codesOf(await (await get("?verdict=pendency")).json())).toEqual([
-        4, 8, 21,
+        4, 8, 13, 21,
       ]);
     });
 
