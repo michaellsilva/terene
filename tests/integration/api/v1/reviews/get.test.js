@@ -227,9 +227,44 @@ beforeAll(async () => {
   await seed.insertReviews(10, [
     { verdict: "signature", at: "2026-12-03T06:30:00Z", status: "in_review" },
   ]);
+  // A reviewer asked for the proof of address after the bot had nothing against the contract
   await seed.insertReviews(4, [
     { verdict: "approve", at: "2026-12-02T06:30:00Z" },
-    { verdict: "pendency", at: "2026-12-03T06:30:00Z" },
+    {
+      verdict: "pendency",
+      at: "2026-12-03T06:30:00Z",
+      reasons: [{ kind: "request", subject: "address_proof" }],
+    },
+  ]);
+  // What the bot itself came to see is not a reviewer asking: the audit that ran afterwards, and a
+  // request that was already in a chat it had not read
+  await seed.insertReviews(6, [
+    {
+      verdict: "unknown",
+      at: "2026-12-02T06:30:00Z",
+      status: "awaiting",
+      reasons: [{ kind: "unaudited" }],
+    },
+    {
+      verdict: "pendency",
+      at: "2026-12-03T06:30:00Z",
+      status: "awaiting",
+      reasons: [{ kind: "finding", finding: NO_SECOND_ADDRESS }],
+    },
+  ]);
+  await seed.insertReviews(14, [
+    {
+      verdict: "unknown",
+      at: "2026-12-02T06:30:00Z",
+      status: "in_review",
+      reasons: [{ kind: "chat_unread" }],
+    },
+    {
+      verdict: "pendency",
+      at: "2026-12-03T06:30:00Z",
+      status: "in_review",
+      reasons: [{ kind: "request", subject: "identity_document" }],
+    },
   ]);
 });
 

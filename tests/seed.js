@@ -179,18 +179,18 @@ async function insertContracts(
   }
 }
 
-// The opinions the review bot gave of one contract, oldest first: [{ verdict, at, status }], kept as
-// the worker keeps them after an audit run. status is the contract's when the opinion was given.
+// The opinions the review bot gave of one contract, oldest first: [{ verdict, at, status, reasons }],
+// kept as the worker keeps them after an audit run. status is the contract's when the opinion was given.
 async function insertReviews(code, opinions) {
-  for (const { verdict, at, status = "pending" } of opinions) {
+  for (const { verdict, at, status = "pending", reasons = [] } of opinions) {
     await database.query({
       text: `
         INSERT INTO contract_reviews (
           contract_id, verdict, reasons, contract_status, rules, created_at, seen_at
         )
-        SELECT id, $2, '[]', $3, 'seed', $4, $4 FROM contracts WHERE source_code = $1;
+        SELECT id, $2, $5, $3, 'seed', $4, $4 FROM contracts WHERE source_code = $1;
       `,
-      values: [code, verdict, status, at],
+      values: [code, verdict, status, at, JSON.stringify(reasons)],
     });
   }
 }

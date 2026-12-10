@@ -73,12 +73,18 @@ const KEEP = `
   RETURNING id;
 `;
 
+// The reasons that say a reviewer's request about a subject is in the chat, open or looking answered
+const ASKED = new Set(["request", "answered", "new_file"]);
+
 // The contracts of the latest reading that the bot gave an opinion of, with every opinion and how they
 // are now. $1 is the reading, $2 the cities or null.
 const HISTORY = `
   SELECT
     contracts.city_name, contracts.development, contracts.status,
-    array_agg(contract_reviews.verdict ORDER BY contract_reviews.created_at) AS verdicts,
+    jsonb_agg(
+      jsonb_build_object('verdict', contract_reviews.verdict, 'reasons', contract_reviews.reasons)
+      ORDER BY contract_reviews.created_at
+    ) AS opinions,
     min(contract_reviews.created_at) AS since
   FROM contract_reviews
   JOIN contracts ON contracts.id = contract_reviews.contract_id
@@ -247,7 +253,9 @@ function toContract(row, reading) {
 // What became of the contracts the bot gave an opinion of: { since, verdicts: [{ verdict, approved,
 // turned_pendency }] }, or null before the first opinion was kept. approved: contracts approved since,
 // by the last opinion the bot had of each; turned_pendency: contracts the bot had this opinion of and
-// that later had something to fix, which for "approve" is the mistake that costs most.
+// where a reviewer later asked for something that was not in the chat then, which for "approve" is
+// the mistake that costs most. What the bot itself came to see later (an audit that ran, a chat it
+// had not read) is not a reviewer disagreeing.
 function summarizeShadow(history) {
   if (history.length === 0) {
     return null;
@@ -262,7 +270,7 @@ function summarizeShadow(history) {
 
   for (const row of history) {
     if (APPROVED_STATUSES.includes(row.status)) {
-      const last = byId.get(row.verdicts.at(-1));
+      const last = byId.get(row.opinions.at(-1).verdict);
 
       if (last) {
         last.approved++;
@@ -270,11 +278,12 @@ function summarizeShadow(history) {
     }
 
     const turned = new Set(
-      row.verdicts.filter(
-        (verdict, index) =>
-          verdict !== "pendency" &&
-          row.verdicts.indexOf("pendency", index + 1) !== -1,
-      ),
+      row.opinions
+        .filter(
+          ({ verdict }, index) =>
+            verdict !== "pendency" && wasAskedLater(row.opinions, index),
+        )
+        .map(({ verdict }) => verdict),
     );
 
     for (const verdict of turned) {
@@ -293,6 +302,24 @@ function summarizeShadow(history) {
       .toISOString(),
     verdicts,
   };
+}
+
+// After the opinion at index, a reviewer asked for something about a subject that was not in the chat
+// when the bot gave it. An opinion given without the chat read cannot tell.
+function wasAskedLater(opinions, index) {
+  const askedOf = ({ reasons }) =>
+    reasons.filter(({ kind }) => ASKED.has(kind)).map(({ subject }) => subject);
+  const { reasons } = opinions[index];
+
+  if (reasons.some(({ kind }) => kind === "chat_unread")) {
+    return false;
+  }
+
+  const known = new Set(askedOf(opinions[index]));
+
+  return opinions
+    .slice(index + 1)
+    .some((later) => askedOf(later).some((subject) => !known.has(subject)));
 }
 
 async function findLatestReading() {

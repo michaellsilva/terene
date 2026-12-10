@@ -258,7 +258,11 @@ describe("GET /parecer", () => {
         ]);
         await seed.insertReviews(4, [
           { verdict: "signature", at: "2026-12-02T06:30:00Z" },
-          { verdict: "pendency", at: "2026-12-03T06:30:00Z" },
+          {
+            verdict: "pendency",
+            at: "2026-12-03T06:30:00Z",
+            reasons: [{ kind: "request", subject: "identity_document" }],
+          },
         ]);
 
         const text = textOf(await getPage("/parecer"));

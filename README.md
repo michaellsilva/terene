@@ -239,7 +239,7 @@ Como o bot decide (`models/review-rules.js`):
 O parecer está em sombra: só administradores veem. Toda vez que uma rodada da auditoria termina, o worker guarda o parecer de cada contrato em andamento (`contract_reviews`), e só grava uma linha nova quando ele muda. Com isso a tela põe o bot ao lado do que os conferentes fizeram depois, em "Parecer e conferentes":
 
 - **Aprovados depois**: contratos aprovados desde então, pelo último parecer que o bot tinha de cada um.
-- **Com pendência depois**: contratos de que o bot tinha aquele parecer e que mais tarde passaram a "Tem pendência". Em "Pode aprovar", é o erro que mais custa.
+- **Com pendência depois**: contratos de que o bot tinha aquele parecer e em que, mais tarde, um conferente pediu algo que não estava no chat naquela hora. Em "Pode aprovar", é o erro que mais custa. O que o próprio bot passou a ver depois (uma auditoria que rodou, um chat que ele não tinha lido) não conta.
 
 A rota é `GET /api/v1/reviews` (`city`, `development` e `verdict`).
 
