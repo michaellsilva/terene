@@ -3,6 +3,7 @@ import { ValidationError } from "#infra/errors.js";
 import auditRules from "#models/audit-rules.js";
 import authorization from "#models/authorization.js";
 import contract from "#models/contract.js";
+import contractStatus from "#models/contract-status.js";
 import reviewRules from "#models/review-rules.js";
 
 // The review bot's opinion of each contract still on its way (models/review-rules.js), from what the
@@ -75,6 +76,9 @@ const KEEP = `
 
 // The reasons that say a reviewer's request about a subject is in the chat, open or looking answered
 const ASKED = new Set(["request", "answered", "new_file"]);
+// Up to version 2 of the rules the chat counted only in the statuses "withChat": an opinion of a
+// contract in another status said nothing of the chat, without a reason to tell
+const CHAT_IN_EVERY_STATUS = 3;
 
 // The contracts of the latest reading that the bot gave an opinion of, with every opinion and how they
 // are now. $1 is the reading, $2 the cities or null.
@@ -82,7 +86,10 @@ const HISTORY = `
   SELECT
     contracts.city_name, contracts.development, contracts.status,
     jsonb_agg(
-      jsonb_build_object('verdict', contract_reviews.verdict, 'reasons', contract_reviews.reasons)
+      jsonb_build_object(
+        'verdict', contract_reviews.verdict, 'reasons', contract_reviews.reasons,
+        'status', contract_reviews.contract_status, 'rules', contract_reviews.rules
+      )
       ORDER BY contract_reviews.created_at
     ) AS opinions,
     min(contract_reviews.created_at) AS since
@@ -309,9 +316,8 @@ function summarizeShadow(history) {
 function wasAskedLater(opinions, index) {
   const askedOf = ({ reasons }) =>
     reasons.filter(({ kind }) => ASKED.has(kind)).map(({ subject }) => subject);
-  const { reasons } = opinions[index];
 
-  if (reasons.some(({ kind }) => kind === "chat_unread")) {
+  if (!knewTheChat(opinions[index])) {
     return false;
   }
 
@@ -320,6 +326,14 @@ function wasAskedLater(opinions, index) {
   return opinions
     .slice(index + 1)
     .some((later) => askedOf(later).some((subject) => !known.has(subject)));
+}
+
+function knewTheChat({ reasons, status, rules }) {
+  return (
+    !reasons.some(({ kind }) => kind === "chat_unread") &&
+    (contractStatus.find(status).withChat === true ||
+      !(Number(rules) < CHAT_IN_EVERY_STATUS))
+  );
 }
 
 async function findLatestReading() {

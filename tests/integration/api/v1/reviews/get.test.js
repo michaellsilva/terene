@@ -252,6 +252,23 @@ beforeAll(async () => {
       reasons: [{ kind: "finding", finding: NO_SECOND_ADDRESS }],
     },
   ]);
+  // Nor is a request the old rules did not look for: in review, they left the chat out
+  await seed.insertReviews(5, [
+    {
+      verdict: "signature",
+      at: "2026-12-02T06:30:00Z",
+      status: "in_review",
+      rules: "2",
+      reasons: [{ kind: "signature_unchecked" }],
+    },
+    {
+      verdict: "pendency",
+      at: "2026-12-03T06:30:00Z",
+      status: "in_review",
+      rules: "3",
+      reasons: [{ kind: "request", subject: "identity_document" }],
+    },
+  ]);
   await seed.insertReviews(14, [
     {
       verdict: "unknown",
