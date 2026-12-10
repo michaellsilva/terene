@@ -1,5 +1,4 @@
 import auditRules from "#models/audit-rules.js";
-import contractStatus from "#models/contract-status.js";
 import pendencySubject from "#models/pendency-subject.js";
 import signatureStatus from "#models/signature-status.js";
 
@@ -10,7 +9,7 @@ import signatureStatus from "#models/signature-status.js";
 // the screens use it too.
 
 // Goes up when a rule here changes: an opinion is kept with the version that gave it
-const VERSION = 2;
+const VERSION = 3;
 
 // The color is decoration next to the text, which always says the opinion in words
 const VERDICTS = [
@@ -61,16 +60,16 @@ const REQUEST_STATES = ["request", "new_file", "answered"];
 const verdictsById = new Map(VERDICTS.map((verdict) => [verdict.id, verdict]));
 const kindRank = new Map(KINDS.map(({ id }, index) => [id, index]));
 
-// contract: { status, audit, items, signature }.
+// contract: { audit, items, signature }.
 // - audit: { verdict, findings, facts } as the audit saved them, or null when it never read the
 //   registration;
-// - items: what the chat says is still open (models/pendency.js), or null when it was never read;
+// - items: what the chat says is still open (models/pendency.js), or null when it was not read;
 // - signature: where the signatures stand (models/signature-status.js), or null when nobody looked.
-// The chat and the signatures only count in the statuses where the app reads them.
+// Whoever calls says "not read" too for a chat or a signature seen too long ago: a contract goes back
+// to review and is printed again. In every status the three have to be known.
 // Gives { verdict, reasons }, the reasons always in the same order. A contract is only "approve" when
 // every rule could be told and none found anything.
-function opine({ status, audit = null, items = null, signature = null }) {
-  const stage = contractStatus.find(status);
+function opine({ audit = null, items = null, signature = null }) {
   const reasons = [];
   const findings = audit?.findings ?? [];
   const audited = Boolean(audit?.verdict) && audit.verdict !== "unaudited";
@@ -93,29 +92,22 @@ function opine({ status, audit = null, items = null, signature = null }) {
     }
   }
 
-  // The chat is read only in the statuses where the reviewers leave requests open
-  if (stage.withChat) {
-    if (items === null) {
-      reasons.push({ kind: "chat_unread" });
-    } else {
-      reasons.push(
-        ...requestsOf(
-          items,
-          told ? findings : null,
-          told ? audit.facts.sent_since : null,
-        ),
-      );
-    }
+  if (items === null) {
+    reasons.push({ kind: "chat_unread" });
+  } else {
+    reasons.push(
+      ...requestsOf(
+        items,
+        told ? findings : null,
+        told ? audit.facts.sent_since : null,
+      ),
+    );
   }
 
-  // The same for the signatures: what a sweep saw while the contract was in another status may be of
-  // a contract printed again since
-  const signatures = stage.withSignature ? signature : null;
-
-  if (!SIGNED.has(signatures)) {
+  if (!SIGNED.has(signature)) {
     reasons.push(
-      NOT_SIGNED.has(signatures)
-        ? { kind: "signature", state: signatures }
+      NOT_SIGNED.has(signature)
+        ? { kind: "signature", state: signature }
         : { kind: "signature_unchecked" },
     );
   }

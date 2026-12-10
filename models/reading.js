@@ -175,6 +175,8 @@ async function findKnownCities() {
 // and it goes on to read the chat of the contracts with a pendência; the signal stops that between two
 // chats when the worker shuts down.
 async function collect(readingId, { signal, sweepAfter = false } = {}) {
+  // The nightly reading (sweepAfter) reads the chat and the signatures of every contract on its way
+  // too, for the review bot's opinion
   const started = await database.query({
     text: "UPDATE readings SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING id;",
     values: [readingId],
@@ -184,15 +186,16 @@ async function collect(readingId, { signal, sweepAfter = false } = {}) {
     return;
   }
 
-  const connection = await readAndSave(readingId);
+  const connection = await readAndSave(readingId, { nightly: sweepAfter });
+  const onTheirWay = readsOnTheirWay(connection, sweepAfter);
 
   if (connection?.readsChat) {
-    await pendency.readChats(readingId, connection, { signal });
+    await pendency.readChats(readingId, connection, { signal, onTheirWay });
   }
 
   if (connection && sweepAfter && !signal?.aborted) {
     try {
-      await signature.request({ auditAfter: true });
+      await signature.request({ auditAfter: true, onTheirWay });
     } catch (error) {
       console.error(
         `[worker] reading ${readingId}: the signature sweep after it was not queued: ${error.message}`,
@@ -201,11 +204,17 @@ async function collect(readingId, { signal, sweepAfter = false } = {}) {
   }
 }
 
+// The bot only has an opinion where the registrations are audited: without that in the profile, the
+// nightly reading reads what any other reading does
+function readsOnTheirWay(connection, nightly) {
+  return nightly && connection?.readsRegistration === true;
+}
+
 // The connection, to read the chats with, once the contracts are saved; null when the reading failed.
 // The cities are read one after the other, and the reading keeps where each one stands for the page:
 // its name once the list shows it, its passes, and "reading", "done" or "mismatched". It keeps each
 // city's launch date too (SOURCE_LAUNCH_DATES), where the reports start.
-async function readAndSave(readingId) {
+async function readAndSave(readingId, { nightly = false } = {}) {
   try {
     const connection = await source.connect();
     const cities = connection.cities.map((city) => ({
@@ -255,7 +264,9 @@ async function readAndSave(readingId) {
     }
 
     await saveProgress(readingId, progress);
-    await save(readingId, connection, contracts, cities);
+    await save(readingId, connection, contracts, cities, {
+      onTheirWay: readsOnTheirWay(connection, nightly),
+    });
     return connection;
   } catch (error) {
     await recordFailure(readingId, error);
@@ -348,13 +359,19 @@ function describePass(current, previous) {
 
 // Saves the contracts and closes the reading, with the chats to read and the status codes the profile does
 // not know, in all and city by city
-async function save(readingId, connection, contracts, cities) {
+async function save(
+  readingId,
+  connection,
+  contracts,
+  cities,
+  { onTheirWay = false } = {},
+) {
   const totals = countByDevelopmentAndStatus(contracts);
   const unknownStatuses = unknownStatusesOf(contracts);
+  const chatStatuses = pendency.statusesOf({ onTheirWay });
   const chatTotalOf = (some) =>
     connection.readsChat
-      ? some.filter((contract) => pendency.statuses.includes(contract.status))
-          .length
+      ? some.filter((contract) => chatStatuses.includes(contract.status)).length
       : null;
   const citiesWithCounters = cities.map((city) => {
     const own = contracts.filter((contract) => contract.cityCode === city.code);

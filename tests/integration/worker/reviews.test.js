@@ -3,8 +3,17 @@ import database from "#infra/database.js";
 import fakeSource from "#tests/fake-source.js";
 import orchestrator from "#tests/orchestrator.js";
 
-const { STATUS, FILE, sourceContract, sourcePerson, correctionRequest } =
-  fakeSource;
+const {
+  STATUS,
+  FILE,
+  REQUEST,
+  SIGNATURE,
+  sourceContract,
+  sourcePerson,
+  sourceProposal,
+  signersOf,
+  correctionRequest,
+} = fakeSource;
 const NO_SECOND_ADDRESS = { other: { street: "", number: null, zip: "" } };
 const KEPT = "[worker] review opinions:";
 
@@ -49,14 +58,25 @@ async function audit() {
   const { id } = await orchestrator.requestAuditRun();
   const run = await orchestrator.waitForAuditRun(id);
   expect(run.status).toBe("done");
+  await waitForOpinions(keptBefore);
+}
 
+// What the worker does at 3:00: a reading with its chats, the signature sweep, the audit of the
+// registrations and, last, the opinions
+async function nightlyRound() {
+  const keptBefore = timesKept();
+  await orchestrator.sendNightlyJob();
+  await waitForOpinions(keptBefore);
+}
+
+async function waitForOpinions(keptBefore) {
   await retry(
     () => {
       if (timesKept() === keptBefore) {
         throw new Error("The opinions were not kept yet");
       }
     },
-    { retries: 80, minTimeout: 250, factor: 1 },
+    { retries: 120, minTimeout: 250, factor: 1 },
   );
 }
 
@@ -123,15 +143,17 @@ describe("Worker process", () => {
             { kind: "signature_unchecked" },
           ],
           contract_status: "pending",
-          rules: "2",
+          rules: "3",
           seen_again: false,
         },
+        // In review: its chat and its signatures are read by the nightly round, not by a reading
+        // someone asks for
         {
           source_code: 3,
-          verdict: "signature",
-          reasons: [{ kind: "signature_unchecked" }],
+          verdict: "unknown",
+          reasons: [{ kind: "chat_unread" }, { kind: "signature_unchecked" }],
           contract_status: "in_review",
-          rules: "2",
+          rules: "3",
           seen_again: false,
         },
         {
@@ -142,7 +164,7 @@ describe("Worker process", () => {
             { kind: "signature_unchecked" },
           ],
           contract_status: "pending",
-          rules: "2",
+          rules: "3",
           seen_again: false,
         },
       ]);
@@ -217,7 +239,11 @@ describe("Worker process", () => {
             { kind: "signature_unchecked" },
           ],
         ],
-        [3, "signature", [{ kind: "signature_unchecked" }]],
+        [
+          3,
+          "unknown",
+          [{ kind: "chat_unread" }, { kind: "signature_unchecked" }],
+        ],
         [
           4,
           "pendency",
@@ -256,10 +282,100 @@ describe("Worker process", () => {
       expect(JSON.stringify(saved.rows)).not.toContain("2026-11-20");
     });
 
+    test("Gives the opinion of a contract in review from what the nightly round reads", async () => {
+      const unreadableIdentity = (code) =>
+        correctionRequest(code * 100, "2026-12-01T10:00:00.000", {
+          field: "Personal data › Name",
+          note: "RG ILEGÍVEL, ANEXAR DE NOVO",
+        });
+      const contracts = [
+        // Back in review with nothing against it
+        contractIn(STATUS.inReview, 3),
+        // Back in review with the reviewer's request still open
+        contractIn(STATUS.inReview, 5),
+        // Not reviewed yet, and not sent for signing
+        contractIn(STATUS.awaiting, 6),
+        // In review, with a new identity document sent after the request
+        contractIn(STATUS.inReview, 7),
+        sourceContract(8),
+      ];
+      source.setContracts(contracts);
+      source.setChat(5, [unreadableIdentity(5)]);
+      source.setChat(7, [unreadableIdentity(7)]);
+      source.setPeople([
+        sourcePerson(3),
+        sourcePerson(5),
+        sourcePerson(6),
+        sourcePerson(7, {
+          files: [
+            { type: FILE.identity, sentAt: "2026-12-03T12:00:00Z" },
+            FILE.addressProof,
+            FILE.birthCertificate,
+          ],
+        }),
+        sourcePerson(8),
+      ]);
+      source.setProposals([
+        sourceProposal(3, [[103, REQUEST.done]]),
+        sourceProposal(5, [[105, REQUEST.open]]),
+        sourceProposal(6, []),
+        sourceProposal(7, [[107, REQUEST.done]]),
+        sourceProposal(8, [[108, REQUEST.done]]),
+      ]);
+      source.setSignatures(
+        105,
+        signersOf({ broker: SIGNATURE.signed, buyer: SIGNATURE.waiting }),
+      );
+
+      await nightlyRound();
+
+      // The chat of every contract on its way, and of no approved one
+      expect(source.state.chatRequests.map(Number).sort()).toEqual([
+        3, 5, 6, 7,
+      ]);
+      expect(
+        (await opinions()).map(({ source_code: code, verdict, reasons }) => [
+          code,
+          verdict,
+          reasons,
+        ]),
+      ).toEqual([
+        [3, "approve", []],
+        [
+          5,
+          "pendency",
+          [
+            { kind: "request", subject: "identity_document" },
+            { kind: "signature", state: "missing_buyer" },
+          ],
+        ],
+        [6, "signature", [{ kind: "signature", state: "not_sent" }]],
+        [7, "recheck", [{ kind: "new_file", subject: "identity_document" }]],
+      ]);
+
+      const [night] = (
+        await database.query(
+          "SELECT chat_total, chat_read FROM readings ORDER BY created_at;",
+        )
+      ).rows;
+      expect(night).toEqual({ chat_total: 4, chat_read: 4 });
+
+      // A reading and a sweep someone asks for during the day read what they always did: no chat and
+      // no signature of a contract in review
+      source.state.chatRequests.length = 0;
+      const reading = await read(contracts);
+      const { id } = await orchestrator.requestSignatureSweep();
+      const sweep = await orchestrator.waitForSignatureSweep(id);
+
+      expect(reading.chat_total).toBe(0);
+      expect(source.state.chatRequests).toEqual([]);
+      expect(sweep).toMatchObject({ status: "done", contract_count: 1 });
+    });
+
     test("Keeps a new opinion only when it changes, and tells what the reviewers did afterwards", async () => {
       await read([
         contractIn(STATUS.pending, 2),
-        contractIn(STATUS.inReview, 3),
+        contractIn(STATUS.pending, 3),
       ]);
       source.setPeople([sourcePerson(2, NO_SECOND_ADDRESS), sourcePerson(3)]);
 
