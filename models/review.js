@@ -3,7 +3,6 @@ import { ValidationError } from "#infra/errors.js";
 import auditRules from "#models/audit-rules.js";
 import authorization from "#models/authorization.js";
 import contract from "#models/contract.js";
-import contractStatus from "#models/contract-status.js";
 import reviewRules from "#models/review-rules.js";
 
 // The review bot's opinion of each contract still on its way (models/review-rules.js), from what the
@@ -19,6 +18,10 @@ const APPROVED_STATUSES = auditRules.scopes.find(
 const DEFAULT_VERDICT = reviewRules.defaultVerdict;
 const ALL_VERDICTS = reviewRules.allVerdicts;
 const RULES = String(reviewRules.version);
+// The chat and the signatures of every contract on its way are read once a night. What was read up to
+// this long before the latest reading still counts; older than that, a night was missed, and the bot
+// says it does not know instead of answering from what the contract was days ago.
+const FRESH_MS = 26 * 60 * 60 * 1000;
 
 const LATEST_READING =
   "SELECT id, finished_at FROM readings WHERE status = 'done' ORDER BY finished_at DESC LIMIT 1;";
@@ -31,7 +34,9 @@ const OPEN_CONTRACTS = `
     contract_audits.verdict AS audit_verdict, contract_audits.findings, contract_audits.facts,
     contract_audits.audited_at,
     contract_signatures.state AS signature_state,
-    contract_pendencies.items AS pendency_items, contract_pendencies.last_message
+    contract_signatures.checked_at AS signature_checked_at,
+    contract_pendencies.items AS pendency_items, contract_pendencies.last_message,
+    contract_pendencies.read_at AS chat_read_at
   FROM contracts
   LEFT JOIN contract_audits ON contract_audits.contract_id = contracts.id
   LEFT JOIN contract_signatures ON contract_signatures.contract_id = contracts.id
@@ -111,10 +116,13 @@ async function listLatest({
         database.query({ text: HISTORY, values: [reading.id, cities] }),
       ])
     : [{ rows: [] }, { rows: [] }];
-  const place = contract.narrow(open.rows.map(toContract), {
-    city,
-    development,
-  });
+  const place = contract.narrow(
+    open.rows.map((row) => toContract(row, reading)),
+    {
+      city,
+      development,
+    },
+  );
   const shown =
     verdict === ALL_VERDICTS
       ? place.contracts
@@ -186,7 +194,7 @@ async function record() {
         rows.map((row) => ({
           contract_id: row.id,
           contract_status: row.status,
-          ...opinionOf(row),
+          ...opinionOf(row, reading),
         })),
       ),
       RULES,
@@ -196,22 +204,29 @@ async function record() {
   return { given: rows.length, kept: kept.rowCount };
 }
 
-function opinionOf(row) {
+function opinionOf(row, reading) {
   return reviewRules.opine({
-    status: row.status,
     audit: row.audit_verdict && {
       verdict: row.audit_verdict,
       findings: row.findings ?? [],
       facts: row.facts,
     },
-    items: row.pendency_items,
-    signature: row.signature_state,
+    items: isFresh(row.chat_read_at, reading) ? row.pendency_items : null,
+    signature: isFresh(row.signature_checked_at, reading)
+      ? row.signature_state
+      : null,
   });
 }
 
-function toContract(row) {
-  const stage = contractStatus.find(row.status);
+// Read not long before the reading the opinions are of, or after it
+function isFresh(readAt, reading) {
+  return (
+    readAt !== null &&
+    readAt.getTime() >= reading.finished_at.getTime() - FRESH_MS
+  );
+}
 
+function toContract(row, reading) {
   return {
     source_code: Number(row.source_code),
     city: row.city_name,
@@ -222,10 +237,10 @@ function toContract(row) {
     reviewer: row.reviewer,
     status: row.status,
     sent_at: row.sent_at.toISOString(),
-    ...opinionOf(row),
+    ...opinionOf(row, reading),
     audited_at: row.audited_at?.toISOString() ?? null,
     // Who wrote last in the chat, and when: after the broker, it is the reviewer's turn
-    last_message: stage.withChat ? row.last_message : null,
+    last_message: isFresh(row.chat_read_at, reading) ? row.last_message : null,
   };
 }
 

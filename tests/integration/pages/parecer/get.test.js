@@ -76,116 +76,132 @@ describe("GET /parecer", () => {
         const readingId = await seed.insertDoneReading({
           at: "2026-12-04T18:00:00Z",
         });
-        await seed.insertContracts(readingId, [
+        await seed.insertContracts(
+          readingId,
           [
-            1,
-            "Residencial Alfa",
-            "QD 01 LT 02",
-            "Corretor Um",
-            "Atendente Ana",
-            "pending",
-            "signed",
-            { items: [] },
-            CLEAR,
-          ],
-          [
-            2,
-            "Residencial Alfa",
-            "QD 01 LT 01",
-            "Corretor Um",
-            "Atendente Ana",
-            "pending",
-            "missing_buyer",
-            { items: [] },
-            CLEAR,
-          ],
-          // The reviewer asked for the second address, the audit no longer misses it, and the broker
-          // wrote last
-          [
-            3,
-            "Residencial Alfa",
-            "QD 02 LT 01",
-            "Corretor Dois",
-            "Atendente Bia",
-            "pending",
-            "signed",
-            {
-              items: [request("Endereço › CEP", "Falta o endereço secundário")],
-              last_message: { from: "broker", at: "2026-12-02T12:00:00.000Z" },
-            },
-            CLEAR,
-          ],
-          [
-            4,
-            "Residencial Alfa",
-            "QD 02 LT 02",
-            "Corretor Dois",
-            "Atendente Bia",
-            "pending",
-            "not_sent",
-            {
-              items: [
-                request("Dados Pessoais › Nome", "RG ilegível, anexar de novo"),
-              ],
-            },
-            {
-              verdict: "findings",
-              findings: [
-                { kind: "reference_contacts", count: 1, minimum: 2 },
-                {
-                  kind: "missing_attachment",
-                  id: "birth_certificate",
-                  label: "Certidão de nascimento",
-                  kinds: ["birth_certificate"],
-                  certain: false,
-                },
-              ],
-            },
-          ],
-          [
-            5,
-            "Residencial Alfa",
-            "QD 03 LT 01",
-            "Corretor Um",
-            null,
-            "awaiting",
-          ],
-          // The reviewer found the identity document unreadable, and a file was sent after that
-          [
-            7,
-            "Residencial Alfa",
-            "QD 04 LT 01",
-            "Corretor Dois",
-            "Atendente Bia",
-            "pending",
-            "signed",
-            {
-              items: [
-                request("Dados Pessoais › Nome", "RG ilegível, anexar de novo"),
-              ],
-            },
-            {
-              verdict: "clear",
-              facts: {
-                person: "found",
-                sent_since: {
-                  at: "2026-12-01T15:00:00.000Z",
-                  files: 1,
-                  undated: 0,
+            [
+              1,
+              "Residencial Alfa",
+              "QD 01 LT 02",
+              "Corretor Um",
+              "Atendente Ana",
+              "pending",
+              "signed",
+              { items: [] },
+              CLEAR,
+            ],
+            [
+              2,
+              "Residencial Alfa",
+              "QD 01 LT 01",
+              "Corretor Um",
+              "Atendente Ana",
+              "pending",
+              "missing_buyer",
+              { items: [] },
+              CLEAR,
+            ],
+            // The reviewer asked for the second address, the audit no longer misses it, and the broker
+            // wrote last
+            [
+              3,
+              "Residencial Alfa",
+              "QD 02 LT 01",
+              "Corretor Dois",
+              "Atendente Bia",
+              "pending",
+              "signed",
+              {
+                items: [
+                  request("Endereço › CEP", "Falta o endereço secundário"),
+                ],
+                last_message: {
+                  from: "broker",
+                  at: "2026-12-02T12:00:00.000Z",
                 },
               },
-            },
+              CLEAR,
+            ],
+            [
+              4,
+              "Residencial Alfa",
+              "QD 02 LT 02",
+              "Corretor Dois",
+              "Atendente Bia",
+              "pending",
+              "not_sent",
+              {
+                items: [
+                  request(
+                    "Dados Pessoais › Nome",
+                    "RG ilegível, anexar de novo",
+                  ),
+                ],
+              },
+              {
+                verdict: "findings",
+                findings: [
+                  { kind: "reference_contacts", count: 1, minimum: 2 },
+                  {
+                    kind: "missing_attachment",
+                    id: "birth_certificate",
+                    label: "Certidão de nascimento",
+                    kinds: ["birth_certificate"],
+                    certain: false,
+                  },
+                ],
+              },
+            ],
+            [
+              5,
+              "Residencial Alfa",
+              "QD 03 LT 01",
+              "Corretor Um",
+              null,
+              "awaiting",
+            ],
+            // The reviewer found the identity document unreadable, and a file was sent after that
+            [
+              7,
+              "Residencial Alfa",
+              "QD 04 LT 01",
+              "Corretor Dois",
+              "Atendente Bia",
+              "pending",
+              "signed",
+              {
+                items: [
+                  request(
+                    "Dados Pessoais › Nome",
+                    "RG ilegível, anexar de novo",
+                  ),
+                ],
+              },
+              {
+                verdict: "clear",
+                facts: {
+                  person: "found",
+                  sent_since: {
+                    at: "2026-12-01T15:00:00.000Z",
+                    files: 1,
+                    undated: 0,
+                  },
+                },
+              },
+            ],
+            // Approved after the bot had said it could be
+            [
+              6,
+              "Residencial Alfa",
+              "QD 03 LT 02",
+              "Corretor Um",
+              null,
+              "approved",
+            ],
           ],
-          // Approved after the bot had said it could be
-          [
-            6,
-            "Residencial Alfa",
-            "QD 03 LT 02",
-            "Corretor Um",
-            null,
-            "approved",
-          ],
-        ]);
+          // The chats and the signatures were seen in the night before the reading
+          { seenAt: "2026-12-04T06:10:00Z" },
+        );
       });
 
       test("Shows the contracts that can be approved and the count of each opinion", async () => {
@@ -227,7 +243,7 @@ describe("GET /parecer", () => {
           "QD 02 LT 02 Corretor Dois Atendente Bia Com pendência Tem pendência 1 contato de referência (mínimo 2) Pedido aberto no chat: documento de identidade Conferir nos anexos: certidão de nascimento Não enviado para assinatura",
         );
         expect(text).toContain(
-          "QD 03 LT 01 Corretor Um – Aguardando conferência Não sei Cadastro ainda não auditado Assinatura ainda não verificada",
+          "QD 03 LT 01 Corretor Um – Aguardando conferência Não sei Cadastro ainda não auditado Chat ainda não lido Assinatura ainda não verificada",
         );
         expect(text).toContain(
           "QD 04 LT 01 Corretor Dois Atendente Bia Com pendência Conferir de novo Anexo novo depois do pedido: documento de identidade",

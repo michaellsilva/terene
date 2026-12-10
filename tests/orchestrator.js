@@ -385,6 +385,16 @@ async function compose(...args) {
   ]);
 }
 
+// The job pg-boss sends on its own when the cron comes, since a test cannot wait for 3:00. pg-boss
+// loads only as an ES module, which Jest does not, so a node of its own sends it.
+async function sendNightlyJob() {
+  await execFileAsync(process.execPath, [
+    "--input-type=module",
+    "--eval",
+    'const { default: queue } = await import("#infra/queue.js"); await queue.send(queue.names.nightlyRefresh, null);',
+  ]);
+}
+
 // `env` replaces settings for this worker only: an empty value stands for a setting left out
 async function startWorker({ env } = {}) {
   const worker = spawn(process.execPath, ["worker/index.js"], {
@@ -451,6 +461,7 @@ const orchestrator = {
   waitForContractRefresh,
   requestAuditRun,
   waitForAuditRun,
+  sendNightlyJob,
   stopDatabase,
   startDatabase,
   startWorker,

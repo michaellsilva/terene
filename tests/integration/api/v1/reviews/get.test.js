@@ -38,6 +38,9 @@ const UNREADABLE_IDENTITY = request(
   "RG ilegível, anexar de novo",
 );
 
+// The chats and the signatures were seen in the night before the reading, as the nightly round does
+const SEEN = { seenAt: "2026-12-04T06:10:00Z" };
+
 let readingId;
 
 beforeAll(async () => {
@@ -49,135 +52,155 @@ beforeAll(async () => {
     at: "2026-12-04T18:00:00Z",
     cities: [seed.CITY, BETA],
   });
-  await seed.insertContracts(readingId, [
-    // Nothing to fix, nothing open in the chat, both signatures
+  await seed.insertContracts(
+    readingId,
     [
-      1,
-      "Residencial Alfa",
-      "QD 01 LT 02",
-      "Corretor Um",
-      "Atendente Ana",
-      "pending",
-      "signed",
-      { items: [] },
-      CLEAR,
+      // Nothing to fix, nothing open in the chat, both signatures
+      [
+        1,
+        "Residencial Alfa",
+        "QD 01 LT 02",
+        "Corretor Um",
+        "Atendente Ana",
+        "pending",
+        "signed",
+        { items: [] },
+        CLEAR,
+      ],
+      // Only the buyer's signature is left: the chat asks for it and the sweep says the same
+      [
+        2,
+        "Residencial Alfa",
+        "QD 01 LT 01",
+        "Corretor Um",
+        "Atendente Ana",
+        "pending",
+        "missing_buyer",
+        { items: [BUYER_TO_SIGN] },
+        CLEAR,
+      ],
+      // The reviewer asked for the second address, the audit no longer finds it missing, and the broker
+      // wrote last
+      [
+        3,
+        "Residencial Alfa",
+        "QD 02 LT 01",
+        "Corretor Dois",
+        "Atendente Bia",
+        "pending",
+        "company_only",
+        {
+          items: [request("Endereço › CEP", "Falta o endereço secundário")],
+          last_message: { from: "broker", at: "2026-12-02T12:00:00.000Z" },
+        },
+        CLEAR,
+      ],
+      // Something to fix in the registration, and a request for a document the audit is not sure of
+      [
+        4,
+        "Residencial Alfa",
+        "QD 02 LT 02",
+        "Corretor Dois",
+        "Atendente Bia",
+        "pending",
+        "signed",
+        {
+          items: [
+            request("Dados Pessoais › Nome", "ANEXAR COMPROVANTE DE ENDEREÇO"),
+            request("Endereço › CEP", "Falta o endereço secundário"),
+          ],
+        },
+        {
+          verdict: "findings",
+          findings: [NO_SECOND_ADDRESS, MAYBE_NO_ADDRESS_PROOF],
+        },
+      ],
+      // Back in review: nothing left open in the chat, and both signed
+      [
+        5,
+        "Residencial Alfa",
+        "QD 03 LT 01",
+        "Corretor Dois",
+        "Atendente Bia",
+        "in_review",
+        "signed",
+        { items: [] },
+        CLEAR,
+      ],
+      // Never audited
+      [6, "Residencial Alfa", "QD 03 LT 02", "Corretor Um", null, "awaiting"],
+      // The client was not found, and the chat was never read
+      [
+        7,
+        "Residencial Alfa",
+        "QD 04 LT 01",
+        "Corretor Um",
+        "Atendente Ana",
+        "pending",
+        "signed",
+        { error: "O sistema de origem recusou a consulta do chat (HTTP 500)." },
+        { verdict: "unknown", facts: { person: "not_found" } },
+      ],
+      // A request only reading the document can settle, with no file sent since
+      [
+        8,
+        "Residencial Alfa",
+        "QD 04 LT 02",
+        "Corretor Um",
+        "Atendente Ana",
+        "pending",
+        "signed",
+        { items: [UNREADABLE_IDENTITY] },
+        clearWithFiles("2026-12-01T15:00:00.000Z", 0),
+      ],
+      // The same request, and a file sent after it
+      [
+        12,
+        "Residencial Alfa",
+        "QD 06 LT 02",
+        "Corretor Um",
+        "Atendente Ana",
+        "pending",
+        "signed",
+        { items: [UNREADABLE_IDENTITY] },
+        clearWithFiles("2026-12-01T15:00:00.000Z", 1),
+      ],
+      // The files were counted from an older request: this one came later and still stands
+      [
+        13,
+        "Residencial Alfa",
+        "QD 06 LT 03",
+        "Corretor Um",
+        "Atendente Ana",
+        "pending",
+        "signed",
+        { items: [UNREADABLE_IDENTITY] },
+        clearWithFiles("2026-12-01T10:00:00.000Z", 2),
+      ],
+      // In review too, but the chat and the signatures were seen two nights before: left from an
+      // earlier status, or a night without the round
+      [
+        14,
+        "Residencial Alfa",
+        "QD 07 LT 01",
+        "Corretor Dois",
+        "Atendente Bia",
+        "in_review",
+        { state: "signed", checkedAt: "2026-12-03T06:10:00Z" },
+        {
+          items: [],
+          last_message: { from: "broker", at: "2026-12-02T12:00:00.000Z" },
+          readAt: "2026-12-03T06:05:00Z",
+        },
+        CLEAR,
+      ],
+      // Approved since the bot gave its opinions, and one that is out of every list
+      [9, "Residencial Alfa", "QD 05 LT 01", "Corretor Um", null, "approved"],
+      [10, "Residencial Alfa", "QD 05 LT 02", "Corretor Um", null, "approved"],
+      [11, "Residencial Alfa", "QD 06 LT 01", "Corretor Um", null, "cancelled"],
     ],
-    // Only the buyer's signature is left: the chat asks for it and the sweep says the same
-    [
-      2,
-      "Residencial Alfa",
-      "QD 01 LT 01",
-      "Corretor Um",
-      "Atendente Ana",
-      "pending",
-      "missing_buyer",
-      { items: [BUYER_TO_SIGN] },
-      CLEAR,
-    ],
-    // The reviewer asked for the second address, the audit no longer finds it missing, and the broker
-    // wrote last
-    [
-      3,
-      "Residencial Alfa",
-      "QD 02 LT 01",
-      "Corretor Dois",
-      "Atendente Bia",
-      "pending",
-      "company_only",
-      {
-        items: [request("Endereço › CEP", "Falta o endereço secundário")],
-        last_message: { from: "broker", at: "2026-12-02T12:00:00.000Z" },
-      },
-      CLEAR,
-    ],
-    // Something to fix in the registration, and a request for a document the audit is not sure of
-    [
-      4,
-      "Residencial Alfa",
-      "QD 02 LT 02",
-      "Corretor Dois",
-      "Atendente Bia",
-      "pending",
-      "signed",
-      {
-        items: [
-          request("Dados Pessoais › Nome", "ANEXAR COMPROVANTE DE ENDEREÇO"),
-          request("Endereço › CEP", "Falta o endereço secundário"),
-        ],
-      },
-      {
-        verdict: "findings",
-        findings: [NO_SECOND_ADDRESS, MAYBE_NO_ADDRESS_PROOF],
-      },
-    ],
-    // Still being reviewed: neither the chat nor the signatures of this status are read
-    [
-      5,
-      "Residencial Alfa",
-      "QD 03 LT 01",
-      "Corretor Dois",
-      "Atendente Bia",
-      "in_review",
-      // Both left from an earlier status: not looked at
-      "signed",
-      { items: [request("Endereço › CEP", "Falta o endereço secundário")] },
-      CLEAR,
-    ],
-    // Never audited
-    [6, "Residencial Alfa", "QD 03 LT 02", "Corretor Um", null, "awaiting"],
-    // The client was not found, and the chat was never read
-    [
-      7,
-      "Residencial Alfa",
-      "QD 04 LT 01",
-      "Corretor Um",
-      "Atendente Ana",
-      "pending",
-      "signed",
-      { error: "O sistema de origem recusou a consulta do chat (HTTP 500)." },
-      { verdict: "unknown", facts: { person: "not_found" } },
-    ],
-    // A request only reading the document can settle, with no file sent since
-    [
-      8,
-      "Residencial Alfa",
-      "QD 04 LT 02",
-      "Corretor Um",
-      "Atendente Ana",
-      "pending",
-      "signed",
-      { items: [UNREADABLE_IDENTITY] },
-      clearWithFiles("2026-12-01T15:00:00.000Z", 0),
-    ],
-    // The same request, and a file sent after it
-    [
-      12,
-      "Residencial Alfa",
-      "QD 06 LT 02",
-      "Corretor Um",
-      "Atendente Ana",
-      "pending",
-      "signed",
-      { items: [UNREADABLE_IDENTITY] },
-      clearWithFiles("2026-12-01T15:00:00.000Z", 1),
-    ],
-    // The files were counted from an older request: this one came later and still stands
-    [
-      13,
-      "Residencial Alfa",
-      "QD 06 LT 03",
-      "Corretor Um",
-      "Atendente Ana",
-      "pending",
-      "signed",
-      { items: [UNREADABLE_IDENTITY] },
-      clearWithFiles("2026-12-01T10:00:00.000Z", 2),
-    ],
-    // Approved since the bot gave its opinions, and one that is out of every list
-    [9, "Residencial Alfa", "QD 05 LT 01", "Corretor Um", null, "approved"],
-    [10, "Residencial Alfa", "QD 05 LT 02", "Corretor Um", null, "approved"],
-    [11, "Residencial Alfa", "QD 06 LT 01", "Corretor Um", null, "cancelled"],
-  ]);
+    SEEN,
+  );
   await seed.insertContracts(
     readingId,
     [
@@ -193,7 +216,7 @@ beforeAll(async () => {
         { verdict: "findings", findings: [NO_SECOND_ADDRESS] },
       ],
     ],
-    { city: BETA },
+    { city: BETA, ...SEEN },
   );
 
   // What the bot said of some of them on earlier nights
@@ -253,23 +276,23 @@ describe("GET /api/v1/reviews", () => {
           finished_at: "2026-12-04T18:00:00.000Z",
         },
         cities: [
-          { name: "Cidade Alfa", total: 10 },
+          { name: "Cidade Alfa", total: 11 },
           { name: "Cidade Beta", total: 1 },
         ],
         city: null,
         developments: [
           { name: "Jardim Beta", total: 1 },
-          { name: "Residencial Alfa", total: 10 },
+          { name: "Residencial Alfa", total: 11 },
         ],
         development: null,
         verdict: "approve",
         verdict_counts: {
-          all: 11,
-          approve: 1,
-          signature: 2,
+          all: 12,
+          approve: 2,
+          signature: 1,
           recheck: 2,
           pendency: 4,
-          unknown: 2,
+          unknown: 3,
         },
         shadow: {
           since: "2026-12-02T06:30:00.000Z",
@@ -298,6 +321,22 @@ describe("GET /api/v1/reviews", () => {
             audited_at: "2026-12-01T17:00:00.000Z",
             last_message: null,
           },
+          {
+            source_code: 5,
+            city: "Cidade Alfa",
+            development: "Residencial Alfa",
+            identifier: "QD 03 LT 01",
+            block: "03",
+            lot: "01",
+            broker: "Corretor Dois",
+            reviewer: "Atendente Bia",
+            status: "in_review",
+            sent_at: "2026-12-01T13:00:00.000Z",
+            verdict: "approve",
+            reasons: [],
+            audited_at: "2026-12-01T17:00:00.000Z",
+            last_message: null,
+          },
         ],
       });
     });
@@ -314,7 +353,7 @@ describe("GET /api/v1/reviews", () => {
       const responseBody = await (await get("?verdict=all")).json();
 
       expect(codesOf(responseBody)).toEqual([
-        2, 1, 3, 4, 5, 6, 7, 8, 12, 13, 21,
+        2, 1, 3, 4, 5, 6, 7, 8, 12, 13, 14, 21,
       ]);
       expect(
         Object.fromEntries(
@@ -337,10 +376,15 @@ describe("GET /api/v1/reviews", () => {
             { kind: "look", finding: MAYBE_NO_ADDRESS_PROOF },
           ],
         ],
-        5: ["signature", [{ kind: "signature_unchecked" }]],
+        // In review, with everything seen in the night before: as any other
+        5: ["approve", []],
         6: [
           "unknown",
-          [{ kind: "unaudited" }, { kind: "signature_unchecked" }],
+          [
+            { kind: "unaudited" },
+            { kind: "chat_unread" },
+            { kind: "signature_unchecked" },
+          ],
         ],
         7: [
           "unknown",
@@ -352,17 +396,23 @@ describe("GET /api/v1/reviews", () => {
         8: ["pendency", [{ kind: "request", subject: "identity_document" }]],
         12: ["recheck", [{ kind: "new_file", subject: "identity_document" }]],
         13: ["pendency", [{ kind: "request", subject: "identity_document" }]],
+        // What was seen more than a day before the reading does not count
+        14: [
+          "unknown",
+          [{ kind: "chat_unread" }, { kind: "signature_unchecked" }],
+        ],
         21: [
           "pendency",
           [
             { kind: "finding", finding: NO_SECOND_ADDRESS },
+            { kind: "chat_unread" },
             { kind: "signature_unchecked" },
           ],
         ],
       });
     });
 
-    test("Says who wrote last only where the chat is read", async () => {
+    test("Says who wrote last only where the chat was read not long ago", async () => {
       const responseBody = await (await get("?verdict=all")).json();
       const lastMessageOf = (code) =>
         responseBody.contracts.find((contract) => contract.source_code === code)
@@ -372,7 +422,7 @@ describe("GET /api/v1/reviews", () => {
         from: "broker",
         at: "2026-12-02T12:00:00.000Z",
       });
-      expect(lastMessageOf(5)).toBeNull();
+      expect(lastMessageOf(14)).toBeNull();
     });
 
     test("With one opinion", async () => {

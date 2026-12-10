@@ -406,7 +406,7 @@ async function auditTargets({
         seller: target.seller,
         reader,
         // Where the chat is read and a reviewer asked for something: was a file sent since?
-        since: pendency.statuses.includes(target.status)
+        since: pendency.statusesOf({ onTheirWay: true }).includes(target.status)
           ? pendencyKind.lastAskedAt(target.pendency_items)
           : null,
         signal,

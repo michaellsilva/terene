@@ -100,7 +100,7 @@ Na página, "Ler agora" põe uma leitura na fila. O worker entra com a conta do 
 
 ### Leitura da madrugada
 
-Durante o dia, as leituras são pedidas na tela. Às 3h (horário de Brasília) o próprio worker pede uma leitura e, quando ela termina (lista e chats), uma varredura das assinaturas e, depois dela, a auditoria dos cadastros, que termina guardando o parecer do bot. Para isso o worker precisa estar ligado nessa hora. `NIGHTLY_REFRESH_CRON` muda o horário, em formato cron (padrão: `0 3 * * *`), e vazio desliga.
+Durante o dia, as leituras são pedidas na tela. Às 3h (horário de Brasília) o próprio worker pede uma leitura e, quando ela termina (lista e chats), uma varredura das assinaturas e, depois dela, a auditoria dos cadastros, que termina guardando o parecer do bot. Se o perfil tiver `registration`, a leitura e a varredura das 3h olham também o chat e as assinaturas de todos os contratos em andamento ("Em conferência", "Aguardando conferência" e os outros que ainda não foram aprovados), que o parecer do bot usa; durante o dia, uma leitura ou verificação pedida na tela lê o mesmo de sempre. Para isso o worker precisa estar ligado nessa hora. `NIGHTLY_REFRESH_CRON` muda o horário, em formato cron (padrão: `0 3 * * *`), e vazio desliga.
 
 ### Atualizar um contrato
 
@@ -220,20 +220,20 @@ A tela mostra os contratos por resultado (com achados, sem achados, não deu par
 
 A página inicial tem, para administradores, o link do parecer (`/parecer`): o que o bot de conferência diz de cada contrato que ainda não foi aprovado, olhando o que um conferente olha. Ele junta o que o Terene já guarda, sem ler nada de novo do sistema de origem: os achados da auditoria do cadastro, o que o chat diz que está aberto e as assinaturas. O bot só diz: não aprova contrato e não escreve no sistema de origem.
 
-| Parecer             | Quando                                                                                                                                       |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Pode aprovar        | Nada a corrigir no cadastro, nenhum pedido aberto no chat e corretor e comprador assinaram                                                   |
-| Só falta assinatura | O mesmo, menos a assinatura: falta, o pedido não foi enviado ou ninguém verificou ainda                                                      |
-| Conferir de novo    | Há pedido aberto no chat, mas a auditoria não acha mais o que ele pedia, ou entrou anexo novo depois dele                                    |
-| Tem pendência       | A auditoria tem certeza de um achado, ou há pedido aberto que ela não tem como dar por atendido                                              |
-| Não sei             | O cadastro não foi auditado, o cliente não foi achado, um documento ficou em "Conferir nos anexos" ou o chat de "Com pendência" não foi lido |
+| Parecer             | Quando                                                                                                                    |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Pode aprovar        | Nada a corrigir no cadastro, nenhum pedido aberto no chat e corretor e comprador assinaram                                |
+| Só falta assinatura | O mesmo, menos a assinatura: falta, o pedido não foi enviado ou ninguém verificou ainda                                   |
+| Conferir de novo    | Há pedido aberto no chat, mas a auditoria não acha mais o que ele pedia, ou entrou anexo novo depois dele                 |
+| Tem pendência       | A auditoria tem certeza de um achado, ou há pedido aberto que ela não tem como dar por atendido                           |
+| Não sei             | O cadastro não foi auditado, o cliente não foi achado, um documento ficou em "Conferir nos anexos" ou o chat não foi lido |
 
 Como o bot decide (`models/review-rules.js`):
 
 - Vale o motivo mais forte: algo a corrigir, depois o que não deu para ver, depois o pedido que parece atendido, depois a assinatura. "Pode aprovar" só sai quando todas as regras puderam ser avaliadas.
 - Um pedido do chat conta pelo assunto (`models/pendency-subject.js`), nunca pelo texto. Parece atendido quando o assunto é um dos que a auditoria vê (endereço secundário, contatos de referência, cônjuge, um documento que faltava) e ela não aponta mais nada nele. Pedido sobre documento vencido, ilegível ou diferente do cadastro continua aberto, porque só lendo o documento dá para saber, a menos que um anexo tenha chegado depois dele (veja abaixo). Pedido de assinatura fica por conta das assinaturas.
 - Anexo novo depois do pedido: nos contratos com pedido aberto no chat, a auditoria pergunta ao servidor dos arquivos só os cabeçalhos de cada anexo do cliente e do cônjuge, sem baixar nada, e guarda quantos foram enviados depois do pedido mais recente, nunca a data de nenhum. Com pelo menos um, os pedidos sobre documento feitos até ali passam a "Conferir de novo". Precisa de `registration.attachments.file.lastModified` no perfil; sem ele, esses pedidos continuam abertos.
-- O chat só é lido em "Com pendência", e as assinaturas, em "Com pendência" e nos aprovados. Nos outros status o parecer vai, no máximo, até "Só falta assinatura".
+- O chat e as assinaturas contam em todos os status. Em "Com pendência" o chat é lido a cada leitura; nos outros status em andamento, o chat e as assinaturas são lidos uma vez por noite, na rodada das 3h. O que foi lido até 26 horas antes da última leitura vale; mais velho que isso (uma noite sem rodada, ou um contrato que acabou de entrar num status que só a rodada da noite lê), o motivo é "Chat ainda não lido" ou "Assinatura ainda não verificada", e o parecer não chega a "Pode aprovar".
 - Quando o último a escrever no chat foi o corretor, a linha diz quando: é a vez do conferente.
 
 O parecer está em sombra: só administradores veem. Toda vez que uma rodada da auditoria termina, o worker guarda o parecer de cada contrato em andamento (`contract_reviews`), e só grava uma linha nova quando ele muda. Com isso a tela põe o bot ao lado do que os conferentes fizeram depois, em "Parecer e conferentes":

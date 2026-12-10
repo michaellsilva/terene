@@ -43,7 +43,10 @@ await boss.work(
   { pollingIntervalSeconds: 1 },
   async ([job]) => {
     const signal = AbortSignal.any([job.signal, shutdown.signal]);
-    const connection = await signature.run(job.data.sweepId, { signal });
+    const connection = await signature.run(job.data.sweepId, {
+      signal,
+      onTheirWay: job.data.onTheirWay === true,
+    });
 
     // The nightly sweep: the audit of the registrations comes last, with the sweep over
     if (job.data.auditAfter === true && !signal.aborted) {
@@ -75,8 +78,8 @@ await boss.work(
   },
 );
 
-// Once a night: a reading, the chats of the contracts with a pendência, a signature sweep, then the
-// audit of the registrations and the bot's opinions
+// Once a night: a reading, the chats of the contracts with a pendência and of the ones on their way, a
+// signature sweep of the same contracts, then the audit of the registrations and the bot's opinions
 await boss.work(
   queue.names.nightlyRefresh,
   { pollingIntervalSeconds: 1 },

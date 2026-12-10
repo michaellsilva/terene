@@ -39,62 +39,67 @@ test.beforeAll(async () => {
     ],
   });
   // Two approved contracts the audit already read: one with something missing in the registration
-  await seed.insertContracts(readingId, [
+  await seed.insertContracts(
+    readingId,
     [
-      1,
-      "Residencial Alfa",
-      "QD 01 LT 02",
-      "Corretor Um",
-      "Atendente Ana",
-      "approved",
-      null,
-      null,
-      {
-        verdict: "findings",
-        findings: [
-          { kind: "blank_field", id: "mother_name", label: "Nome da mãe" },
-          { kind: "second_address", state: "blank" },
-        ],
-      },
+      [
+        1,
+        "Residencial Alfa",
+        "QD 01 LT 02",
+        "Corretor Um",
+        "Atendente Ana",
+        "approved",
+        null,
+        null,
+        {
+          verdict: "findings",
+          findings: [
+            { kind: "blank_field", id: "mother_name", label: "Nome da mãe" },
+            { kind: "second_address", state: "blank" },
+          ],
+        },
+      ],
+      [
+        2,
+        "Residencial Alfa",
+        "QD 01 LT 01",
+        "Corretor Um",
+        "Atendente Ana",
+        "approved",
+        null,
+        null,
+        { verdict: "clear" },
+      ],
+      // Two contracts still on their way: one with nothing left to do, one with something to fix
+      [
+        3,
+        "Residencial Alfa",
+        "QD 02 LT 01",
+        "Corretor Um",
+        "Atendente Ana",
+        "pending",
+        "signed",
+        { items: [] },
+        { verdict: "clear" },
+      ],
+      [
+        4,
+        "Residencial Alfa",
+        "QD 02 LT 02",
+        "Corretor Um",
+        "Atendente Ana",
+        "pending",
+        "signed",
+        { items: [] },
+        {
+          verdict: "findings",
+          findings: [{ kind: "second_address", state: "blank" }],
+        },
+      ],
     ],
-    [
-      2,
-      "Residencial Alfa",
-      "QD 01 LT 01",
-      "Corretor Um",
-      "Atendente Ana",
-      "approved",
-      null,
-      null,
-      { verdict: "clear" },
-    ],
-    // Two contracts still on their way: one with nothing left to do, one with something to fix
-    [
-      3,
-      "Residencial Alfa",
-      "QD 02 LT 01",
-      "Corretor Um",
-      "Atendente Ana",
-      "pending",
-      "signed",
-      { items: [] },
-      { verdict: "clear" },
-    ],
-    [
-      4,
-      "Residencial Alfa",
-      "QD 02 LT 02",
-      "Corretor Um",
-      "Atendente Ana",
-      "pending",
-      "signed",
-      { items: [] },
-      {
-        verdict: "findings",
-        findings: [{ kind: "second_address", state: "blank" }],
-      },
-    ],
-  ]);
+    // Their chats and signatures were seen just now: older than a day, the bot would not count them
+    { seenAt: new Date().toISOString() },
+  );
   await orchestrator.createAuthenticatedUser({
     username: "administradora",
     ...administrator,

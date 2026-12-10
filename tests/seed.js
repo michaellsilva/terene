@@ -71,13 +71,16 @@ async function insertDoneReading({
 
 // [code, development, identifier, broker, reviewer, status, signature state or null, pendency or null,
 // audit or null]
-// A pendency is { items, automatic, last_message, error }, read at 2026-12-01T16:00Z unless items is null.
+// A signature is its state, or { state, checkedAt }, checked at 2026-12-01T15:30Z unless it says when.
+// A pendency is { items, automatic, last_message, error, readAt }, read at 2026-12-01T16:00Z unless it
+// says when or items is null.
 // An audit is { verdict, findings, facts, error }, given at 2026-12-01T17:00Z unless verdict is null.
-// The contracts are of city: { code, name }, sent at sentAt.
+// The contracts are of city: { code, name }, sent at sentAt. seenAt: when the signatures and the chats
+// of all of them were seen, in the place of those two moments.
 async function insertContracts(
   readingId,
   rows,
-  { city = CITY, sentAt = "2026-12-01T13:00:00Z" } = {},
+  { city = CITY, sentAt = "2026-12-01T13:00:00Z", seenAt = null } = {},
 ) {
   for (const [
     code,
@@ -118,8 +121,12 @@ async function insertContracts(
 
     if (signature) {
       await database.query({
-        text: "INSERT INTO contract_signatures (contract_id, state, checked_at) VALUES ($1, $2, '2026-12-01T15:30:00Z');",
-        values: [inserted.rows[0].id, signature],
+        text: "INSERT INTO contract_signatures (contract_id, state, checked_at) VALUES ($1, $2, $3);",
+        values: [
+          inserted.rows[0].id,
+          signature.state ?? signature,
+          signature.checkedAt ?? seenAt ?? "2026-12-01T15:30:00Z",
+        ],
       });
     }
 
@@ -155,8 +162,7 @@ async function insertContracts(
             contract_id, reading_id, items, automatic, last_message, read_at, error, checked_at
           )
           VALUES (
-            $1, $2, $3, $4, $5, CASE WHEN $3::jsonb IS NOT NULL THEN '2026-12-01T16:00:00Z'::timestamptz END,
-            $6, '2026-12-01T16:00:00Z'
+            $1, $2, $3, $4, $5, CASE WHEN $3::jsonb IS NOT NULL THEN $7::timestamptz END, $6, $7
           );
         `,
         values: [
@@ -166,6 +172,7 @@ async function insertContracts(
           pendency.automatic ? JSON.stringify(pendency.automatic) : null,
           pendency.last_message ? JSON.stringify(pendency.last_message) : null,
           pendency.error ?? null,
+          pendency.readAt ?? seenAt ?? "2026-12-01T16:00:00Z",
         ],
       });
     }

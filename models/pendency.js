@@ -7,6 +7,7 @@ import {
 } from "#infra/errors.js";
 import cityCounters from "#models/city-counters.js";
 import contractStatus from "#models/contract-status.js";
+import reviewRules from "#models/review-rules.js";
 
 // After a reading saves the contracts, it reads the chat of the ones with a pendência, one at a time,
 // and keeps what is still open in each. Two kinds of reviewer write there:
@@ -21,6 +22,10 @@ import contractStatus from "#models/contract-status.js";
 const STATUSES = contractStatus.list
   .filter((status) => status.withChat)
   .map((status) => status.id);
+// The nightly reading also reads the chat of every contract the review bot gives an opinion of: a
+// request left open in the chat of a contract back in review has to count. Once a night only, so a
+// reading asked for during the day costs the external system what it always did.
+const NIGHTLY_STATUSES = [...new Set([...STATUSES, ...reviewRules.statuses])];
 const CLOSED_REQUESTS = new Set(["resolved", "cancelled"]);
 const MAX_BACKOFF_MS = 30_000;
 const MAX_FAILURES_IN_A_ROW = 8;
@@ -68,15 +73,27 @@ const INTERRUPTED = {
     "O que já foi lido ficou salvo. Clique em Ler agora para ler os chats de novo.",
 };
 
+// The statuses whose chat a reading reads: onTheirWay for the nightly one
+function statusesOf({ onTheirWay = false } = {}) {
+  return onTheirWay ? NIGHTLY_STATUSES : STATUSES;
+}
+
 // Run by the reading right after it saves the contracts. The signal stops it between two chats when the
 // worker shuts down; whatever it saved until then stays.
-async function readChats(readingId, connection, { signal } = {}) {
+async function readChats(
+  readingId,
+  connection,
+  { signal, onTheirWay = false } = {},
+) {
   let read = 0;
   let failed = 0;
 
   try {
     const targets = (
-      await database.query({ text: TARGETS, values: [readingId, STATUSES] })
+      await database.query({
+        text: TARGETS,
+        values: [readingId, statusesOf({ onTheirWay })],
+      })
     ).rows;
     let failuresInARow = 0;
 
@@ -321,7 +338,9 @@ async function failInterrupted() {
 }
 
 const pendency = {
+  // The statuses where the screens show what the chat says is open
   statuses: STATUSES,
+  statusesOf,
   readChats,
   readContract,
   summarize,

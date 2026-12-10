@@ -11,6 +11,7 @@ import queue from "#infra/queue.js";
 import source from "#infra/source.js";
 import cityCounters from "#models/city-counters.js";
 import contractStatus from "#models/contract-status.js";
+import reviewRules from "#models/review-rules.js";
 
 // The team approves a contract only after the broker and the buyer signed it, so the sweep looks at the
 // approved ones, and at the ones with a pendência, which may go out for signing before it is solved
@@ -21,6 +22,11 @@ import contractStatus from "#models/contract-status.js";
 const CHECKED_STATUSES = contractStatus.list
   .filter((status) => status.withSignature)
   .map((status) => status.id);
+// The nightly sweep also looks at every contract the review bot gives an opinion of: one in review can
+// only be said ready to approve with both signatures seen
+const NIGHTLY_STATUSES = [
+  ...new Set([...CHECKED_STATUSES, ...reviewRules.statuses]),
+];
 // The external system answered with errors at three details at a time
 const LANES = 2;
 // After a refusal the pause between two details in the same lane grows with each refusal in a row
@@ -81,8 +87,10 @@ const SAVE_STATE = `
     sweep_id = EXCLUDED.sweep_id
 `;
 
-// Creates a sweep and hands it to the worker, or returns the one already queued or running
-async function request({ auditAfter = false } = {}) {
+// Creates a sweep and hands it to the worker, or returns the one already queued or running. The
+// nightly one audits the registrations afterwards (auditAfter) and looks at the contracts on their way
+// too (onTheirWay).
+async function request({ auditAfter = false, onTheirWay = false } = {}) {
   if (!(await findLatestReading())) {
     throw noReading();
   }
@@ -100,6 +108,7 @@ async function request({ auditAfter = false } = {}) {
         await queue.send(queue.names.signatureSweeps, {
           sweepId: sweep.id,
           ...(auditAfter ? { auditAfter } : {}),
+          ...(onTheirWay ? { onTheirWay } : {}),
         });
       } catch (error) {
         await recordFailure(sweep.id, error);
@@ -170,7 +179,7 @@ async function findLatest() {
 
 // Run by the worker for each sweep in the queue. The signal stops it between two requests when the
 // worker shuts down; whatever it saved until then stays.
-async function run(sweepId, { signal } = {}) {
+async function run(sweepId, { signal, onTheirWay = false } = {}) {
   const started = await database.query({
     text: "UPDATE signature_sweeps SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING id;",
     values: [sweepId],
@@ -194,7 +203,7 @@ async function run(sweepId, { signal } = {}) {
     const contracts = (
       await database.query({
         text: APPROVED_CONTRACTS,
-        values: [reading.id, CHECKED_STATUSES],
+        values: [reading.id, onTheirWay ? NIGHTLY_STATUSES : CHECKED_STATUSES],
       })
     ).rows;
     const plan = planSweep(contracts, listed.contracts);
