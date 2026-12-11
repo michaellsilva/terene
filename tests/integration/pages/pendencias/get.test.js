@@ -219,6 +219,9 @@ describe("GET /pendencias", () => {
           order.toSorted((first, second) => first - second),
         );
 
+        // Each broker prints their sheet alone
+        expect(text.match(/Baixar PDF do corretor/g)).toHaveLength(4);
+
         expect(html).not.toContain("Caio Corretor");
         expect(html).not.toContain("Cliente Secreto");
         expect(html).toContain('href="/api/v1/report-images/pendencies"');
@@ -247,12 +250,13 @@ describe("GET /pendencias", () => {
           text.indexOf("3 Residencial Alfa QD 01 LT 03"),
         );
 
-        // The PDF lists every broker's contracts after the overview
-        expect(text).toContain("Contratos por corretor");
+        // The PDF has each broker on a sheet of their own, which says what report it comes from
         expect(text).toContain(
-          "Ana Corretora · 3 contratos · mais antiga há 4 dias",
+          "Pendências por corretor · Todas as cidades · posição de 05/12 às 15h00 Ana Corretora · 3 contratos · mais antiga há 4 dias",
         );
-        expect(text).toContain("Bruno Corretor · 1 contrato");
+        expect(text).toContain(
+          "Pendências por corretor · Todas as cidades · posição de 05/12 às 15h00 Bruno Corretor · 1 contrato Código",
+        );
       });
 
       test("Keeps the contracts of one city", async () => {
@@ -358,6 +362,48 @@ describe("GET /pendencias", () => {
       expect(text).toContain("Caio Corretor");
       expect(text).not.toContain("Ana Corretora");
       expect(text).not.toContain("lançamento");
+    });
+  });
+
+  describe("Printed as a PDF", () => {
+    beforeAll(async () => {
+      const readingId = await seed.insertDoneReading({
+        at: "2026-12-07T18:00:00Z",
+      });
+      await seed.insertContracts(readingId, [
+        [
+          91,
+          "Residencial Alfa",
+          "QD 1 LT 1",
+          "Ana Corretora",
+          null,
+          "pending",
+          null,
+          pendency(
+            ...[
+              "Comprovante de endereço",
+              "Comprovante de renda",
+              "Certidão de casamento",
+              "Ficha cadastral",
+            ].map((text) => ({
+              kind: "missing",
+              text,
+              from: "automatic",
+              at: "2026-12-06T12:00:00.000Z",
+            })),
+          ),
+        ],
+      ]);
+    });
+
+    test("Lists on the sheet the items the screen opens with a click", async () => {
+      const text = textOf(await getPage("/pendencias"));
+      const items =
+        "Falta: comprovante de endereço; comprovante de renda; certidão de casamento; ficha cadastral";
+
+      expect(text).toContain(`Falta: 4 itens ver itens ${items}`);
+      expect(text).toContain(`Falta: 4 itens ${items}`);
+      expect(text.match(/ver itens/g)).toHaveLength(1);
     });
   });
 });

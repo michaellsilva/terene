@@ -42,8 +42,9 @@ const SENDERS = {
 
 // What the chat says is still open. A reviewer's request gets a line of its own with what was asked
 // ("Estado civil: Anexar certidão de nascimento"); the rest is one short line per kind ("Corrigir: nome
-// e CEP", "Falta: 9 itens", "Falta assinar: comprador"), with the whole list a click away.
-export default function PendencyCell({ pendency }) {
+// e CEP", "Falta: 9 itens", "Falta assinar: comprador"), with the whole list a click away. Expanded, as
+// on paper, where nothing opens, the whole list comes right below the lines.
+export default function PendencyCell({ pendency, expanded = false }) {
   if (pendency.items === null) {
     return (
       <span className={styles.muted}>
@@ -74,19 +75,15 @@ export default function PendencyCell({ pendency }) {
           ))}
         </ul>
       )}
-      {summary.details.length > 0 && (
-        <details className={styles.more}>
-          <summary>ver itens</summary>
-          <ul className={styles.pendencyDetails}>
-            {summary.details.map((detail, index) => (
-              <li key={index} title={detail.title}>
-                <span className={styles.pendencyLabel}>{detail.label}</span>{" "}
-                {detail.text}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
+      {summary.details.length > 0 &&
+        (expanded ? (
+          <Details details={summary.details} />
+        ) : (
+          <details className={styles.more}>
+            <summary>ver itens</summary>
+            <Details details={summary.details} />
+          </details>
+        ))}
       {pendency.last_message && (
         <span className={styles.checked}>
           {`Última mensagem: ${SENDERS[pendency.last_message.from] ?? SENDERS.other}, ${formatDay(pendency.last_message.at)}`}
@@ -99,6 +96,19 @@ export default function PendencyCell({ pendency }) {
         </span>
       )}
     </>
+  );
+}
+
+function Details({ details }) {
+  return (
+    <ul className={styles.pendencyDetails}>
+      {details.map((detail, index) => (
+        <li key={index} title={detail.title}>
+          <span className={styles.pendencyLabel}>{detail.label}</span>{" "}
+          {detail.text}
+        </li>
+      ))}
+    </ul>
   );
 }
 
