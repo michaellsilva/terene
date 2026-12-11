@@ -1142,7 +1142,7 @@ describe("Worker process", () => {
       worker = await orchestrator.startWorker();
     });
 
-    test("Leaves the contracts past the limit for the next run, the approved and the newest first", async () => {
+    test("Leaves the contracts past the limit for the next run, the ones on their way and the newest first", async () => {
       await read([
         sourceContract(1, { review: { status: STATUS.pending } }),
         sourceContract(2),
@@ -1170,13 +1170,28 @@ describe("Worker process", () => {
       });
       expect(verdictsOf(await list())).toEqual({
         2: "unaudited",
+        3: "unaudited",
+        4: "clear",
+      });
+      expect(verdictsOf(await list({ scope: "open" }))).toEqual({ 1: "clear" });
+
+      // The one on its way is read again in every run, and the approved ones take what is left
+      const second = await audit();
+
+      expect(second).toMatchObject({
+        target_count: 2,
+        waiting_count: 1,
+        audited_count: 2,
+      });
+      expect(verdictsOf(await list())).toEqual({
+        2: "unaudited",
         3: "clear",
         4: "clear",
       });
 
-      const second = await audit();
+      const third = await audit();
 
-      expect(second).toMatchObject({
+      expect(third).toMatchObject({
         target_count: 2,
         waiting_count: 0,
         audited_count: 2,
@@ -1186,45 +1201,69 @@ describe("Worker process", () => {
         3: "clear",
         4: "clear",
       });
-      expect(verdictsOf(await list({ scope: "open" }))).toEqual({ 1: "clear" });
+    });
+
+    test("Reads first the contracts on their way it never audited", async () => {
+      const sent = (ids) =>
+        ids.map((id) =>
+          sourceContract(id, { review: { status: STATUS.inReview } }),
+        );
+
+      await read(sent([1, 2]));
+      source.setPeople([1, 2, 3, 4].map((id) => sourcePerson(id)));
+      await audit();
+
+      // Two contracts sent since then
+      await read(sent([1, 2, 3, 4]));
+      source.state.peopleSearches.length = 0;
+
+      const second = await audit();
+
+      expect(second).toMatchObject({ target_count: 2, waiting_count: 2 });
+      expect(searchedClients()).toEqual(["Cliente 3", "Cliente 4"]);
+      expect(verdictsOf(await list({ scope: "open" }))).toEqual({
+        1: "clear",
+        2: "clear",
+        3: "clear",
+        4: "clear",
+      });
     });
 
     test("Reads the contracts on their way before the approved ones it already audited", async () => {
       await read([
         sourceContract(1, { review: { status: STATUS.pending } }),
-        sourceContract(2, { review: { status: STATUS.inReview } }),
+        sourceContract(2),
         sourceContract(3),
-        sourceContract(4),
       ]);
       // The approved ones have something to fix, so every run reads them again
       source.setPeople([
         sourcePerson(1),
-        sourcePerson(2),
+        sourcePerson(2, { mother: "" }),
         sourcePerson(3, { mother: "" }),
-        sourcePerson(4, { mother: "" }),
       ]);
 
       await audit();
       await audit();
       expect(verdictsOf(await list())).toEqual({
+        2: "findings",
         3: "findings",
-        4: "findings",
       });
-      expect(verdictsOf(await list({ scope: "open" }))).toEqual({
-        1: "clear",
-        2: "clear",
-      });
+      expect(verdictsOf(await list({ scope: "open" }))).toEqual({ 1: "clear" });
 
       source.state.peopleSearches.length = 0;
       const third = await audit();
 
-      expect(third).toMatchObject({ target_count: 2, waiting_count: 2 });
-      expect(
-        source.state.peopleSearches
-          .filter(({ seller }) => seller !== "")
-          .map(({ name }) => name)
-          .sort(),
-      ).toEqual(["Cliente 1", "Cliente 2"]);
+      // Of the approved ones, the one looked at longest ago
+      expect(third).toMatchObject({ target_count: 2, waiting_count: 1 });
+      expect(searchedClients()).toEqual(["Cliente 1", "Cliente 3"]);
     });
+
+    // The clients whose registration the run asked for, by the seller of the contract
+    function searchedClients() {
+      return source.state.peopleSearches
+        .filter(({ seller }) => seller !== "")
+        .map(({ name }) => name)
+        .sort();
+    }
   });
 });

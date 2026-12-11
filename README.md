@@ -179,7 +179,7 @@ O que o cadastro tem de ter fica no perfil do sistema de origem, em `registratio
 
 A rodada pedida pelo botão audita o grupo que está na tela: os aprovados ou os em andamento. A da madrugada audita os dois.
 
-Cada rodada lê no máximo `AUDIT_RUN_LIMIT` contratos (padrão: 500) e deixa os outros para a seguinte. Vêm primeiro os que nunca foram auditados, os aprovados na frente e, deles, os mais novos; depois os em andamento já auditados, que mudam de um dia para o outro, e por fim os aprovados que tinham algo a corrigir. Um aprovado sem achados não é lido de novo; os com achados, os que não deu para dizer e os que ainda estão em andamento são lidos a cada rodada, porque o cadastro pode ter sido corrigido. Se o sistema de origem recusar um cadastro, fica o que a auditoria viu antes, com o aviso ao lado; com 8 recusas seguidas a rodada para. A leitura da madrugada pede a auditoria depois da verificação das assinaturas.
+Cada rodada lê no máximo `AUDIT_RUN_LIMIT` contratos (padrão: 500) e deixa os outros para a seguinte. Vêm primeiro os em andamento, que mudam de um dia para o outro e são os do parecer do bot: os nunca auditados na frente e, deles, os mais novos. Depois os aprovados nunca auditados e, por fim, os aprovados que tinham algo a corrigir. Um aprovado sem achados não é lido de novo; os com achados, os que não deu para dizer e os que ainda estão em andamento são lidos a cada rodada, porque o cadastro pode ter sido corrigido. Se o sistema de origem recusar um cadastro, fica o que a auditoria viu antes, com o aviso ao lado; com 8 recusas seguidas a rodada para. A leitura da madrugada pede a auditoria depois da verificação das assinaturas.
 
 ### Leitura dos anexos
 

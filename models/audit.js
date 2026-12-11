@@ -315,18 +315,17 @@ async function run(runId, { signal, documents = null } = {}) {
 
 // Which contracts this run reads. An approved contract with nothing to fix stays as it is; one with
 // findings is read again, in case it was fixed, and so are the ones not approved yet. A change of the
-// rules, or an approval after the audit, asks for a new look. The contracts never audited come first,
-// the approved ones ahead. Of the ones audited before, the ones still on their way come first: they
-// are the ones that change from one day to the next. Then the ones looked at longest ago, and of those
-// the newest contract, which is the one the team can still fix; past the limit they wait for the next
-// run.
+// rules, or an approval after the audit, asks for a new look. The contracts on their way come first,
+// the never audited ahead: they are the ones that change from one day to the next, and the opinion of
+// the review bot is made of what the audit saw in them. Then the approved ones never audited, and the
+// approved ones with something to look at again. In each group, the ones looked at longest ago, and of
+// those the newest contract, which is the one the team can still fix; past the limit they wait for the
+// next run.
 function planRun(candidates, rules, limit) {
   const onItsWay = (candidate) => !SETTLED_STATUSES.has(candidate.status);
-  // 0: approved and never audited; 1: on its way and never audited; 2: on its way; 3: approved
+  // 0: on its way and never audited; 1: on its way; 2: approved and never audited; 3: approved
   const turn = (candidate) =>
-    candidate.verdict === null
-      ? Number(onItsWay(candidate))
-      : 3 - Number(onItsWay(candidate));
+    (onItsWay(candidate) ? 0 : 2) + Number(candidate.verdict !== null);
   const due = candidates
     .filter(
       (candidate) =>
