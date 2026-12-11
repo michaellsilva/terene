@@ -156,7 +156,7 @@ A página inicial tem os links das três telas de relatório. As três usam a ú
 
 Cada tela tem dois botões:
 
-- **Baixar PDF**: abre a impressão do navegador, já em A4 e sem os filtros e botões; é só escolher "Salvar como PDF". O PDF de pendências traz o resumo e, depois, os contratos de cada corretor.
+- **Baixar PDF**: abre a impressão do navegador, já em A4 e sem os filtros e botões; é só escolher "Salvar como PDF". O PDF de pendências traz o resumo e, depois, os contratos de cada corretor numa folha só dele, com o nome no alto de cada folha: dá para imprimir uma folha por corretor, e o "Baixar PDF do corretor", dentro de cada corretor, imprime só a folha dele, com o nome dele no arquivo.
 - **Baixar imagem**: baixa um PNG de 1080x1350, no formato dos posts que eram feitos à mão. A imagem vem de `/api/v1/report-images/summary`, `/api/v1/report-images/pendencies` e `/api/v1/report-images/signatures` (`city`, `development` e, no resumo, `day`). Ela é desenhada no servidor com o `next/og` e a fonte Inter (`@fontsource/inter`), que o `next.config.js` leva junto para a função na Vercel.
 
 ## Auditoria dos cadastros

@@ -265,6 +265,51 @@ test.describe("An operator who may search", () => {
       await expect(contract).toContainText("Falta: comprovante de endereço");
     });
 
+    await test.step("Prints each broker on a sheet of their own", async () => {
+      // As "Baixar PDF" prints it: the overview, then Corretor Teste and Corretora Exemplo
+      expect(await sheetsOf(page)).toBe(3);
+
+      // On paper the open drawer gives way to the sheet, which says whose contracts these are
+      await page.emulateMedia({ media: "print" });
+      await expect(
+        page
+          .getByRole("group")
+          .filter({ hasText: OTHER_BROKER.name })
+          .getByRole("row")
+          .filter({ hasText: "QD 01 LT 04" }),
+      ).toBeHidden();
+      await expect(
+        page.getByText(`${OTHER_BROKER.name} · 1 contrato`),
+      ).toBeVisible();
+      await page.emulateMedia({ media: null });
+    });
+
+    await test.step("Prints only one broker's sheet", async () => {
+      // The print dialog is the browser's, out of the page's reach: the bot keeps the name the PDF would
+      // get and prints the page as the dialog does
+      const title = await page.title();
+      await page.evaluate(() => {
+        window.print = () => {
+          window.printedAs = document.title;
+        };
+      });
+
+      await page
+        .getByRole("group")
+        .filter({ hasText: OTHER_BROKER.name })
+        .getByRole("button", { name: "Baixar PDF do corretor" })
+        .click();
+
+      expect(await page.evaluate(() => window.printedAs)).toMatch(
+        new RegExp(`^Pendências por corretor · ${OTHER_BROKER.name} · `),
+      );
+      expect(await sheetsOf(page)).toBe(1);
+
+      // Once printed, "Baixar PDF" prints every sheet again
+      expect(await sheetsOf(page)).toBe(3);
+      await expect(page).toHaveTitle(title);
+    });
+
     await test.step("Opens the approved contracts without a signature", async () => {
       await page.goBack();
       await page
@@ -298,3 +343,9 @@ test.describe("An operator who may search", () => {
     });
   });
 });
+
+// The sheets of the PDF the browser prints from the page: one page object each
+async function sheetsOf(page) {
+  const pdf = await page.pdf({ preferCSSPageSize: true });
+  return pdf.toString("latin1").match(/\/Type\s*\/Page\b/g).length;
+}
