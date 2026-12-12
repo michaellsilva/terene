@@ -29,6 +29,13 @@ const request = (field, description) => ({
 });
 const REFUSED =
   "O sistema de origem recusou a consulta do cadastro do cliente (HTTP 500).";
+const NO_ARTICLES = {
+  kind: "missing_attachment",
+  id: "articles",
+  label: "Contrato social",
+  kinds: ["company"],
+  certain: true,
+};
 
 let readingId;
 
@@ -136,9 +143,33 @@ beforeAll(async () => {
             from: "automatic",
             at: "2026-12-01T15:30:00.000Z",
           },
+          // A person's request that names the company the client works for
+          request(
+            "Dados Pessoais › Profissão",
+            "Informar a empresa onde trabalha",
+          ),
         ],
       },
       audited("findings", [FEW_REFERENCES]),
+    ],
+    // A company: the reviewer asks for the articles of association, which the audit also found missing
+    [
+      9,
+      "Residencial Alfa",
+      "QD 05 LT 01",
+      "Corretor Um",
+      "Atendente Ana",
+      "pending",
+      null,
+      {
+        items: [
+          request(
+            "Dados Pessoais › Nome",
+            "Anexar o contrato social da empresa",
+          ),
+        ],
+      },
+      audited("findings", [NO_ARTICLES], { person: "found", company: true }),
     ],
     [8, "Residencial Alfa", "QD 04 LT 02", "Corretor Um", null, "cancelled"],
   ]);
@@ -208,17 +239,17 @@ describe("GET /api/v1/audits", () => {
         latestRun: null,
         latestDoneRun: null,
         cities: [
-          { name: "Cidade Alfa", total: 7 },
+          { name: "Cidade Alfa", total: 8 },
           { name: "Cidade Beta", total: 1 },
         ],
         city: null,
         developments: [
           { name: "Jardim Beta", total: 1 },
-          { name: "Residencial Alfa", total: 7 },
+          { name: "Residencial Alfa", total: 8 },
         ],
         development: null,
         scope: "approved",
-        scope_counts: { approved: 7, open: 1 },
+        scope_counts: { approved: 7, open: 2 },
         verdict: "findings",
         verdict_counts: {
           all: 7,
@@ -376,13 +407,19 @@ describe("GET /api/v1/audits", () => {
       expect(responseBody).toMatchObject({
         scope: "open",
         verdict_counts: {
-          all: 1,
-          findings: 1,
+          all: 2,
+          findings: 2,
           clear: 0,
           unknown: 0,
           unaudited: 0,
         },
         finding_counts: [
+          {
+            key: "missing_attachment:articles",
+            label: "Falta anexar: contrato social",
+            group: "attachment",
+            count: 1,
+          },
           {
             key: "reference_contacts",
             label: "Menos de 2 contatos de referência",
@@ -391,14 +428,15 @@ describe("GET /api/v1/audits", () => {
           },
         ],
       });
-      expect(codesOf(responseBody)).toEqual([7]);
+      expect(codesOf(responseBody)).toEqual([7, 9]);
     });
 
     test("Sets the audit next to what the reviewers ask for in the chat", async () => {
       const responseBody = await (await get("?scope=open")).json();
 
+      // A company's documents are compared only in a company's contract
       expect(responseBody.agreement).toEqual({
-        compared: 1,
+        compared: 2,
         subjects: [
           {
             subject: "reference_contacts",
@@ -421,6 +459,14 @@ describe("GET /api/v1/audits", () => {
             label: "Certidão e estado civil",
             asked: 1,
             matched: 0,
+            beyond: 0,
+            audit_only: 0,
+          },
+          {
+            subject: "articles",
+            label: "Contrato social",
+            asked: 1,
+            matched: 1,
             beyond: 0,
             audit_only: 0,
           },

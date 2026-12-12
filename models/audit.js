@@ -53,7 +53,8 @@ const CANDIDATES = `
     contracts.id, contracts.source_code, contracts.city_code, contracts.client_name,
     contracts.seller, contracts.status,
     contract_audits.verdict, contract_audits.contract_status, contract_audits.rules,
-    contract_audits.checked_at, contract_pendencies.items AS pendency_items
+    contract_audits.checked_at, contract_pendencies.items AS pendency_items,
+    coalesce((contract_audits.facts->>'company')::boolean, false) AS company
   FROM contracts
   LEFT JOIN contract_audits ON contract_audits.contract_id = contracts.id
   LEFT JOIN contract_pendencies ON contract_pendencies.contract_id = contracts.id
@@ -339,6 +340,8 @@ function planRun(candidates, rules, limit) {
   // 0: on its way and never audited; 1: on its way; 2: approved and never audited; 3: approved
   const turn = (candidate) =>
     (onItsWay(candidate) ? 0 : 2) + Number(candidate.verdict !== null);
+  // A company's registration is read in every run: its rules are not in the version (infra/source.js),
+  // and companies are few
   const due = candidates
     .filter(
       (candidate) =>
@@ -346,6 +349,7 @@ function planRun(candidates, rules, limit) {
         candidate.rules !== rules ||
         candidate.contract_status !== candidate.status ||
         candidate.verdict !== "clear" ||
+        candidate.company ||
         onItsWay(candidate),
     )
     .sort(
@@ -766,10 +770,11 @@ function compareWithReviewers(contracts, requestsOf) {
     .filter(({ requests }) => requests !== null)
     .map(({ row, requests }) => ({
       findings: row.findings,
+      company: row.facts.company === true,
       requests: requests.map((item) => pendencySubject.classify(item)),
     }));
 
-  const subjects = auditRules.subjects.map(({ id }) => {
+  const subjects = auditRules.subjects.map(({ id, companyOnly }) => {
     const counts = {
       subject: id,
       label: pendencySubject.find(id).label,
@@ -779,13 +784,20 @@ function compareWithReviewers(contracts, requestsOf) {
       audit_only: 0,
     };
 
-    for (const { findings, requests } of compared) {
+    for (const { findings, company, requests } of compared) {
+      // A person's request that names a company's articles is about something else
+      if (companyOnly && !company) {
+        continue;
+      }
+
       const asked = requests.filter(({ subject }) => subject === id);
       const pointed = findings.filter(
         (finding) => auditRules.subjectOf(finding) === id,
       );
 
-      if (asked.some(({ nature }) => auditRules.speaksOf(id, nature))) {
+      if (
+        asked.some(({ nature }) => auditRules.speaksOf(id, nature, { company }))
+      ) {
         counts.asked++;
         counts.matched += Number(pointed.length > 0);
       } else if (asked.length > 0) {

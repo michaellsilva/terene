@@ -31,6 +31,11 @@ const WEDDING = [
   "MARRIAGE CERTIFICATE",
   "Name: Fulano Secreto",
 ];
+const ARTICLES = [
+  "ARTICLES OF ASSOCIATION",
+  "Company Secreta Ltda",
+  "Partner: Fulano Secreto",
+];
 // A paper that is none of the documents the profile knows
 const LETTER = [
   "Dear neighbour Fulano Secreto,",
@@ -109,6 +114,35 @@ function spouseOf(id, overrides = {}) {
     marital: "Married",
     regime: "Partial",
     files: [FILE.identity],
+    ...overrides,
+  });
+}
+
+// The representative of the company of contract `id`, with a registration of their own
+function representativeOf(id, overrides = {}) {
+  return sourcePerson(id, {
+    document: `6${String(id).padStart(10, "0")}`,
+    name: `Representante ${id}`,
+    files: [],
+    ...overrides,
+  });
+}
+
+// The registration of a company, client of contract `id`: none of a person's fields, the
+// representative linked, and the documents a company has to have attached
+function companyOf(id, representative, overrides = {}) {
+  return sourcePerson(id, {
+    kind: PERSON.company,
+    born: "",
+    marital: "",
+    mother: "",
+    job: "",
+    idNumber: "",
+    origin: 0,
+    linked: representative
+      ? [{ document: representative.document, role: LINKED.representative }]
+      : [],
+    files: [FILE.articles, FILE.identity, FILE.addressProof],
     ...overrides,
   });
 }
@@ -418,11 +452,10 @@ describe("Worker process", () => {
       }
     });
 
-    test("Says it could not tell when the client is not found, has a namesake, or is a company", async () => {
+    test("Says it could not tell when the client is not found or has a namesake", async () => {
       await read([
         sourceContract(1),
         sourceContract(2),
-        sourceContract(3),
         sourceContract(4),
         sourceContract(5),
         sourceContract(6),
@@ -431,8 +464,6 @@ describe("Worker process", () => {
         // 1: nobody with the name. 2: two people with the name, of the same seller
         sourcePerson(2),
         sourcePerson(2, { document: "70000000002" }),
-        // 3: a company
-        sourcePerson(3, { kind: PERSON.company }),
         // 4: registered by another seller, and a longer name that the search finds too
         sourcePerson(4, { seller: "outro.vendedor" }),
         sourcePerson(40, {
@@ -450,7 +481,7 @@ describe("Worker process", () => {
       const result = await audit();
 
       expect(result.status).toBe("done");
-      expect(result.audited_count).toBe(6);
+      expect(result.audited_count).toBe(5);
 
       const contracts = bySourceCode(await list());
 
@@ -463,11 +494,6 @@ describe("Worker process", () => {
         verdict: "unknown",
         findings: [],
         facts: { person: "ambiguous" },
-      });
-      expect(contracts[3]).toMatchObject({
-        verdict: "unknown",
-        findings: [],
-        facts: { person: "company" },
       });
       expect(contracts[4]).toMatchObject({
         verdict: "clear",
@@ -526,8 +552,119 @@ describe("Worker process", () => {
         "90000000006",
         "90000000005",
         "90000000004",
-        "90000000003",
       ]);
+    });
+
+    test("Audits a company's registration by the rules of a company", async () => {
+      await read([
+        sourceContract(1),
+        sourceContract(2),
+        sourceContract(3),
+        sourceContract(4),
+      ]);
+      const first = representativeOf(1);
+      const third = representativeOf(3, { files: [FILE.identity] });
+      const fourth = representativeOf(4);
+      source.setPeople([
+        // 1: everything a company has to have
+        companyOf(1, first),
+        // 2: no representative and nothing attached, no email, the second address blank and a single
+        // phone
+        companyOf(2, null, {
+          email: "",
+          other: { street: "", number: "", zip: "" },
+          phones: [{ type: PHONE.mobile, number: "82999990000" }],
+          files: [],
+        }),
+        // 3: the representative's identity card is in the representative's own registration
+        companyOf(3, third, { files: [FILE.articles, FILE.addressProof] }),
+        // 4: the articles of association in a file of another type
+        companyOf(4, fourth, {
+          files: [
+            { type: FILE.other, content: pdf([ARTICLES]) },
+            FILE.identity,
+            FILE.addressProof,
+          ],
+        }),
+        first,
+        third,
+        fourth,
+      ]);
+
+      const result = await audit();
+
+      expect(result).toMatchObject({ status: "done", audited_count: 4 });
+
+      const contracts = bySourceCode(await list());
+
+      expect(contracts[1]).toMatchObject({
+        verdict: "clear",
+        findings: [],
+        facts: { person: "found", company: true },
+      });
+      expect(contracts[2]).toMatchObject({
+        verdict: "findings",
+        facts: { person: "found", company: true },
+      });
+      // None of a person's rules: no marital status, no certificate, no personal field left blank
+      expect(contracts[2].findings).toEqual([
+        { kind: "blank_field", id: "email", label: "E-mail" },
+        { kind: "representative_missing" },
+        { kind: "second_address", state: "blank" },
+        { kind: "reference_contacts", count: 0, minimum: 2 },
+        {
+          kind: "missing_attachment",
+          id: "articles",
+          label: "Contrato social",
+          kinds: ["company"],
+          certain: true,
+        },
+        {
+          kind: "missing_attachment",
+          id: "representative_identity",
+          label: "Documento do representante",
+          kinds: ["identity"],
+          certain: true,
+        },
+        { ...MISSING_ADDRESS_PROOF, certain: true },
+      ]);
+      expect(contracts[3]).toMatchObject({ verdict: "clear", findings: [] });
+      expect(contracts[4]).toMatchObject({
+        verdict: "clear",
+        findings: [],
+        facts: { documents_read: 1 },
+      });
+      // The representatives' own registrations are read, like a spouse's
+      expect(source.state.personRequests).toEqual(
+        expect.arrayContaining([
+          first.document,
+          third.document,
+          fourth.document,
+        ]),
+      );
+    });
+
+    test("Reads a company's registration in every run, and a person's only when something may have changed", async () => {
+      await read([sourceContract(1), sourceContract(2)]);
+      const representative = representativeOf(1);
+      source.setPeople([
+        companyOf(1, representative),
+        representative,
+        sourcePerson(2),
+      ]);
+
+      expect((await audit()).target_count).toBe(2);
+      expect(verdictsOf(await list())).toEqual({ 1: "clear", 2: "clear" });
+
+      source.state.peopleSearches.length = 0;
+      const second = await audit();
+
+      expect(second).toMatchObject({ status: "done", target_count: 1 });
+      expect(
+        source.state.peopleSearches
+          .filter(({ seller }) => seller !== "")
+          .map(({ name }) => name),
+      ).toEqual(["Cliente 1"]);
     });
 
     test("Reads again what may have changed, and leaves alone the approved contracts with nothing to fix", async () => {

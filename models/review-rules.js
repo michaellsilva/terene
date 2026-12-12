@@ -9,7 +9,7 @@ import signatureStatus from "#models/signature-status.js";
 // the screens use it too.
 
 // Goes up when a rule here changes: an opinion is kept with the version that gave it
-const VERSION = 3;
+const VERSION = 4;
 
 // The color is decoration next to the text, which always says the opinion in words
 const VERDICTS = [
@@ -51,6 +51,7 @@ const DOCUMENT_SUBJECTS = new Set([
   "identity_document",
   "attachment",
   "validity",
+  "articles",
   "company",
 ]);
 // How the requests about one subject stand, the one that decides first: one still open, one with a
@@ -100,6 +101,7 @@ function opine({ audit = null, items = null, signature = null }) {
         items,
         told ? findings : null,
         told ? audit.facts.sent_since : null,
+        told && audit.facts.company === true,
       ),
     );
   }
@@ -126,22 +128,27 @@ function opine({ audit = null, items = null, signature = null }) {
   };
 }
 
-// One reason for each subject the open requests are about. A request for a signature is left to the
-// signatures themselves. findings: what the audit found, or null when it could not tell. sentSince:
-// how many attachments were sent after the reviewers' latest request, when the audit looked.
-function requestsOf(items, findings, sentSince) {
+// The requests the bot does not weigh: a signature is left to the signatures themselves, and the
+// partner's powers to buy in the company's name are seldom written out in the articles of association,
+// so the bot does not ask for them
+const IGNORED_SUBJECTS = new Set(["signature", "partner_powers"]);
+
+// One reason for each subject the open requests are about. findings: what the audit found, or null when
+// it could not tell. sentSince: how many attachments were sent after the reviewers' latest request,
+// when the audit looked. company: whether the audit read the registration of a company.
+function requestsOf(items, findings, sentSince, company) {
   // subject → how the requests about it stand: the one that decides first wins
   const subjects = new Map();
 
   for (const item of items) {
     const { subject, nature } = pendencySubject.classify(item);
 
-    if (subject === "signature") {
+    if (IGNORED_SUBJECTS.has(subject)) {
       continue;
     }
 
     const state =
-      findings !== null && isAnswered(subject, nature, findings)
+      findings !== null && isAnswered(subject, nature, findings, company)
         ? "answered"
         : hasNewFile(subject, item, sentSince)
           ? "new_file"
@@ -182,14 +189,14 @@ function hasNewFile(subject, item, sentSince) {
 
 // A request looks answered when it is about something the audit can tell and the audit no longer
 // points at it. A person still has to look: the bot says "check again", never "approve".
-function isAnswered(subject, nature, findings) {
+function isAnswered(subject, nature, findings, company) {
   // "Attach the documents", without saying which: answered when no document is missing
   if (subject === "attachment") {
     return !findings.some(({ kind }) => kind === "missing_attachment");
   }
 
   return (
-    auditRules.speaksOf(subject, nature) &&
+    auditRules.speaksOf(subject, nature, { company }) &&
     !findings.some((finding) => auditRules.subjectOf(finding) === subject)
   );
 }
