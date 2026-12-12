@@ -3,6 +3,7 @@ import { PgBoss } from "pg-boss";
 import database from "#infra/database.js";
 import documents from "#infra/documents.js";
 import queue from "#infra/queue.js";
+import vision from "#infra/vision.js";
 import audit from "#models/audit.js";
 import contractAction from "#models/contract-action.js";
 import contractRefresh from "#models/contract-refresh.js";
@@ -82,7 +83,7 @@ await boss.work(
   async ([job]) => {
     const signal = AbortSignal.any([job.signal, shutdown.signal]);
     // Only the worker reads the attached documents: the reader stays out of the app's pages
-    await audit.run(job.data.runId, { signal, documents });
+    await audit.run(job.data.runId, { signal, documents, vision });
 
     // With the registrations just read, the bot's opinion of each contract on its way is kept
     if (!signal.aborted) {

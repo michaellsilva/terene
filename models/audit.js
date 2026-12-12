@@ -218,7 +218,7 @@ async function findLatest() {
 
 // Run by the worker for each run in the queue. The signal stops it between two contracts when the
 // worker shuts down; whatever it saved until then stays.
-async function run(runId, { signal, documents = null } = {}) {
+async function run(runId, { signal, documents = null, vision = null } = {}) {
   const started = await database.query({
     text: "UPDATE audit_runs SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING scope;",
     values: [runId],
@@ -280,6 +280,9 @@ async function run(runId, { signal, documents = null } = {}) {
 
     // The reader of the attached documents, which only the worker has, opened for this run alone
     const reader = documents?.open() ?? null;
+    // And the model that looks at what the reader could not tell, only where the worker is told to
+    // use one
+    const looker = vision?.open() ?? null;
     let outcome;
 
     try {
@@ -290,9 +293,18 @@ async function run(runId, { signal, documents = null } = {}) {
         rules,
         signal,
         reader,
+        looker,
       });
     } finally {
       await reader?.close();
+
+      if (looker) {
+        const looked = looker.close();
+
+        console.log(
+          `[worker] audit run ${runId}: document vision asked about ${looked.asked} files (${looked.input_tokens} tokens in, ${looked.output_tokens} out), ${looked.kept} answered from the record, ${looked.failed} not answered`,
+        );
+      }
     }
 
     await database.query({
@@ -380,6 +392,7 @@ async function auditTargets({
   rules,
   signal,
   reader,
+  looker = null,
 }) {
   const outcome = { audited: 0, failed: 0 };
   let failuresInARow = 0;
@@ -404,6 +417,7 @@ async function auditTargets({
         clientName: target.client_name,
         seller: target.seller,
         reader,
+        vision: looker,
         // Where the chat is read and a reviewer asked for something: was a file sent since?
         since: pendency.statusesOf({ onTheirWay: true }).includes(target.status)
           ? pendencyKind.lastAskedAt(target.pendency_items)
