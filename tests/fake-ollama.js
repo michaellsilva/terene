@@ -2,18 +2,38 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 
-// Plays the part of an Ollama server, where OLLAMA_URL points in a test: one path, the chat. It
-// answers what the test set for every picture and keeps what each request carried.
+// Plays the part of an Ollama server, where OLLAMA_URL points in a test: two paths, the one that tells
+// about a model and the chat. It answers what the test set for every picture and keeps what each
+// request carried.
 const OTHER = { documents: ["other"], unreadable: false };
+// What the server tells of a model whose weights are on the machine
+const LOCAL = { capabilities: ["completion", "vision"] };
 
 async function start() {
-  const state = { requests: [], answer: OTHER };
+  const state = {
+    // One per chat request
+    requests: [],
+    // Every request that arrived, as "POST /api/chat"
+    paths: [],
+    answer: OTHER,
+    // What /api/show tells of the model: LOCAL, { remote_model, remote_host } for one of the cloud,
+    // or { status: 404 } for one the server does not have
+    show: LOCAL,
+  };
 
   const server = createServer((request, response) => {
     const chunks = [];
 
     request.on("data", (chunk) => chunks.push(chunk));
     request.on("end", () => {
+      state.paths.push(`${request.method} ${request.url}`);
+
+      if (request.method === "POST" && request.url === "/api/show") {
+        return state.show.status
+          ? send(response, state.show.status, { error: "model not found" })
+          : send(response, 200, state.show);
+      }
+
       if (request.method !== "POST" || request.url !== "/api/chat") {
         return send(response, 404, { error: "not found" });
       }
@@ -55,7 +75,9 @@ async function start() {
     hashOf: (bytes) => createHash("sha256").update(bytes).digest("hex"),
     reset() {
       state.requests.length = 0;
+      state.paths.length = 0;
       state.answer = OTHER;
+      state.show = LOCAL;
     },
     async close() {
       server.close();

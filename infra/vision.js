@@ -43,6 +43,15 @@ const OLLAMA_MODEL = "qwen3.5:9b";
 const OLLAMA_CONTEXT = 16_384;
 const OLLAMA_MAX_SIDE = 2000;
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
+// The answer is a few words of JSON: a model that rambles is cut short
+const OLLAMA_MAX_ANSWER_TOKENS = 200;
+const OLLAMA_SHOW_TIMEOUT_MS = 15_000;
+const PROVIDERS = new Set(["anthropic", "ollama"]);
+// The model that answered is kept with each answer, in a column this long
+const MAX_MODEL_NAME = 80;
+// After this many files in a row without an answer the model is left alone for the rest of the run: a
+// service that is down or stuck would hold every file for minutes, and the run has to end
+const MAX_FAILURES_IN_A_ROW = 3;
 const INSTRUCTIONS = `You are shown one file that a home buyer attached to a registration in Brazil: a photo or a PDF. Say which documents the file shows, using only these kinds:
 
 - identity: an identity card, a driver's license, a work booklet, a passport or a professional council card, front or back.
@@ -96,8 +105,27 @@ function open() {
     return null;
   }
 
-  if (process.env.DOCUMENT_VISION_PROVIDER === "ollama") {
+  const provider = process.env.DOCUMENT_VISION_PROVIDER || "anthropic";
+
+  // A name that is neither one must not fall to the service outside: a typo would send the files out
+  if (!PROVIDERS.has(provider)) {
+    console.error(
+      '[worker] document vision: DOCUMENT_VISION_PROVIDER has to be "anthropic" or "ollama"; no file is shown to a model',
+    );
+
+    return null;
+  }
+
+  if (provider === "ollama") {
     return openOllama();
+  }
+
+  if (MODEL.length > MAX_MODEL_NAME) {
+    console.error(
+      "[worker] document vision: the name of the model is too long to be kept with its answers",
+    );
+
+    return null;
   }
 
   let client;
@@ -121,6 +149,7 @@ function open() {
     input_tokens: 0,
     output_tokens: 0,
   };
+  const trouble = countTrouble();
 
   async function look(bytes, { signal } = {}) {
     const format = formatOf(bytes);
@@ -135,6 +164,10 @@ function open() {
     if (kept.rows.length > 0) {
       totals.kept++;
       return kept.rows[0];
+    }
+
+    if (trouble.isTooMuch()) {
+      return null;
     }
 
     let response;
@@ -164,6 +197,7 @@ function open() {
     } catch (error) {
       signal?.throwIfAborted();
       totals.failed++;
+      trouble.failed();
       // Which kind of failure, and nothing of the request
       console.error(
         `[worker] document vision: ${
@@ -184,9 +218,11 @@ function open() {
 
     if (seen === null) {
       totals.failed++;
+      trouble.failed();
       return null;
     }
 
+    trouble.answered();
     await database.query({
       text: KEEP,
       values: [hash, MODEL, JSON.stringify(seen.kinds), seen.settled],
@@ -195,19 +231,59 @@ function open() {
     return seen;
   }
 
-  return { look, close: () => ({ ...totals }), kinds: KINDS };
+  return { look, close: () => ({ ...totals }), kinds: KINDS, says: KINDS };
+}
+
+// The files in a row that got no answer, for a looker to stop asking in a run where the model is down
+function countTrouble() {
+  let inARow = 0;
+  let told = false;
+
+  return {
+    failed() {
+      inARow++;
+    },
+    answered() {
+      inARow = 0;
+    },
+    isTooMuch() {
+      if (inARow < MAX_FAILURES_IN_A_ROW) {
+        return false;
+      }
+
+      if (!told) {
+        told = true;
+        console.error(
+          `[worker] document vision: ${MAX_FAILURES_IN_A_ROW} files in a row got no answer; no other file is shown to the model in this run`,
+        );
+      }
+
+      return true;
+    },
+  };
 }
 
 // The same looker, asking a model on this machine, one picture at a time. It gives no list of the
-// kinds it tells, and marks what it says as shadow.
+// kinds whose answer counts, and marks what it says as shadow.
 function openOllama() {
   const model = process.env.DOCUMENT_VISION_MODEL || OLLAMA_MODEL;
+  // Its answers are kept under a name no model of the service outside has: one variable names the
+  // model of both, and an answer in shadow must never be read back as one that counts
+  const reader = `ollama:${model}`;
   const address = URL.parse(process.env.OLLAMA_URL || OLLAMA_URL);
 
   // A file must not leave the machine: neither to another host nor through a model of Ollama's cloud
   if (!LOOPBACK.has(address?.hostname) || /cloud/i.test(model)) {
     console.error(
       "[worker] document vision: with Ollama, the server and the model have to be on this machine",
+    );
+
+    return null;
+  }
+
+  if (reader.length > MAX_MODEL_NAME) {
+    console.error(
+      "[worker] document vision: the name of the model is too long to be kept with its answers",
     );
 
     return null;
@@ -220,6 +296,48 @@ function openOllama() {
     input_tokens: 0,
     output_tokens: 0,
   };
+  const trouble = countTrouble();
+  // Whether the server says the model is on this machine: asked once in a run, before the first file
+  let local = null;
+
+  // A cloud model under another name (a copy, a Modelfile on top of one) passes the check of the name:
+  // the server itself tells where a model runs. Without its word, no file goes.
+  async function isLocal(signal) {
+    if (local !== null) {
+      return local;
+    }
+
+    try {
+      const response = await fetch(new URL("/api/show", address), {
+        method: "POST",
+        redirect: "error",
+        body: JSON.stringify({ model }),
+        signal: AbortSignal.any([
+          AbortSignal.timeout(OLLAMA_SHOW_TIMEOUT_MS),
+          ...(signal ? [signal] : []),
+        ]),
+      });
+
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new Error(`the service answered ${response.status}`);
+      }
+
+      const shown = await response.json();
+      local = !shown.remote_model && !shown.remote_host;
+    } catch {
+      signal?.throwIfAborted();
+      local = false;
+    }
+
+    if (!local) {
+      console.error(
+        "[worker] document vision: the Ollama server did not confirm that the model is on this machine; no file is shown to it in this run",
+      );
+    }
+
+    return local;
+  }
 
   async function ask(picture, signal) {
     const response = await fetch(new URL("/api/chat", address), {
@@ -230,7 +348,11 @@ function openOllama() {
         stream: false,
         think: false,
         format: ANSWER_FORMAT.schema,
-        options: { temperature: 0, num_ctx: OLLAMA_CONTEXT },
+        options: {
+          temperature: 0,
+          num_ctx: OLLAMA_CONTEXT,
+          num_predict: OLLAMA_MAX_ANSWER_TOKENS,
+        },
         messages: [
           { role: "system", content: `${INSTRUCTIONS}\n\n${OLLAMA_NOTE}` },
           {
@@ -268,11 +390,15 @@ function openOllama() {
     }
 
     const hash = createHash("sha256").update(bytes).digest("hex");
-    const kept = await database.query({ text: FIND, values: [hash, model] });
+    const kept = await database.query({ text: FIND, values: [hash, reader] });
 
     if (kept.rows.length > 0) {
       totals.kept++;
       return { ...kept.rows[0], shadow: true };
+    }
+
+    if (trouble.isTooMuch() || !(await isLocal(signal))) {
+      return null;
     }
 
     const answers = [];
@@ -288,6 +414,7 @@ function openOllama() {
 
         if (answer === null) {
           totals.failed++;
+          trouble.failed();
           return null;
         }
 
@@ -296,6 +423,7 @@ function openOllama() {
     } catch (error) {
       signal?.throwIfAborted();
       totals.failed++;
+      trouble.failed();
       // The name alone: a message may quote the answer
       console.error(
         `[worker] document vision: the file got no answer (${error?.name ?? "error"})`,
@@ -305,6 +433,7 @@ function openOllama() {
     }
 
     totals.asked++;
+    trouble.answered();
 
     const kinds = [...new Set(answers.flatMap((answer) => answer.documents))];
     const settled = answers.every(
@@ -313,13 +442,13 @@ function openOllama() {
 
     await database.query({
       text: KEEP,
-      values: [hash, model, JSON.stringify(kinds), settled],
+      values: [hash, reader, JSON.stringify(kinds), settled],
     });
 
     return { kinds, settled, shadow: true };
   }
 
-  return { look, close: () => ({ ...totals }) };
+  return { look, close: () => ({ ...totals }), says: KINDS };
 }
 
 // What an answer says: the kinds, and whether everything in the file was told. A request the model

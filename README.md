@@ -234,11 +234,13 @@ Durante a leitura o worker usa perto de 1 GB de memória e, por contrato com doc
 
 Desligado por padrão. Com `DOCUMENT_VISION=on` no ambiente do worker, um arquivo lido por inteiro em que alguma página ficou sem reconhecimento é mostrado a um modelo com visão (`infra/vision.js`, a API da Anthropic pelo SDK oficial), que responde quais documentos o arquivo mostra. É o único ponto em que um arquivo de cliente sai da máquina, então:
 
-- Vai só o arquivo, sem o nome do cliente nem dado do cadastro, e só enquanto o que falta não foi achado.
+- Vai só o arquivo, sem o nome do cliente nem dado do cadastro, e só enquanto o que falta não foi achado. Quando só falta um documento que o modelo não sabe dizer (de quem é uma identidade), nenhum arquivo é mostrado: a resposta não mudaria nada.
 - A resposta é uma lista fechada de tipos de documento (identidade, CPF, comprovante de endereço, certidão de nascimento, certidão de casamento, averbação, pessoa jurídica, outro) e se alguma parte está ilegível. Nada do que está escrito no arquivo volta.
 - Cada arquivo vai uma vez: a tabela `document_kinds` guarda o SHA-256 do arquivo e a resposta, e mais nada dele.
 - Uma foto com mais de 2.576 pontos de lado é reduzida antes de ir. Um PDF vai como está: o leitor local só lê por inteiro os de até 6 páginas e 15 MB, e só esses são mostrados.
 - Nada do arquivo nem da resposta vai para log. A rodada registra quantos arquivos foram mostrados e quantos tokens custaram.
+- Depois de 3 arquivos seguidos sem resposta, o modelo fica de lado até o fim da rodada: um serviço fora do ar não segura a auditoria.
+- `DOCUMENT_VISION_PROVIDER` só aceita `anthropic` (o padrão, sem a variável) ou `ollama`. Com qualquer outro valor nenhum arquivo é mostrado a modelo nenhum: um erro de digitação no nome do modelo local não manda arquivo para fora.
 
 O que muda no achado:
 
@@ -254,7 +256,8 @@ A credencial vem do ambiente do worker (`ANTHROPIC_API_KEY`), nunca do código; 
 Com `DOCUMENT_VISION=on` e `DOCUMENT_VISION_PROVIDER=ollama`, o arquivo vai para um modelo servido pelo Ollama nesta máquina, e nada sai dela. Um PDF é desenhado em imagens, uma página por pedido.
 
 - **Sombra:** a resposta não muda achado nenhum. A auditoria só anota, em `facts.documents_suggested`, os documentos que faltam pelo tipo e que o modelo diz estarem anexados.
-- `OLLAMA_URL` (padrão `http://127.0.0.1:11434`) só aceita esta máquina, e um modelo da nuvem do Ollama é recusado. No serviço do Ollama, `OLLAMA_NO_CLOUD=1` desliga a nuvem de vez.
+- `OLLAMA_URL` (padrão `http://127.0.0.1:11434`) só aceita esta máquina, e um modelo da nuvem do Ollama é recusado: pelo nome e, antes do primeiro arquivo de cada rodada, pelo que o próprio servidor diz do modelo (`/api/show`). Um modelo remoto com outro nome, ou que o servidor não tem, não recebe arquivo.
+- As respostas ficam guardadas como `ollama:<modelo>`, à parte das do modelo de fora: uma resposta em sombra nunca é lida de volta como uma que vale. No serviço do Ollama, `OLLAMA_NO_CLOUD=1` desliga a nuvem de vez.
 - `DOCUMENT_VISION_MODEL` troca o modelo (padrão `qwen3.5:9b`: 6,6 GB para baixar com `ollama pull`; numa placa de 8 GB, parte dele fica na RAM).
 
 ### Auditoria e conferentes
