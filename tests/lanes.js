@@ -1,11 +1,16 @@
-// The lanes of `npm test` (infra/scripts/run-tests.js): the test files run up to three at a time, each
-// in a lane of its own, with its own database, web server, fake source system and email server, so a
-// file never cleans another one's data. Lane 1 is .env.test as it is, the lane of a single file, of
-// `npm run test:e2e` and of the files that stop the database; lane n gives the database a suffix and
-// moves every port up by n - 1. Each Jest worker is the lane of its number (tests/lane-env.js).
+// The lanes of `npm test`: the test files run up to three at a time, each in a lane of its own, with its
+// own database, web server, fake source system and email server, so a file never cleans another one's
+// data. Lane 1 is .env.test as it is, the lane of `npm run test:e2e`; lane n gives the database a suffix
+// and moves every port up by n - 1. Each Vitest worker is the lane of its number (tests/lane-env.js), and
+// tests/global-setup.js starts the lanes' servers.
 
 // As many as infra/compose.yaml has email servers: email, email-lane-2 and email-lane-3
 export const MAX_LANES = 3;
+
+// How many lanes run: TEST_LANES, or as many as there are
+export function lanes() {
+  return Math.min(Number(process.env.TEST_LANES) || MAX_LANES, MAX_LANES);
+}
 
 // The settings lane n changes in .env.test
 export function laneEnv(lane, env = process.env) {

@@ -1,17 +1,17 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { resolve } from "node:path";
 import { promisify } from "node:util";
 import retry from "async-retry";
+import { runner } from "node-pg-migrate";
 import database from "#infra/database.js";
+import queue from "#infra/queue.js";
 import authorization from "#models/authorization.js";
 import session from "#models/session.js";
 import user from "#models/user.js";
 
 const execFileAsync = promisify(execFile);
-// Jest gives each test file a process.env of its own, with the settings of its lane (tests/lane-env.js),
-// which a child process gets only when given: every node this file starts takes it
-const inLane = () => ({ env: process.env });
 
 // The address of the app's server, in the lane of this test file (tests/lanes.js)
 const origin = process.env.APP_ORIGIN;
@@ -60,35 +60,19 @@ async function clearDatabase() {
 
 // The migrations route needs an administrator, so the tests run the same script as npm run migrations:up
 async function runPendingMigrations() {
-  await execFileAsync(
-    process.execPath,
-    ["infra/scripts/run-migrations.js"],
-    inLane(),
-  );
+  await execFileAsync(process.execPath, ["infra/scripts/run-migrations.js"]);
 }
 
-// Undoes the newest migration, so that an administrator has one to run. node-pg-migrate loads only
-// as an ES module, which Jest does not, so a node of its own runs it.
+// Undoes the newest migration, so that an administrator has one to run
 async function rollbackLastMigration() {
-  await execFileAsync(
-    process.execPath,
-    [
-      "--input-type=module",
-      "--eval",
-      `import "#infra/env.js";
-    import { resolve } from "node:path";
-    import { runner } from "node-pg-migrate";
-    await runner({
-      databaseUrl: process.env.DATABASE_URL,
-      dir: resolve("infra", "migrations"),
-      direction: "down",
-      count: 1,
-      migrationsTable: "pgmigrations",
-      log: () => {},
-    });`,
-    ],
-    inLane(),
-  );
+  await runner({
+    databaseUrl: process.env.DATABASE_URL,
+    dir: resolve("infra", "migrations"),
+    direction: "down",
+    count: 1,
+    migrationsTable: "pgmigrations",
+    log: () => {},
+  });
 }
 
 // A user as the sign-up creates it: waiting for the activation link
@@ -110,8 +94,7 @@ async function addFeaturesToUser(someUser, features) {
   return user.addFeatures(someUser.id, features);
 }
 
-// The cookie header of a new session for the user. The name is the one in infra/cookies.js, which
-// Jest cannot load: the cookie package is an ES module only.
+// The cookie header of a new session for the user, with the name in infra/cookies.js
 async function createSession(someUser) {
   const { session: created, token } = await session.create(someUser.id);
   return {
@@ -449,18 +432,9 @@ async function compose(...args) {
   ]);
 }
 
-// The job pg-boss sends on its own when the cron comes, since a test cannot wait for 3:00. pg-boss
-// loads only as an ES module, which Jest does not, so a node of its own sends it.
+// The job pg-boss sends on its own when the cron comes, since a test cannot wait for 3:00
 async function sendNightlyJob() {
-  await execFileAsync(
-    process.execPath,
-    [
-      "--input-type=module",
-      "--eval",
-      'const { default: queue } = await import("#infra/queue.js"); await queue.send(queue.names.nightlyRefresh, null);',
-    ],
-    inLane(),
-  );
+  await queue.send(queue.names.nightlyRefresh, null);
 }
 
 // `env` replaces settings for this worker only: an empty value stands for a setting left out
