@@ -1,7 +1,8 @@
 // Where an approved contract stands with its signatures. The rule of the review team: a contract is
 // approved only after the broker and the buyer signed, so the first four states are the ones to chase.
-// The broker signs first, so a sweep counts the broker as signed once a buyer signed: "missing_broker"
-// is left only in contracts read before that, until the next sweep.
+// The sides sign in turn, so a sweep counts the broker as signed once a buyer signed, and the buyers
+// once someone of the company signed: "missing_broker" is left only in contracts read before that, until
+// the next sweep.
 // The color is decoration next to the text, which always says the state in words. The hint says, in the
 // report of approved contracts without signatures, what each missing state means.
 const STATES = [

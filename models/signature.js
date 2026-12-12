@@ -485,14 +485,16 @@ async function checkTargets({ sweepId, connection, targets, signal }) {
   return outcome;
 }
 
-// Each side of the signature from its signers. A side missing from the request counts as unsigned,
-// so a group the profile no longer recognizes shows up as a missing signature, never as a signed one;
-// only a contract with no broker in the list needs no broker's signature.
+// Each side of the signature from its signers. A side missing from the request counts as unsigned while
+// no later side signed, so a group the profile no longer recognizes shows up as a missing signature,
+// never as a signed one; only a contract with no broker in the list needs no broker's signature.
 //
-// The broker signs before the buyers, so a buyer who signed means the broker signed too. When the link
-// does not reach the broker, the team marks the broker's signature straight in the signing service, and
-// the request keeps the broker as not found or waiting: the broker counts as signed all the same, and a
-// contract never lacks only the broker.
+// The signing service takes the sides in turn, as every signature structure of the source system lists
+// them: the broker, then the buyers and their spouses, then the company (a witness, the seller, the
+// second witness). So someone of a later side who signed means the sides before it signed too. When the
+// link does not reach someone, the team fixes the contact or marks the signature straight in the signing
+// service, and the request keeps that person as not found or waiting: the side counts as signed all the
+// same. A contract never lacks only the broker, and a company signature means the buyers are done.
 function classify(signers, hasBroker) {
   const sides = { broker: [], buyer: [], company: [] };
   let unknownSigners = 0;
@@ -508,11 +510,13 @@ function classify(signers, hasBroker) {
   const broker = summarizeSide(sides.broker);
   const buyer = summarizeSide(sides.buyer);
   const company = summarizeSide(sides.company);
+  const companyStarted = sides.company.includes("signed");
+  const buyerSigned = buyer === "signed" || companyStarted;
   const brokerSigned =
     broker === "signed" ||
     (broker === "absent" && !hasBroker) ||
-    sides.buyer.includes("signed");
-  const buyerSigned = buyer === "signed";
+    sides.buyer.includes("signed") ||
+    companyStarted;
 
   let state = "company_only";
 
