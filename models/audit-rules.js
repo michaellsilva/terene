@@ -154,6 +154,11 @@ function evaluate(registration) {
     if (registration.documentsSeen > 0) {
       facts.documents_seen = registration.documentsSeen;
     }
+
+    // A model in shadow: the missing documents it says are attached, which changes no finding
+    if (registration.documentsSuggested?.length > 0) {
+      facts.documents_suggested = registration.documentsSuggested;
+    }
   }
 
   // Only when a reviewer's request was open: how many attachments were sent after the latest one

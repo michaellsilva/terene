@@ -41,6 +41,62 @@ const FILE_TIMEOUT_MS = 90_000;
 // The pages, and the ways up of a page that reads badly, read at the same time
 const READERS = 3;
 
+function loadPdf(bytes) {
+  return getDocument({
+    data: new Uint8Array(bytes),
+    standardFontDataUrl: `${join(PDF_HOME, "standard_fonts")}/`,
+    cMapUrl: `${join(PDF_HOME, "cmaps")}/`,
+    cMapPacked: true,
+    // The decoders of the pictures a scanner packs into a PDF
+    wasmUrl: `${join(PDF_HOME, "wasm")}/`,
+    iccUrl: `${join(PDF_HOME, "iccs")}/`,
+    isEvalSupported: false,
+    verbosity: 0,
+  });
+}
+
+// A page of a PDF drawn on a canvas, no larger than maxSide on a side
+async function drawPage(page, maxSide) {
+  // A scanned page may say it is the size of a poster: its picture is no larger than a photo
+  const { width, height } = page.getViewport({ scale: 1 });
+  const viewport = page.getViewport({
+    scale: Math.min(PDF_SCALE, maxSide / Math.max(width, height)),
+  });
+  const canvas = createCanvas(
+    Math.ceil(viewport.width),
+    Math.ceil(viewport.height),
+  );
+  const context = canvas.getContext("2d");
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvasContext: context, viewport, canvas }).promise;
+
+  return canvas;
+}
+
+// The pages of a PDF as JPEG pictures, for a model that only takes pictures (infra/vision.js)
+async function pageImages(bytes, maxSide) {
+  const loading = loadPdf(bytes);
+
+  try {
+    const pdf = await loading.promise;
+    const images = [];
+
+    for (
+      let number = 1;
+      number <= Math.min(pdf.numPages, MAX_PAGES);
+      number++
+    ) {
+      const canvas = await drawPage(await pdf.getPage(number), maxSide);
+      images.push(canvas.toBuffer("image/jpeg", 90));
+    }
+
+    return images;
+  } finally {
+    await loading.destroy();
+  }
+}
+
 // A reader for one run. read(bytes, { recognized }) gives { pages, complete } or null when the file is
 // not a picture or a PDF, or cannot be read. pages has the text of each page read, and complete is
 // false when the file has more pages than were read. recognized(text), when given, says the text
@@ -132,17 +188,7 @@ function open() {
   }
 
   async function readPdf(task, bytes) {
-    const loading = getDocument({
-      data: new Uint8Array(bytes),
-      standardFontDataUrl: `${join(PDF_HOME, "standard_fonts")}/`,
-      cMapUrl: `${join(PDF_HOME, "cmaps")}/`,
-      cMapPacked: true,
-      // The decoders of the pictures a scanner packs into a PDF
-      wasmUrl: `${join(PDF_HOME, "wasm")}/`,
-      iccUrl: `${join(PDF_HOME, "iccs")}/`,
-      isEvalSupported: false,
-      verbosity: 0,
-    });
+    const loading = loadPdf(bytes);
 
     try {
       const pdf = await loading.promise;
@@ -167,19 +213,7 @@ function open() {
           break;
         }
 
-        // A scanned page may say it is the size of a poster: its picture is no larger than a photo
-        const { width, height } = page.getViewport({ scale: 1 });
-        const viewport = page.getViewport({
-          scale: Math.min(PDF_SCALE, MAX_SIDE / Math.max(width, height)),
-        });
-        const canvas = createCanvas(
-          Math.ceil(viewport.width),
-          Math.ceil(viewport.height),
-        );
-        const context = canvas.getContext("2d");
-        context.fillStyle = "#ffffff";
-        context.fillRect(0, 0, canvas.width, canvas.height);
-        await page.render({ canvasContext: context, viewport, canvas }).promise;
+        const canvas = await drawPage(page, MAX_SIDE);
 
         const reading = readPicture(task, canvas).then(
           (read) => `${own}\n${read}`,
@@ -338,6 +372,6 @@ function score({ text, confidence }) {
   return confidence * Math.min(letters(text), 2000);
 }
 
-const documents = { open, maxPages: MAX_PAGES };
+const documents = { open, pageImages, maxPages: MAX_PAGES };
 
 export default documents;

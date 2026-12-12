@@ -249,6 +249,14 @@ O que muda no achado:
 
 A credencial vem do ambiente do worker (`ANTHROPIC_API_KEY`), nunca do código; sem ela, a rodada segue como se o modelo estivesse desligado. `DOCUMENT_VISION_MODEL` troca o modelo (padrão: `claude-opus-5-5`). Um pedido que o modelo recusa é tentado no modelo que o serviço indicar. Os arquivos são dados pessoais: antes de ligar, confira a política de retenção de dados da API para a sua organização.
 
+#### Modelo local (Ollama), em sombra
+
+Com `DOCUMENT_VISION=on` e `DOCUMENT_VISION_PROVIDER=ollama`, o arquivo vai para um modelo servido pelo Ollama nesta máquina, e nada sai dela. Um PDF é desenhado em imagens, uma página por pedido.
+
+- **Sombra:** a resposta não muda achado nenhum. A auditoria só anota, em `facts.documents_suggested`, os documentos que faltam pelo tipo e que o modelo diz estarem anexados.
+- `OLLAMA_URL` (padrão `http://127.0.0.1:11434`) só aceita esta máquina, e um modelo da nuvem do Ollama é recusado. No serviço do Ollama, `OLLAMA_NO_CLOUD=1` desliga a nuvem de vez.
+- `DOCUMENT_VISION_MODEL` troca o modelo (padrão `qwen3.5:9b`: 6,6 GB para baixar com `ollama pull`; numa placa de 8 GB, parte dele fica na RAM).
+
 ### Auditoria e conferentes
 
 Nos contratos com o chat lido ("Com pendência" e "Aprovado com pendência"), a tela põe a auditoria ao lado do que os conferentes pedem, assunto por assunto. O assunto de cada pedido vem das palavras da descrição (`models/pendency-subject.js`), porque o campo em que o pedido foi aberto não diz: endereço secundário, contatos de referência, cônjuge, comprovante de endereço, certidão e estado civil, documento de identidade.
