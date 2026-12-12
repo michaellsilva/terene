@@ -8,7 +8,7 @@ beforeAll(async () => {
 });
 
 async function getPage(path) {
-  const response = await fetch(`http://localhost:3000${path}`);
+  const response = await fetch(`${orchestrator.origin}${path}`);
   expect(response.status).toBe(200);
   return response.text();
 }

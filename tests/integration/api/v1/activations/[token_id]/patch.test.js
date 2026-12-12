@@ -21,7 +21,7 @@ async function patch(
   tokenId,
   { password = "valid-password", ...options } = {},
 ) {
-  return fetch(`http://localhost:3000/api/v1/activations/${tokenId}`, {
+  return fetch(`${orchestrator.origin}/api/v1/activations/${tokenId}`, {
     ...options,
     method: "PATCH",
     headers: { "content-type": "application/json", ...options.headers },

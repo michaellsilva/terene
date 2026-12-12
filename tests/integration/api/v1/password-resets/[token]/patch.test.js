@@ -8,7 +8,7 @@ beforeAll(async () => {
 });
 
 async function patch(token, body, options = {}) {
-  return fetch(`http://localhost:3000/api/v1/password-resets/${token}`, {
+  return fetch(`${orchestrator.origin}/api/v1/password-resets/${token}`, {
     ...options,
     method: "PATCH",
     headers: { "content-type": "application/json", ...options.headers },
@@ -17,7 +17,7 @@ async function patch(token, body, options = {}) {
 }
 
 async function login(email, password, address) {
-  return fetch("http://localhost:3000/api/v1/sessions", {
+  return fetch(`${orchestrator.origin}/api/v1/sessions`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -63,7 +63,7 @@ describe("PATCH /api/v1/password-resets/[token]", () => {
           updated_at: expect.any(String),
         });
 
-        const oldSession = await fetch("http://localhost:3000/api/v1/user", {
+        const oldSession = await fetch(`${orchestrator.origin}/api/v1/user`, {
           headers: { cookie },
         });
         expect(oldSession.status).toBe(401);

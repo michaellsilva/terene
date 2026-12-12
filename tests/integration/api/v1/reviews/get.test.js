@@ -287,7 +287,7 @@ beforeAll(async () => {
 
 async function get(query = "", options) {
   return fetch(
-    `http://localhost:3000/api/v1/reviews${query}`,
+    `${orchestrator.origin}/api/v1/reviews${query}`,
     options ?? (await orchestrator.asAdministrator()),
   );
 }

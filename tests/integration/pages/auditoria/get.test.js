@@ -11,7 +11,7 @@ beforeAll(async () => {
 
 async function getPage(path, options) {
   const response = await fetch(
-    `http://localhost:3000${path}`,
+    `${orchestrator.origin}${path}`,
     options ?? (await orchestrator.asAdministrator()),
   );
   expect(response.status).toBe(200);
@@ -31,7 +31,7 @@ describe("GET /auditoria", () => {
   describe("Anonymous user", () => {
     test("Goes to the login, and back here after it", async () => {
       const response = await fetch(
-        "http://localhost:3000/auditoria?grupo=open",
+        `${orchestrator.origin}/auditoria?grupo=open`,
         { redirect: "manual" },
       );
 
@@ -233,7 +233,7 @@ describe("GET /auditoria", () => {
 
       test("Goes back to the page without filters when a filter does not exist", async () => {
         const response = await fetch(
-          "http://localhost:3000/auditoria?resultado=talvez",
+          `${orchestrator.origin}/auditoria?resultado=talvez`,
           await orchestrator.asAdministrator({ redirect: "manual" }),
         );
 

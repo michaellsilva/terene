@@ -9,7 +9,7 @@ beforeAll(async () => {
 
 async function post(body) {
   return fetch(
-    "http://localhost:3000/api/v1/audit-runs",
+    `${orchestrator.origin}/api/v1/audit-runs`,
     await orchestrator.asAdministrator({
       method: "POST",
       ...(body && {
@@ -23,7 +23,7 @@ async function post(body) {
 describe("POST /api/v1/audit-runs", () => {
   describe("Anonymous user", () => {
     test("Is refused without the feature", async () => {
-      const response = await fetch("http://localhost:3000/api/v1/audit-runs", {
+      const response = await fetch(`${orchestrator.origin}/api/v1/audit-runs`, {
         method: "POST",
       });
       expect(response.status).toBe(403);
@@ -36,7 +36,7 @@ describe("POST /api/v1/audit-runs", () => {
   describe("User who may search but is not an administrator", () => {
     test("Is refused", async () => {
       const response = await fetch(
-        "http://localhost:3000/api/v1/audit-runs",
+        `${orchestrator.origin}/api/v1/audit-runs`,
         await orchestrator.asOperator({ method: "POST" }),
       );
       expect(response.status).toBe(403);

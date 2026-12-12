@@ -9,7 +9,7 @@ beforeAll(async () => {
 
 async function getPage(as) {
   const response = await fetch(
-    "http://localhost:3000/usuarios",
+    `${orchestrator.origin}/usuarios`,
     await as({ redirect: "manual" }),
   );
   expect(response.status).toBe(200);
@@ -38,7 +38,7 @@ function rowOf(html, username) {
 describe("GET /usuarios", () => {
   describe("Anonymous user", () => {
     test("Goes to the login, and back here after it", async () => {
-      const response = await fetch("http://localhost:3000/usuarios", {
+      const response = await fetch(`${orchestrator.origin}/usuarios`, {
         redirect: "manual",
       });
 

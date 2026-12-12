@@ -32,7 +32,7 @@ async function pageProps(response) {
 describe("GET /login", () => {
   describe("Anonymous user", () => {
     test("Shows the login form", async () => {
-      const response = await fetch("http://localhost:3000/login");
+      const response = await fetch(`${orchestrator.origin}/login`);
       expect(response.status).toBe(200);
 
       const html = await response.text();
@@ -47,7 +47,7 @@ describe("GET /login", () => {
     // The headers come from next.config.js, the same on every page and route
     test("Never inside another site's frame, and without the path in links out", async () => {
       for (const path of ["/login", "/api/v1/status"]) {
-        const response = await fetch(`http://localhost:3000${path}`);
+        const response = await fetch(`${orchestrator.origin}${path}`);
         expect(response.status).toBe(200);
         expect(response.headers.get("content-security-policy")).toBe(
           "frame-ancestors 'none'",
@@ -60,7 +60,7 @@ describe("GET /login", () => {
 
     test("Keeps the page that sent them here, to go on after the login", async () => {
       const response = await fetch(
-        "http://localhost:3000/login?next=%2Fcontratos%3Fstatus%3Dpending",
+        `${orchestrator.origin}/login?next=%2Fcontratos%3Fstatus%3Dpending`,
       );
       expect(response.status).toBe(200);
       expect((await pageProps(response)).next).toBe(
@@ -71,7 +71,7 @@ describe("GET /login", () => {
     test("Never another site, to go on after the login", async () => {
       for (const next of OTHER_SITES) {
         const response = await fetch(
-          `http://localhost:3000/login?${new URLSearchParams({ next })}`,
+          `${orchestrator.origin}/login?${new URLSearchParams({ next })}`,
         );
         expect(response.status).toBe(200);
         expect((await pageProps(response)).next).toBe("/");
@@ -82,7 +82,7 @@ describe("GET /login", () => {
   describe("Default user", () => {
     test("Goes on to the page that sent them here", async () => {
       const response = await fetch(
-        "http://localhost:3000/login?next=%2Fcontratos%3Fstatus%3Dpending",
+        `${orchestrator.origin}/login?next=%2Fcontratos%3Fstatus%3Dpending`,
         await orchestrator.asOperator({ redirect: "manual" }),
       );
 
@@ -95,7 +95,7 @@ describe("GET /login", () => {
     test("Never to another site", async () => {
       for (const next of OTHER_SITES) {
         const response = await fetch(
-          `http://localhost:3000/login?${new URLSearchParams({ next })}`,
+          `${orchestrator.origin}/login?${new URLSearchParams({ next })}`,
           await orchestrator.asOperator({ redirect: "manual" }),
         );
 

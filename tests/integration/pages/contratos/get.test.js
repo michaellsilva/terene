@@ -97,7 +97,7 @@ const LONG_PENDENCY = {
 
 async function getPage(path) {
   const response = await fetch(
-    `http://localhost:3000${path}`,
+    `${orchestrator.origin}${path}`,
     await orchestrator.asOperator(),
   );
   expect(response.status).toBe(200);
@@ -121,7 +121,7 @@ describe("GET /contratos", () => {
   describe("Anonymous user", () => {
     test("Goes to the login, and back here after it", async () => {
       const response = await fetch(
-        "http://localhost:3000/contratos?status=pending",
+        `${orchestrator.origin}/contratos?status=pending`,
         {
           redirect: "manual",
         },
@@ -143,7 +143,7 @@ describe("GET /contratos", () => {
       });
 
       const response = await fetch(
-        "http://localhost:3000/contratos?status=pending",
+        `${orchestrator.origin}/contratos?status=pending`,
         { headers: { cookie } },
       );
       expect(response.status).toBe(200);
@@ -330,7 +330,7 @@ describe("GET /contratos", () => {
 
       test("Goes back to the default list when the status in the address is unknown", async () => {
         const response = await fetch(
-          "http://localhost:3000/contratos?empreendimento=Jardim+Beta&status=whatever",
+          `${orchestrator.origin}/contratos?empreendimento=Jardim+Beta&status=whatever`,
           await orchestrator.asOperator({ redirect: "manual" }),
         );
 
@@ -457,7 +457,7 @@ describe("GET /contratos", () => {
 
       test("Keeps the city when the status in the address is unknown", async () => {
         const response = await fetch(
-          "http://localhost:3000/contratos?cidade=Cidade+Beta&status=whatever",
+          `${orchestrator.origin}/contratos?cidade=Cidade+Beta&status=whatever`,
           await orchestrator.asOperator({ redirect: "manual" }),
         );
 
@@ -478,7 +478,7 @@ describe("GET /contratos", () => {
 
   describe("User limited to some cities", () => {
     async function getAs(cookie, path) {
-      const response = await fetch(`http://localhost:3000${path}`, {
+      const response = await fetch(`${orchestrator.origin}${path}`, {
         headers: { cookie },
       });
       expect(response.status).toBe(200);
@@ -618,7 +618,7 @@ describe("GET /contratos", () => {
       expect(html).toContain('href="/contratos?status=approved&amp;busca=zzz"');
 
       const response = await fetch(
-        "http://localhost:3000/contratos?status=whatever&busca=zzz",
+        `${orchestrator.origin}/contratos?status=whatever&busca=zzz`,
         await orchestrator.asOperator({ redirect: "manual" }),
       );
       expect(response.status).toBe(307);
@@ -703,7 +703,7 @@ describe("GET /contratos", () => {
 
     async function getAsApprover(path) {
       const response = await fetch(
-        `http://localhost:3000${path}`,
+        `${orchestrator.origin}${path}`,
         await orchestrator.asApprover(),
       );
       expect(response.status).toBe(200);
@@ -750,7 +750,7 @@ describe("GET /contratos", () => {
         orchestrator.asAdministrator,
       ]) {
         const response = await fetch(
-          "http://localhost:3000/contratos?status=approved_with_pending&assinatura=all",
+          `${orchestrator.origin}/contratos?status=approved_with_pending&assinatura=all`,
           await as(),
         );
         const html = await response.text();

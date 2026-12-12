@@ -17,7 +17,7 @@ describe("Use case: registration flow", () => {
   let sessionCookie;
 
   function postJson(url, body, headers = {}) {
-    return fetch(`http://localhost:3000${url}`, {
+    return fetch(`${orchestrator.origin}${url}`, {
       method: "POST",
       headers: { "content-type": "application/json", ...headers },
       body: JSON.stringify(body),
@@ -31,7 +31,10 @@ describe("Use case: registration flow", () => {
     await orchestrator.deleteAllEmails();
 
     return email.text.match(
-      /^http:\/\/localhost:3000\/cadastro\/ativar\/\S+$/m,
+      new RegExp(
+        `^${RegExp.escape(orchestrator.origin)}/cadastro/ativar/\\S+$`,
+        "m",
+      ),
     )[0];
   }
 
@@ -67,7 +70,7 @@ describe("Use case: registration flow", () => {
 
     const tokenId = activationLink.split("/").at(-1);
     const response = await fetch(
-      `http://localhost:3000/api/v1/activations/${tokenId}`,
+      `${orchestrator.origin}/api/v1/activations/${tokenId}`,
       {
         method: "PATCH",
         headers: { "content-type": "application/json" },
@@ -89,7 +92,7 @@ describe("Use case: registration flow", () => {
   });
 
   test("See their own account", async () => {
-    const response = await fetch("http://localhost:3000/api/v1/user", {
+    const response = await fetch(`${orchestrator.origin}/api/v1/user`, {
       headers: { cookie: sessionCookie },
     });
     expect(response.status).toBe(200);
@@ -104,7 +107,7 @@ describe("Use case: registration flow", () => {
 
   test("Open the contracts screen", async () => {
     const response = await fetch(
-      "http://localhost:3000/contratos?status=pending",
+      `${orchestrator.origin}/contratos?status=pending`,
       { headers: { cookie: sessionCookie }, redirect: "manual" },
     );
     expect(response.status).toBe(200);
@@ -115,7 +118,7 @@ describe("Use case: registration flow", () => {
   });
 
   test("Log out", async () => {
-    const response = await fetch("http://localhost:3000/api/v1/sessions", {
+    const response = await fetch(`${orchestrator.origin}/api/v1/sessions`, {
       method: "DELETE",
       headers: { cookie: sessionCookie },
     });
@@ -124,7 +127,7 @@ describe("Use case: registration flow", () => {
 
   test("The screens ask for the login again", async () => {
     const response = await fetch(
-      "http://localhost:3000/contratos?status=pending",
+      `${orchestrator.origin}/contratos?status=pending`,
       { headers: { cookie: sessionCookie }, redirect: "manual" },
     );
 

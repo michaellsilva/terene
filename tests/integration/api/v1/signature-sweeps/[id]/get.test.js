@@ -18,7 +18,7 @@ describe("GET /api/v1/signature-sweeps/[id]", () => {
   describe("Anonymous user", () => {
     test("Is refused without the feature", async () => {
       const response = await fetch(
-        "http://localhost:3000/api/v1/signature-sweeps/6f1c8a52-2b0d-4c51-9a3e-0d5f1e2b7c44",
+        `${orchestrator.origin}/api/v1/signature-sweeps/6f1c8a52-2b0d-4c51-9a3e-0d5f1e2b7c44`,
       );
       expect(response.status).toBe(403);
       expect(await response.json()).toEqual(
@@ -35,7 +35,7 @@ describe("GET /api/v1/signature-sweeps/[id]", () => {
       const [{ id }] = inserted.rows;
 
       const response = await fetch(
-        `http://localhost:3000/api/v1/signature-sweeps/${id}`,
+        `${orchestrator.origin}/api/v1/signature-sweeps/${id}`,
         await orchestrator.asOperator(),
       );
       expect(response.status).toBe(200);
@@ -54,7 +54,7 @@ describe("GET /api/v1/signature-sweeps/[id]", () => {
 
     test("With an id that does not exist", async () => {
       const response = await fetch(
-        "http://localhost:3000/api/v1/signature-sweeps/6f1c8a52-2b0d-4c51-9a3e-0d5f1e2b7c44",
+        `${orchestrator.origin}/api/v1/signature-sweeps/6f1c8a52-2b0d-4c51-9a3e-0d5f1e2b7c44`,
         await orchestrator.asOperator(),
       );
       expect(response.status).toBe(404);
@@ -63,7 +63,7 @@ describe("GET /api/v1/signature-sweeps/[id]", () => {
 
     test("With something that is not an id", async () => {
       const response = await fetch(
-        "http://localhost:3000/api/v1/signature-sweeps/abc",
+        `${orchestrator.origin}/api/v1/signature-sweeps/abc`,
         await orchestrator.asOperator(),
       );
       expect(response.status).toBe(404);

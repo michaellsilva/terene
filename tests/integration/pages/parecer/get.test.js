@@ -20,7 +20,7 @@ beforeAll(async () => {
 
 async function getPage(path, options) {
   const response = await fetch(
-    `http://localhost:3000${path}`,
+    `${orchestrator.origin}${path}`,
     options ?? (await orchestrator.asAdministrator()),
   );
   expect(response.status).toBe(200);
@@ -40,7 +40,7 @@ describe("GET /parecer", () => {
   describe("Anonymous user", () => {
     test("Goes to the login, and back here after it", async () => {
       const response = await fetch(
-        "http://localhost:3000/parecer?parecer=pendency",
+        `${orchestrator.origin}/parecer?parecer=pendency`,
         { redirect: "manual" },
       );
 
@@ -274,7 +274,7 @@ describe("GET /parecer", () => {
 
       test("Goes back to the page without filters when a filter does not exist", async () => {
         const response = await fetch(
-          "http://localhost:3000/parecer?parecer=talvez",
+          `${orchestrator.origin}/parecer?parecer=talvez`,
           await orchestrator.asAdministrator({ redirect: "manual" }),
         );
 

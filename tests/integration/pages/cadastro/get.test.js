@@ -9,7 +9,7 @@ beforeAll(async () => {
 describe("GET /cadastro", () => {
   describe("Anonymous user", () => {
     test("Shows the sign-up form without the accepted email domain", async () => {
-      const response = await fetch("http://localhost:3000/cadastro");
+      const response = await fetch(`${orchestrator.origin}/cadastro`);
       expect(response.status).toBe(200);
 
       const html = await response.text();
@@ -27,7 +27,7 @@ describe("GET /cadastro", () => {
   describe("Default user", () => {
     test("Goes to the home page", async () => {
       const response = await fetch(
-        "http://localhost:3000/cadastro",
+        `${orchestrator.origin}/cadastro`,
         await orchestrator.asOperator({ redirect: "manual" }),
       );
 

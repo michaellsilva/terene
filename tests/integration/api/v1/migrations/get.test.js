@@ -9,7 +9,7 @@ beforeAll(async () => {
 describe("GET /api/v1/migrations", () => {
   describe("Anonymous user", () => {
     test("Is refused", async () => {
-      const response = await fetch("http://localhost:3000/api/v1/migrations");
+      const response = await fetch(`${orchestrator.origin}/api/v1/migrations`);
       expect(response.status).toBe(403);
       expect(await response.json()).toEqual(
         orchestrator.forbidden("read:migration"),
@@ -20,7 +20,7 @@ describe("GET /api/v1/migrations", () => {
   describe("Default user", () => {
     test("Is refused", async () => {
       const response = await fetch(
-        "http://localhost:3000/api/v1/migrations",
+        `${orchestrator.origin}/api/v1/migrations`,
         await orchestrator.asOperator(),
       );
       expect(response.status).toBe(403);
@@ -33,7 +33,7 @@ describe("GET /api/v1/migrations", () => {
   describe("Admin user", () => {
     test("With nothing pending", async () => {
       const response = await fetch(
-        "http://localhost:3000/api/v1/migrations",
+        `${orchestrator.origin}/api/v1/migrations`,
         await orchestrator.asAdministrator(),
       );
       expect(response.status).toBe(200);
@@ -44,7 +44,7 @@ describe("GET /api/v1/migrations", () => {
       await orchestrator.rollbackLastMigration();
 
       const response = await fetch(
-        "http://localhost:3000/api/v1/migrations",
+        `${orchestrator.origin}/api/v1/migrations`,
         await orchestrator.asAdministrator(),
       );
       expect(response.status).toBe(200);
@@ -56,7 +56,7 @@ describe("GET /api/v1/migrations", () => {
       ]);
 
       const secondResponse = await fetch(
-        "http://localhost:3000/api/v1/migrations",
+        `${orchestrator.origin}/api/v1/migrations`,
         await orchestrator.asAdministrator(),
       );
 

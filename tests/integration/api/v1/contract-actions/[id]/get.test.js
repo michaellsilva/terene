@@ -36,7 +36,7 @@ beforeAll(async () => {
 
 async function get(id, as = orchestrator.asApprover) {
   return fetch(
-    `http://localhost:3000/api/v1/contract-actions/${id}`,
+    `${orchestrator.origin}/api/v1/contract-actions/${id}`,
     await as(),
   );
 }
@@ -44,7 +44,7 @@ async function get(id, as = orchestrator.asApprover) {
 describe("GET /api/v1/contract-actions/[id]", () => {
   test("Anonymous user", async () => {
     const response = await fetch(
-      `http://localhost:3000/api/v1/contract-actions/${otherCityAction.id}`,
+      `${orchestrator.origin}/api/v1/contract-actions/${otherCityAction.id}`,
     );
     expect(response.status).toBe(403);
     expect(await response.json()).toEqual(
@@ -83,7 +83,7 @@ describe("GET /api/v1/contract-actions/[id]", () => {
     });
 
     const response = await fetch(
-      `http://localhost:3000/api/v1/contract-actions/${otherCityAction.id}`,
+      `${orchestrator.origin}/api/v1/contract-actions/${otherCityAction.id}`,
       { headers: { cookie } },
     );
     expect(response.status).toBe(404);

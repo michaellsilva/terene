@@ -35,7 +35,7 @@ Use os imports do `package.json` (`#components/...`, `#infra/...`, `#models/...`
 
 - `npm run dev`: Postgres, migrations, `next dev` e worker juntos.
 - `npm run worker`: só o worker.
-- `npm test`: Postgres, banco de testes (`local_test_db`), `NODE_ENV=test next dev --port 3000` e Jest com `--runInBand`. Uma suíte: `npm test -- <arquivo>`. Pare o `npm run dev` antes: os dois usam a porta 3000.
+- `npm test`: Postgres e, sem arquivo, três faixas ao mesmo tempo (`infra/scripts/run-tests.js`, `tests/lanes.js`), cada uma com banco de testes (`local_test_db`, `_2`, `_3`), `NODE_ENV=test next dev` (portas 3000 a 3002, cada um num `distDir` próprio), sistema falso e Mailpit; cada worker do Jest é uma faixa (`tests/lane-env.js`), e os arquivos que chamam `stopDatabase` rodam depois, sozinhos. Uma suíte: `npm test -- <arquivo>` (uma faixa, `--runInBand`); `TEST_LANES=1 npm test` roda tudo numa faixa. Nos testes, o endereço do app é `orchestrator.origin`, nunca `localhost:3000`. Pare o `npm run dev` antes: os dois usam a porta 3000.
 - `npm run test:e2e`: o bot, com os mesmos serviços e o mesmo banco do `npm test` (Playwright sobe o `next dev`); `-- --headed` mostra o navegador. O Chromium vem do `npx playwright install chromium`.
 - `npm run lint`: Prettier, ESLint e secretlint. `npm run lint:prettier:fix` formata.
 - `npm run migrations:create <nome>` e `npm run migrations:up`.

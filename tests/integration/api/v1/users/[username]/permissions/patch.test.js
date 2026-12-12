@@ -24,7 +24,7 @@ beforeAll(async () => {
 
 async function patch(username, body, as = orchestrator.asAdministrator) {
   return fetch(
-    `http://localhost:3000/api/v1/users/${username}/permissions`,
+    `${orchestrator.origin}/api/v1/users/${username}/permissions`,
     await as({
       method: "PATCH",
       headers: { "content-type": "application/json" },
@@ -36,7 +36,7 @@ async function patch(username, body, as = orchestrator.asAdministrator) {
 // What the account sees and may do on its next request
 async function citiesSeenWith(cookie) {
   const response = await fetch(
-    "http://localhost:3000/api/v1/contracts?status=pending",
+    `${orchestrator.origin}/api/v1/contracts?status=pending`,
     { headers: { cookie } },
   );
   expect(response.status).toBe(200);
@@ -44,7 +44,7 @@ async function citiesSeenWith(cookie) {
 }
 
 async function requestReadingWith(cookie) {
-  const response = await fetch("http://localhost:3000/api/v1/readings", {
+  const response = await fetch(`${orchestrator.origin}/api/v1/readings`, {
     method: "POST",
     headers: { cookie },
   });

@@ -9,7 +9,7 @@ beforeAll(async () => {
 
 async function getImage(path, as = orchestrator.asOperator) {
   return fetch(
-    `http://localhost:3000/api/v1/report-images/${path}`,
+    `${orchestrator.origin}/api/v1/report-images/${path}`,
     await as(),
   );
 }

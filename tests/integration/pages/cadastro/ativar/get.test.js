@@ -15,7 +15,7 @@ describe("GET /cadastro/ativar/[token]", () => {
       const token = await activation.create(created.id);
 
       const response = await fetch(
-        `http://localhost:3000/cadastro/ativar/${token.id}`,
+        `${orchestrator.origin}/cadastro/ativar/${token.id}`,
       );
       expect(response.status).toBe(200);
 

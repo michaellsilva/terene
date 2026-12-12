@@ -10,7 +10,7 @@ describe("GET /api/v1/users/[username]", () => {
   describe("Anonymous user", () => {
     test("Is refused", async () => {
       const response = await fetch(
-        "http://localhost:3000/api/v1/users/operador",
+        `${orchestrator.origin}/api/v1/users/operador`,
       );
       expect(response.status).toBe(403);
       expect(await response.json()).toEqual(
@@ -27,7 +27,7 @@ describe("GET /api/v1/users/[username]", () => {
       });
 
       const response = await fetch(
-        "http://localhost:3000/api/v1/users/proprio",
+        `${orchestrator.origin}/api/v1/users/proprio`,
         { headers: { cookie } },
       );
       expect(response.status).toBe(200);
@@ -50,7 +50,7 @@ describe("GET /api/v1/users/[username]", () => {
       });
 
       const response = await fetch(
-        "http://localhost:3000/api/v1/users/outra.pessoa",
+        `${orchestrator.origin}/api/v1/users/outra.pessoa`,
         await orchestrator.asOperator(),
       );
       expect(response.status).toBe(200);
@@ -63,7 +63,7 @@ describe("GET /api/v1/users/[username]", () => {
 
     test("A username that does not exist", async () => {
       const response = await fetch(
-        "http://localhost:3000/api/v1/users/ninguem",
+        `${orchestrator.origin}/api/v1/users/ninguem`,
         await orchestrator.asOperator(),
       );
       expect(response.status).toBe(404);
@@ -84,7 +84,7 @@ describe("GET /api/v1/users/[username]", () => {
       });
 
       const response = await fetch(
-        "http://localhost:3000/api/v1/users/administrada",
+        `${orchestrator.origin}/api/v1/users/administrada`,
         await orchestrator.asAdministrator(),
       );
       expect(response.status).toBe(200);

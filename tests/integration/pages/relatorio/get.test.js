@@ -12,7 +12,7 @@ beforeAll(async () => {
 
 async function getPage(path) {
   const response = await fetch(
-    `http://localhost:3000${path}`,
+    `${orchestrator.origin}${path}`,
     await orchestrator.asOperator(),
   );
   expect(response.status).toBe(200);
@@ -44,7 +44,7 @@ describe("GET /relatorio", () => {
   describe("Anonymous user", () => {
     test("Goes to the login, and back here after it", async () => {
       const response = await fetch(
-        "http://localhost:3000/relatorio?envio=2026-12-04",
+        `${orchestrator.origin}/relatorio?envio=2026-12-04`,
         { redirect: "manual" },
       );
 
@@ -63,7 +63,7 @@ describe("GET /relatorio", () => {
         values: [user.id],
       });
 
-      const response = await fetch("http://localhost:3000/relatorio", {
+      const response = await fetch(`${orchestrator.origin}/relatorio`, {
         headers: { cookie },
       });
       expect(response.status).toBe(200);
@@ -281,7 +281,7 @@ describe("GET /relatorio", () => {
         cities: ["20"],
       });
 
-      const response = await fetch("http://localhost:3000/relatorio", {
+      const response = await fetch(`${orchestrator.origin}/relatorio`, {
         headers: { cookie },
       });
       expect(response.status).toBe(200);
@@ -300,7 +300,7 @@ describe("GET /relatorio", () => {
         cities: [],
       });
 
-      const response = await fetch("http://localhost:3000/relatorio", {
+      const response = await fetch(`${orchestrator.origin}/relatorio`, {
         headers: { cookie },
       });
       const html = await response.text();

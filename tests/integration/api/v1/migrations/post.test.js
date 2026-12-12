@@ -8,7 +8,7 @@ beforeAll(async () => {
 
 async function post(as) {
   return fetch(
-    "http://localhost:3000/api/v1/migrations",
+    `${orchestrator.origin}/api/v1/migrations`,
     await as({ method: "POST" }),
   );
 }

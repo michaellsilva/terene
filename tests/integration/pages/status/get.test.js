@@ -12,7 +12,7 @@ beforeAll(async () => {
 
 async function getPage(options) {
   const response = await fetch(
-    "http://localhost:3000/status",
+    `${orchestrator.origin}/status`,
     options ?? (await orchestrator.asOperator()),
   );
   expect(response.status).toBe(200);
@@ -31,7 +31,7 @@ function textOf(html) {
 describe("GET /status", () => {
   describe("Anonymous user", () => {
     test("Goes to the login, and back here after it", async () => {
-      const response = await fetch("http://localhost:3000/status", {
+      const response = await fetch(`${orchestrator.origin}/status`, {
         redirect: "manual",
       });
 

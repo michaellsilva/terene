@@ -9,7 +9,7 @@ beforeAll(async () => {
 
 async function post() {
   return fetch(
-    "http://localhost:3000/api/v1/signature-sweeps",
+    `${orchestrator.origin}/api/v1/signature-sweeps`,
     await orchestrator.asOperator({
       method: "POST",
     }),
@@ -20,7 +20,7 @@ describe("POST /api/v1/signature-sweeps", () => {
   describe("Anonymous user", () => {
     test("Is refused without the feature", async () => {
       const response = await fetch(
-        "http://localhost:3000/api/v1/signature-sweeps",
+        `${orchestrator.origin}/api/v1/signature-sweeps`,
         { method: "POST" },
       );
       expect(response.status).toBe(403);
@@ -35,7 +35,7 @@ describe("POST /api/v1/signature-sweeps", () => {
       const { cookie } = await orchestrator.createAuthenticatedUser();
 
       const response = await fetch(
-        "http://localhost:3000/api/v1/signature-sweeps",
+        `${orchestrator.origin}/api/v1/signature-sweeps`,
         {
           method: "POST",
           headers: { cookie },

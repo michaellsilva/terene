@@ -7,7 +7,7 @@ beforeAll(async () => {
 });
 
 async function patch(username, body, cookie) {
-  return fetch(`http://localhost:3000/api/v1/users/${username}`, {
+  return fetch(`${orchestrator.origin}/api/v1/users/${username}`, {
     method: "PATCH",
     headers: { "content-type": "application/json", ...(cookie && { cookie }) },
     body: JSON.stringify(body),
@@ -15,7 +15,7 @@ async function patch(username, body, cookie) {
 }
 
 async function login(email, password) {
-  return fetch("http://localhost:3000/api/v1/sessions", {
+  return fetch(`${orchestrator.origin}/api/v1/sessions`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ email, password }),
@@ -78,12 +78,12 @@ describe("PATCH /api/v1/users/[username]", () => {
         );
         expect(response.status).toBe(200);
 
-        const here = await fetch("http://localhost:3000/api/v1/user", {
+        const here = await fetch(`${orchestrator.origin}/api/v1/user`, {
           headers: { cookie },
         });
         expect(here.status).toBe(200);
 
-        const there = await fetch("http://localhost:3000/api/v1/user", {
+        const there = await fetch(`${orchestrator.origin}/api/v1/user`, {
           headers: { cookie: elsewhere.cookie },
         });
         expect(there.status).toBe(401);
@@ -210,7 +210,7 @@ describe("PATCH /api/v1/users/[username]", () => {
         expect(response.status).toBe(400);
         expect(await response.json()).toEqual(missingCurrentPassword);
 
-        const user = await fetch("http://localhost:3000/api/v1/user", {
+        const user = await fetch(`${orchestrator.origin}/api/v1/user`, {
           headers: { cookie },
         });
         expect(user.status).toBe(200);
@@ -231,7 +231,7 @@ describe("PATCH /api/v1/users/[username]", () => {
         expect(response.status).toBe(403);
         expect(await response.json()).toEqual(wrongCurrentPassword);
 
-        const here = await fetch("http://localhost:3000/api/v1/user", {
+        const here = await fetch(`${orchestrator.origin}/api/v1/user`, {
           headers: { cookie },
         });
         expect(here.status).toBe(200);
@@ -321,14 +321,14 @@ describe("PATCH /api/v1/users/[username]", () => {
       );
       expect(response.status).toBe(200);
 
-      const afterwards = await fetch("http://localhost:3000/api/v1/user", {
+      const afterwards = await fetch(`${orchestrator.origin}/api/v1/user`, {
         headers: { cookie },
       });
       expect(afterwards.status).toBe(401);
 
       // The administrator's own session goes on
       const adminAfterwards = await fetch(
-        "http://localhost:3000/api/v1/user",
+        `${orchestrator.origin}/api/v1/user`,
         admin,
       );
       expect(adminAfterwards.status).toBe(200);

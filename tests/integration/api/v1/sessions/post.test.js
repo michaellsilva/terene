@@ -15,7 +15,7 @@ beforeEach(async () => {
 
 // The address is the one Vercel would put in x-forwarded-for: each test of the limits comes from its own
 async function post(body, { address } = {}) {
-  return fetch("http://localhost:3000/api/v1/sessions", {
+  return fetch(`${orchestrator.origin}/api/v1/sessions`, {
     method: "POST",
     headers: {
       "content-type": "application/json",

@@ -70,7 +70,7 @@ beforeAll(async () => {
 
 async function post(body, as = orchestrator.asApprover) {
   return fetch(
-    "http://localhost:3000/api/v1/contract-actions",
+    `${orchestrator.origin}/api/v1/contract-actions`,
     await as({
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -92,7 +92,7 @@ describe("POST /api/v1/contract-actions", () => {
   describe("Without the feature", () => {
     test("Anonymous user", async () => {
       const response = await fetch(
-        "http://localhost:3000/api/v1/contract-actions",
+        `${orchestrator.origin}/api/v1/contract-actions`,
         { method: "POST" },
       );
       expect(response.status).toBe(403);
@@ -182,7 +182,7 @@ describe("POST /api/v1/contract-actions", () => {
       });
 
       const response = await fetch(
-        "http://localhost:3000/api/v1/contract-actions",
+        `${orchestrator.origin}/api/v1/contract-actions`,
         {
           method: "POST",
           headers: { "content-type": "application/json", cookie },

@@ -12,7 +12,7 @@ beforeAll(async () => {
 
 async function getPage(path) {
   const response = await fetch(
-    `http://localhost:3000${path}`,
+    `${orchestrator.origin}${path}`,
     await orchestrator.asOperator(),
   );
   expect(response.status).toBe(200);
@@ -48,7 +48,7 @@ describe("GET /pendencias", () => {
   describe("Anonymous user", () => {
     test("Goes to the login, and back here after it", async () => {
       const response = await fetch(
-        "http://localhost:3000/pendencias?cidade=Cidade+Beta",
+        `${orchestrator.origin}/pendencias?cidade=Cidade+Beta`,
         { redirect: "manual" },
       );
 
@@ -67,7 +67,7 @@ describe("GET /pendencias", () => {
         values: [user.id],
       });
 
-      const response = await fetch("http://localhost:3000/pendencias", {
+      const response = await fetch(`${orchestrator.origin}/pendencias`, {
         headers: { cookie },
       });
       expect(response.status).toBe(200);
@@ -294,7 +294,7 @@ describe("GET /pendencias", () => {
         cities: ["20"],
       });
 
-      const response = await fetch("http://localhost:3000/pendencias", {
+      const response = await fetch(`${orchestrator.origin}/pendencias`, {
         headers: { cookie },
       });
       expect(response.status).toBe(200);
@@ -312,7 +312,7 @@ describe("GET /pendencias", () => {
         cities: [],
       });
 
-      const response = await fetch("http://localhost:3000/pendencias", {
+      const response = await fetch(`${orchestrator.origin}/pendencias`, {
         headers: { cookie },
       });
       const html = await response.text();

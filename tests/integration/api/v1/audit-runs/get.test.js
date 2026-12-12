@@ -11,7 +11,7 @@ beforeAll(async () => {
 describe("GET /api/v1/audit-runs", () => {
   describe("Anonymous user", () => {
     test("Is refused without the feature", async () => {
-      const response = await fetch("http://localhost:3000/api/v1/audit-runs");
+      const response = await fetch(`${orchestrator.origin}/api/v1/audit-runs`);
       expect(response.status).toBe(403);
       expect(await response.json()).toEqual(
         orchestrator.forbidden("read:audit"),
@@ -22,7 +22,7 @@ describe("GET /api/v1/audit-runs", () => {
   describe("User who may search but is not an administrator", () => {
     test("Is refused", async () => {
       const response = await fetch(
-        "http://localhost:3000/api/v1/audit-runs",
+        `${orchestrator.origin}/api/v1/audit-runs`,
         await orchestrator.asOperator(),
       );
       expect(response.status).toBe(403);
@@ -35,7 +35,7 @@ describe("GET /api/v1/audit-runs", () => {
   describe("Administrator", () => {
     test("With no runs yet", async () => {
       const response = await fetch(
-        "http://localhost:3000/api/v1/audit-runs",
+        `${orchestrator.origin}/api/v1/audit-runs`,
         await orchestrator.asAdministrator(),
       );
       expect(response.status).toBe(200);
@@ -52,7 +52,7 @@ describe("GET /api/v1/audit-runs", () => {
       `);
 
       const response = await fetch(
-        "http://localhost:3000/api/v1/audit-runs",
+        `${orchestrator.origin}/api/v1/audit-runs`,
         await orchestrator.asAdministrator(),
       );
       expect(response.status).toBe(200);
@@ -104,7 +104,7 @@ describe("GET /api/v1/audit-runs", () => {
         cities: ["20"],
       });
 
-      const response = await fetch("http://localhost:3000/api/v1/audit-runs", {
+      const response = await fetch(`${orchestrator.origin}/api/v1/audit-runs`, {
         headers: { cookie },
       });
       expect(response.status).toBe(200);

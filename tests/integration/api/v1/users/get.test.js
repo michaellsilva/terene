@@ -9,7 +9,7 @@ beforeAll(async () => {
 describe("GET /api/v1/users", () => {
   describe("Anonymous user", () => {
     test("Is refused", async () => {
-      const response = await fetch("http://localhost:3000/api/v1/users");
+      const response = await fetch(`${orchestrator.origin}/api/v1/users`);
       expect(response.status).toBe(403);
       expect(await response.json()).toEqual(
         orchestrator.forbidden("read:user:others"),
@@ -20,7 +20,7 @@ describe("GET /api/v1/users", () => {
   describe("Default user", () => {
     test("Is refused", async () => {
       const response = await fetch(
-        "http://localhost:3000/api/v1/users",
+        `${orchestrator.origin}/api/v1/users`,
         await orchestrator.asOperator(),
       );
       expect(response.status).toBe(403);
@@ -41,7 +41,7 @@ describe("GET /api/v1/users", () => {
       });
 
       const response = await fetch(
-        "http://localhost:3000/api/v1/users",
+        `${orchestrator.origin}/api/v1/users`,
         await orchestrator.asAdministrator(),
       );
       expect(response.status).toBe(200);
