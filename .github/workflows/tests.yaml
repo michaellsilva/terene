@@ -18,9 +18,9 @@ env:
   HUSKY: 0
 
 jobs:
-  # Integration tests: Postgres in Docker, Next running, Jest calling the API over HTTP
-  jest:
-    name: Jest
+  # Integration tests: Postgres in Docker, Next running, Vitest calling the API over HTTP
+  vitest:
+    name: Vitest
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

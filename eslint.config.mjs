@@ -3,8 +3,8 @@ import js from "@eslint/js";
 import { defineConfig, globalIgnores, includeIgnoreFile } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import prettier from "eslint-config-prettier/flat";
-import jest from "eslint-plugin-jest";
 import playwright from "eslint-plugin-playwright";
+import vitest from "@vitest/eslint-plugin";
 
 const gitignorePath = fileURLToPath(new URL(".gitignore", import.meta.url));
 
@@ -13,10 +13,13 @@ export default defineConfig([
   includeIgnoreFile(gitignorePath, "Imported .gitignore patterns"),
   js.configs.recommended,
   ...nextVitals,
+  // The integration tests, with Vitest and its globals (vitest.config.js)
   {
     files: ["tests/**/*.js"],
     ignores: ["tests/e2e/**"],
-    ...jest.configs["flat/recommended"],
+    plugins: { vitest },
+    rules: vitest.configs.recommended.rules,
+    languageOptions: { globals: vitest.environments.env.globals },
   },
   // The bot's journeys, in a browser with Playwright
   {
