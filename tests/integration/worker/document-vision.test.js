@@ -83,7 +83,7 @@ async function audit() {
 // The audit of the one contract of the test
 async function audited() {
   const response = await fetch(
-    "http://localhost:3000/api/v1/audits?verdict=all",
+    `${orchestrator.origin}/api/v1/audits?verdict=all`,
     await orchestrator.asAdministrator(),
   );
   expect(response.status).toBe(200);
