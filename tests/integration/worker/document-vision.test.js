@@ -4,7 +4,7 @@ import fakeSource from "#tests/fake-source.js";
 import fakeVision from "#tests/fake-vision.js";
 import orchestrator from "#tests/orchestrator.js";
 
-const { FILE, sourceContract, sourcePerson } = fakeSource;
+const { FILE, LINKED, sourceContract, sourcePerson } = fakeSource;
 const { picture, pdf, scanned } = fakeDocuments;
 // What invented documents say, with the words tests/fake-source.profile.json recognizes each by
 const CARD = [
@@ -21,6 +21,11 @@ const BILL = [
   "Due date 10/12/2026",
 ];
 const BIRTH = ["CIVIL REGISTRY", "BIRTH CERTIFICATE", "Name: Fulano Secreto"];
+const WEDDING = [
+  "CIVIL REGISTRY",
+  "MARRIAGE CERTIFICATE",
+  "Name: Fulano Secreto",
+];
 // A paper that is none of the documents the profile knows
 const LETTER = [
   "Dear neighbour Fulano Secreto,",
@@ -241,7 +246,71 @@ describe("The audit of the registrations, with a model that looks at the documen
     expect(await kept()).toEqual([]);
   });
 
+  test("Asks nothing of the model when all that is missing is a document it cannot tell", async () => {
+    source.setContracts([sourceContract(1)]);
+    const { id } = await orchestrator.requestReading();
+    expect((await orchestrator.waitForReading(id)).status).toBe("done");
+    // The spouse has no document attached, and whose identity card a file is, the model does not say:
+    // the letter stays on the machine
+    const spouse = sourcePerson(60, {
+      document: "80000000001",
+      name: "Cônjuge 1",
+      marital: "Married",
+      regime: "Partial",
+      files: [],
+    });
+    source.setPeople([
+      sourcePerson(1, {
+        marital: "Married",
+        regime: "Partial",
+        linked: [{ document: spouse.document, role: LINKED.spouse }],
+        files: [
+          { type: FILE.identity, content: picture(CARD) },
+          { type: FILE.identity, content: picture(LETTER) },
+          { type: FILE.addressProof, content: picture(BILL) },
+          { type: FILE.marriageCertificate, content: picture(WEDDING) },
+        ],
+      }),
+      spouse,
+    ]);
+
+    await audit();
+
+    expect(await audited()).toMatchObject({
+      verdict: "unknown",
+      findings: [{ id: "spouse_identity", certain: false }],
+    });
+    expect(vision.state.requests).toEqual([]);
+  });
+
   describe("When the model does not answer", () => {
+    test("Leaves the service alone after three files in a row, for the run to end", async () => {
+      source.setContracts([sourceContract(1)]);
+      const { id } = await orchestrator.requestReading();
+      expect((await orchestrator.waitForReading(id)).status).toBe("done");
+      source.setPeople([
+        sourcePerson(1, {
+          files: [
+            { type: FILE.identity, content: picture(CARD) },
+            ...[1, 2, 3, 4, 5].map((page) => ({
+              type: FILE.identity,
+              content: picture([...LETTER, `Page ${page} of the letter`]),
+            })),
+            { type: FILE.birthCertificate, content: picture(BIRTH) },
+          ],
+        }),
+      ]);
+      vision.state.answer = { status: 500 };
+
+      await audit();
+
+      expect((await audited()).verdict).toBe("unknown");
+      // Each file may be tried twice; the fourth and the fifth are not sent at all
+      expect(
+        new Set(vision.state.requests.map(({ files }) => files[0].hash)).size,
+      ).toBe(3);
+    });
+
     test("Goes on with the run when the service fails, and asks again in the next one", async () => {
       const letter = picture(LETTER);
       await readClientWith(letter);
@@ -307,6 +376,39 @@ describe("The audit of the registrations, with a model that looks at the documen
 
       expect((await audited()).verdict).toBe("unknown");
       expect(await kept()).toEqual([]);
+    });
+  });
+
+  describe("A worker told to use a provider it does not know", () => {
+    beforeAll(async () => {
+      await orchestrator.stopWorker(worker);
+      // A slip of the hand in the name of the local provider, with the key of the service outside
+      // at hand: the files must not go there
+      worker = await orchestrator.startWorker({
+        env: {
+          DOCUMENT_VISION: "on",
+          DOCUMENT_VISION_PROVIDER: "Ollama",
+          ANTHROPIC_API_KEY: "key-of-the-test",
+          ANTHROPIC_BASE_URL: vision.url,
+        },
+      });
+    });
+
+    afterAll(async () => {
+      await orchestrator.stopWorker(worker);
+      worker = await startWorkerWithVision();
+    });
+
+    test("Sends no file anywhere", async () => {
+      await readClientWith(picture(LETTER));
+
+      await audit();
+
+      expect(await audited()).toMatchObject({
+        verdict: "unknown",
+        findings: [{ ...MISSING_ADDRESS_PROOF, certain: false }],
+      });
+      expect(vision.state.requests).toEqual([]);
     });
   });
 

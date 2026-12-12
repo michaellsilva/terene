@@ -143,7 +143,7 @@ describe("The audit of the registrations, with a model on this machine", () => {
       expect(request).toMatchObject({
         model: MODEL,
         think: false,
-        options: { temperature: 0, num_ctx: 16384 },
+        options: { temperature: 0, num_ctx: 16384, num_predict: 200 },
         format: { additionalProperties: false },
       });
       expect(request.images.map(ollama.hashOf)).toEqual([
@@ -152,10 +152,12 @@ describe("The audit of the registrations, with a model on this machine", () => {
       expect(request.texts.join("\n")).not.toMatch(
         /Cliente|Fulano|vendedor|9000000000|57000000/,
       );
+      // Kept under a name no model of a service outside has: read back, it is never taken for an
+      // answer that counts
       expect(await kept()).toEqual([
         {
           file_hash: ollama.hashOf(letter),
-          model: MODEL,
+          model: `ollama:${MODEL}`,
           kinds: ["address_proof"],
           settled: true,
         },
@@ -199,6 +201,51 @@ describe("The audit of the registrations, with a model on this machine", () => {
     });
   });
 
+  describe("A server that does not answer", () => {
+    test("Is left alone after three files in a row, for the run to end", async () => {
+      source.setContracts([sourceContract(1)]);
+      const { id } = await orchestrator.requestReading();
+      expect((await orchestrator.waitForReading(id)).status).toBe("done");
+      source.setPeople([
+        sourcePerson(1, {
+          files: [
+            { type: FILE.identity, content: picture(CARD) },
+            ...[1, 2, 3, 4, 5].map((page) => ({
+              type: FILE.identity,
+              content: picture([...LETTER, `Page ${page} of the letter`]),
+            })),
+            { type: FILE.birthCertificate, content: picture(BIRTH) },
+          ],
+        }),
+      ]);
+      ollama.state.answer = { status: 500 };
+
+      await audit();
+
+      expect(await audited()).toMatchObject(UNSURE);
+      expect(ollama.state.requests).toHaveLength(3);
+    });
+  });
+
+  describe("A model the server does not say is on this machine", () => {
+    test.each([
+      [
+        "a model of the cloud under another name",
+        { remote_model: "big-model", remote_host: "https://ollama.example" },
+      ],
+      ["a model the server does not have", { status: 404 }],
+    ])("Gets no file: %s", async (name, show) => {
+      await readClientWith(picture(LETTER));
+      ollama.state.show = show;
+
+      await audit();
+
+      expect(await audited()).toMatchObject(UNSURE);
+      expect(ollama.state.paths).toEqual(["POST /api/show"]);
+      expect(await kept()).toEqual([]);
+    });
+  });
+
   test("Asks nothing of the model when the words tell what every file is", async () => {
     await readClientWith(picture(BILL));
 
@@ -211,6 +258,10 @@ describe("The audit of the registrations, with a model on this machine", () => {
   describe.each([
     ["a server on another machine", { OLLAMA_URL: "http://192.0.2.1:11434" }],
     ["a model of Ollama's cloud", { DOCUMENT_VISION_MODEL: "gemma4:cloud" }],
+    [
+      "a model whose name does not fit in the record",
+      { DOCUMENT_VISION_MODEL: "m".repeat(74) },
+    ],
   ])("Told to use %s", (name, env) => {
     beforeAll(async () => {
       await orchestrator.stopWorker(worker);
@@ -228,7 +279,7 @@ describe("The audit of the registrations, with a model on this machine", () => {
       await audit();
 
       expect(await audited()).toMatchObject(UNSURE);
-      expect(ollama.state.requests).toEqual([]);
+      expect(ollama.state.paths).toEqual([]);
     });
   });
 });

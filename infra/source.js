@@ -1578,9 +1578,16 @@ async function connect() {
         break;
       }
 
-      // The words left a page untold, and what is missing may be in it: the model looks at the file
+      // The words left a page untold, and what is missing may be in it: the model looks at the file.
+      // Only when it can name something still missing: with nothing but a document it does not tell
+      // (whose identity card it is), its answer would change nothing, and the file stays here.
       const seen =
-        vision && document.complete && !file.settled
+        vision &&
+        document.complete &&
+        !file.settled &&
+        settle(false).missingAttachments.some(({ kinds }) =>
+          kinds.some((kind) => vision.says.includes(kind)),
+        )
           ? await vision.look(bytes, { signal })
           : null;
 
