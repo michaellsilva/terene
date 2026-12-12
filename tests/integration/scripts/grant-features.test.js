@@ -15,12 +15,10 @@ beforeAll(async () => {
 // Runs `npm run users:grant -- ...args` and returns how it ended
 async function grant(...args) {
   try {
-    // process.env carries the settings of this file's lane (tests/lane-env.js)
-    const { stdout } = await execFileAsync(
-      process.execPath,
-      ["infra/scripts/grant-features.js", ...args],
-      { env: process.env },
-    );
+    const { stdout } = await execFileAsync(process.execPath, [
+      "infra/scripts/grant-features.js",
+      ...args,
+    ]);
     return { code: 0, output: stdout.trim() };
   } catch (error) {
     return { code: error.code, output: error.stderr.trim() };

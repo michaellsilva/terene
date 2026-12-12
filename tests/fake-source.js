@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 
 // Plays the external system in the tests, in the shape that tests/fake-source.profile.json describes.
-// It runs inside the test process (Jest, or Playwright for the bot), so a test changes its answers
+// It runs inside the test process (Vitest, or Playwright for the bot), so a test changes its answers
 // directly while the worker, a process of its own, reads from it over HTTP.
 
 // Codes of tests/fake-source.profile.json
