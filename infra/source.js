@@ -1584,7 +1584,10 @@ async function connect() {
           ? await vision.look(bytes, { signal })
           : null;
 
-      if (seen) {
+      // In shadow, what the model says is kept apart and settles nothing
+      if (seen?.shadow) {
+        file.suggested = seen.kinds;
+      } else if (seen) {
         file.kinds = [...new Set([...file.kinds, ...seen.kinds])];
         file.settled = seen.settled;
         file.seen = true;
@@ -1596,9 +1599,17 @@ async function connect() {
     }
 
     // With files left unread, what is missing may be in one of them
-    return settle(
+    const marks = settle(
       files.length === addresses.length && addresses.length <= MAX_FILES_READ,
     );
+    const suggested = new Set(files.flatMap((file) => file?.suggested ?? []));
+
+    return {
+      ...marks,
+      documentsSuggested: marks.missingAttachments
+        .filter(({ kinds }) => kinds.some((kind) => suggested.has(kind)))
+        .map(({ id }) => id),
+    };
   }
 
   // The registration of the client of one contract, as marks: { person: "not_found" } when nobody has

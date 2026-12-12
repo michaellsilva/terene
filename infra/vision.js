@@ -3,6 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { z } from "zod";
 import database from "#infra/database.js";
+import documents from "#infra/documents.js";
 
 // A second look at an attached document, by a model with vision, for a file the local reading
 // (infra/documents.js) could not tell: a photo that reads as nothing, a handwritten certificate.
@@ -13,6 +14,10 @@ import database from "#infra/database.js";
 // answers with kinds of document from a closed list, never with what is written in the file, and
 // only that answer is kept, next to the SHA-256 of the file (the document_kinds table). Nothing of
 // the file or of the answer is logged. Only the worker loads this file.
+//
+// With DOCUMENT_VISION_PROVIDER "ollama" the model is one served by Ollama on this machine, so no
+// file leaves it. A small model is wrong more often, so its answers are only in shadow: they are kept
+// and reported apart, and change no finding of the audit.
 const MODEL = process.env.DOCUMENT_VISION_MODEL || "claude-opus-5-5";
 // What the model can tell apart. Whose document it is, it cannot: a spouse's identity card is an
 // identity card.
@@ -32,6 +37,12 @@ const MAX_SIDE = 2576;
 const MAX_IMAGE_BYTES = 7 * 1024 * 1024;
 const MAX_PIXELS = 80_000_000;
 const REQUEST_TIMEOUT_MS = 120_000;
+const OLLAMA_URL = "http://127.0.0.1:11434";
+const OLLAMA_MODEL = "qwen3.5:9b";
+// The pictures and the instructions do not fit in the context Ollama gives by default on a small GPU
+const OLLAMA_CONTEXT = 16_384;
+const OLLAMA_MAX_SIDE = 2000;
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const INSTRUCTIONS = `You are shown one file that a home buyer attached to a registration in Brazil: a photo or a PDF. Say which documents the file shows, using only these kinds:
 
 - identity: an identity card, a driver's license, a work booklet, a passport or a professional council card, front or back.
@@ -47,6 +58,9 @@ List every kind that appears in the file, once each. Set "unreadable" to true wh
 
 Do not transcribe or describe anything written in the file: answer with the kinds only.`;
 const QUESTION = "Which documents does this file show?";
+// A small local model calls a card or a bill that prints the number a taxpayer card
+const OLLAMA_NOTE =
+  "A taxpayer number printed on another document, such as an identity card or a bill, is not tax_id.";
 const ANSWER_FORMAT = {
   type: "json_schema",
   schema: {
@@ -80,6 +94,10 @@ const KEEP = `
 function open() {
   if (process.env.DOCUMENT_VISION !== "on") {
     return null;
+  }
+
+  if (process.env.DOCUMENT_VISION_PROVIDER === "ollama") {
+    return openOllama();
   }
 
   let client;
@@ -180,6 +198,130 @@ function open() {
   return { look, close: () => ({ ...totals }), kinds: KINDS };
 }
 
+// The same looker, asking a model on this machine, one picture at a time. It gives no list of the
+// kinds it tells, and marks what it says as shadow.
+function openOllama() {
+  const model = process.env.DOCUMENT_VISION_MODEL || OLLAMA_MODEL;
+  const address = URL.parse(process.env.OLLAMA_URL || OLLAMA_URL);
+
+  // A file must not leave the machine: neither to another host nor through a model of Ollama's cloud
+  if (!LOOPBACK.has(address?.hostname) || /cloud/i.test(model)) {
+    console.error(
+      "[worker] document vision: with Ollama, the server and the model have to be on this machine",
+    );
+
+    return null;
+  }
+
+  const totals = {
+    asked: 0,
+    kept: 0,
+    failed: 0,
+    input_tokens: 0,
+    output_tokens: 0,
+  };
+
+  async function ask(picture, signal) {
+    const response = await fetch(new URL("/api/chat", address), {
+      method: "POST",
+      redirect: "error",
+      body: JSON.stringify({
+        model,
+        stream: false,
+        think: false,
+        format: ANSWER_FORMAT.schema,
+        options: { temperature: 0, num_ctx: OLLAMA_CONTEXT },
+        messages: [
+          { role: "system", content: `${INSTRUCTIONS}\n\n${OLLAMA_NOTE}` },
+          {
+            role: "user",
+            content: QUESTION,
+            images: [picture.toString("base64")],
+          },
+        ],
+      }),
+      signal: AbortSignal.any([
+        AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        ...(signal ? [signal] : []),
+      ]),
+    });
+
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`the service answered ${response.status}`);
+    }
+
+    const data = await response.json();
+    totals.input_tokens += data.prompt_eval_count ?? 0;
+    totals.output_tokens += data.eval_count ?? 0;
+
+    return data.done_reason === "stop"
+      ? answerSchema.parse(JSON.parse(data.message.content))
+      : null;
+  }
+
+  async function look(bytes, { signal } = {}) {
+    const format = formatOf(bytes);
+
+    if (format === null) {
+      return null;
+    }
+
+    const hash = createHash("sha256").update(bytes).digest("hex");
+    const kept = await database.query({ text: FIND, values: [hash, model] });
+
+    if (kept.rows.length > 0) {
+      totals.kept++;
+      return { ...kept.rows[0], shadow: true };
+    }
+
+    const answers = [];
+
+    try {
+      const pictures =
+        format === "application/pdf"
+          ? await documents.pageImages(bytes, OLLAMA_MAX_SIDE)
+          : [(await fit(bytes, format, OLLAMA_MAX_SIDE)).bytes];
+
+      for (const picture of pictures) {
+        const answer = await ask(picture, signal);
+
+        if (answer === null) {
+          totals.failed++;
+          return null;
+        }
+
+        answers.push(answer);
+      }
+    } catch (error) {
+      signal?.throwIfAborted();
+      totals.failed++;
+      // The name alone: a message may quote the answer
+      console.error(
+        `[worker] document vision: the file got no answer (${error?.name ?? "error"})`,
+      );
+
+      return null;
+    }
+
+    totals.asked++;
+
+    const kinds = [...new Set(answers.flatMap((answer) => answer.documents))];
+    const settled = answers.every(
+      (answer) => !answer.unreadable && answer.documents.length > 0,
+    );
+
+    await database.query({
+      text: KEEP,
+      values: [hash, model, JSON.stringify(kinds), settled],
+    });
+
+    return { kinds, settled, shadow: true };
+  }
+
+  return { look, close: () => ({ ...totals }) };
+}
+
 // What an answer says: the kinds, and whether everything in the file was told. A request the model
 // declined is settled as nothing told, so the file is not sent again; an answer cut short or in
 // another shape is null, to be asked again in another run.
@@ -233,7 +375,7 @@ async function blockOf(bytes, format) {
 }
 
 // A photo within the size the model reads: a larger or heavier one is drawn again, smaller, as a JPEG
-async function fit(bytes, format) {
+async function fit(bytes, format, maxSide = MAX_SIDE) {
   const image = await loadImage(bytes);
   const side = Math.max(image.width, image.height);
 
@@ -241,11 +383,11 @@ async function fit(bytes, format) {
     throw new Error("The picture is too large to be opened.");
   }
 
-  if (side <= MAX_SIDE && bytes.length <= MAX_IMAGE_BYTES) {
+  if (side <= maxSide && bytes.length <= MAX_IMAGE_BYTES) {
     return { bytes, format };
   }
 
-  const scale = Math.min(1, MAX_SIDE / side);
+  const scale = Math.min(1, maxSide / side);
   const canvas = createCanvas(
     Math.round(image.width * scale),
     Math.round(image.height * scale),
