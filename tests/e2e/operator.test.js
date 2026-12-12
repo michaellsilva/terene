@@ -217,18 +217,21 @@ test.describe("An operator who may search", () => {
       ).toBeVisible();
     });
 
-    await test.step("Opens the report and downloads its image", async () => {
+    await test.step("Opens the reports and downloads the summary's image", async () => {
       await page
         .getByRole("link", { name: "Conferência de contratos" })
         .click();
       await page
         .getByRole("navigation", { name: "Relatórios" })
-        .getByRole("link", { name: "Relatório", exact: true })
+        .getByRole("link", { name: "Relatórios", exact: true })
         .click();
 
       await expect(
-        page.getByRole("heading", { name: "Relatório da conferência" }),
+        page.getByRole("heading", { name: "Relatórios" }),
       ).toBeVisible();
+      await expect(
+        page.getByRole("link", { name: "Resumo", exact: true }),
+      ).toHaveAttribute("aria-current", "page");
 
       const downloading = page.waitForEvent("download");
       await page.getByRole("link", { name: "Baixar imagem" }).click();
@@ -241,15 +244,15 @@ test.describe("An operator who may search", () => {
     });
 
     await test.step("Opens the pendências by broker and the contracts of one of them", async () => {
-      await page.goBack();
       await page
         .getByRole("navigation", { name: "Relatórios" })
         .getByRole("link", { name: "Pendências por corretor" })
         .click();
 
+      await expect(page).toHaveURL(/\/relatorios\/pendencias$/);
       await expect(
-        page.getByRole("heading", { name: "Pendências por corretor" }),
-      ).toBeVisible();
+        page.getByRole("link", { name: "Pendências por corretor" }),
+      ).toHaveAttribute("aria-current", "page");
 
       // Each broker opens like a drawer, with their contracts inside
       const broker = page
@@ -269,8 +272,16 @@ test.describe("An operator who may search", () => {
       // As "Baixar PDF" prints it: the overview, then Corretor Teste and Corretora Exemplo
       expect(await sheetsOf(page)).toBe(3);
 
-      // On paper the open drawer gives way to the sheet, which says whose contracts these are
+      // On paper the title is the report's, without the tabs, and the open drawer gives way to the
+      // sheet, which says whose contracts these are
       await page.emulateMedia({ media: "print" });
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+        "Pendências por corretor",
+        { useInnerText: true },
+      );
+      await expect(
+        page.getByRole("navigation", { name: "Relatórios" }),
+      ).toBeHidden();
       await expect(
         page
           .getByRole("group")
@@ -313,15 +324,15 @@ test.describe("An operator who may search", () => {
     });
 
     await test.step("Opens the approved contracts without a signature", async () => {
-      await page.goBack();
       await page
         .getByRole("navigation", { name: "Relatórios" })
         .getByRole("link", { name: "Aprovados sem assinatura" })
         .click();
 
+      await expect(page).toHaveURL(/\/relatorios\/assinaturas$/);
       await expect(
-        page.getByRole("heading", { name: "Aprovados sem assinatura" }),
-      ).toBeVisible();
+        page.getByRole("link", { name: "Aprovados sem assinatura" }),
+      ).toHaveAttribute("aria-current", "page");
       // The broker of the contract the buyer has not signed; the other one has both signatures
       await expect(
         page.getByRole("group").filter({ hasText: OTHER_BROKER.name }),

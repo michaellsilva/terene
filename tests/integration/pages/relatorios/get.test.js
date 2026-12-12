@@ -40,17 +40,31 @@ function chip(href, label, count, { current = false } = {}) {
   );
 }
 
-describe("GET /relatorio", () => {
+describe("GET /relatorios", () => {
   describe("Anonymous user", () => {
     test("Goes to the login, and back here after it", async () => {
       const response = await fetch(
-        `${orchestrator.origin}/relatorio?envio=2026-12-04`,
+        `${orchestrator.origin}/relatorios?envio=2026-12-04`,
         { redirect: "manual" },
       );
 
       expect(response.status).toBe(307);
       expect(response.headers.get("location")).toBe(
-        "/login?next=%2Frelatorio%3Fenvio%3D2026-12-04",
+        "/login?next=%2Frelatorios%3Fenvio%3D2026-12-04",
+      );
+    });
+
+    test("The old address goes to the tab, with its filters", async () => {
+      const response = await fetch(
+        `${orchestrator.origin}/relatorio?envio=2026-12-04`,
+        {
+          redirect: "manual",
+        },
+      );
+
+      expect(response.status).toBe(307);
+      expect(response.headers.get("location")).toBe(
+        "/relatorios?envio=2026-12-04",
       );
     });
   });
@@ -63,7 +77,7 @@ describe("GET /relatorio", () => {
         values: [user.id],
       });
 
-      const response = await fetch(`${orchestrator.origin}/relatorio`, {
+      const response = await fetch(`${orchestrator.origin}/relatorios`, {
         headers: { cookie },
       });
       expect(response.status).toBe(200);
@@ -79,7 +93,7 @@ describe("GET /relatorio", () => {
 
   describe("Default user", () => {
     test("With no finished reading", async () => {
-      const html = await getPage("/relatorio");
+      const html = await getPage("/relatorios");
 
       expect(html).toContain("Nenhuma leitura concluída ainda.");
       expect(html).not.toContain("Baixar PDF");
@@ -183,8 +197,16 @@ describe("GET /relatorio", () => {
       });
 
       test("Sums up the statuses, the sending days, the attendants and the brokers", async () => {
-        const html = await getPage("/relatorio");
+        const html = await getPage("/relatorios");
         const text = textOf(html);
+
+        // The tabs of the reports, this one open; on paper the title is the report's own
+        expect(html).toMatch(
+          /<a (?=[^>]*aria-current="page")[^>]*href="\/relatorios">Resumo</,
+        );
+        expect(text).toContain(
+          "Relatórios Relatório da conferência Resumo Pendências por corretor Aprovados sem assinatura",
+        );
 
         // 18:00 UTC is 15:00 in Brasília, and the cancelled contract stays out
         expect(text).toContain(
@@ -196,10 +218,12 @@ describe("GET /relatorio", () => {
         expect(text).toContain("Aguardando conferência 1 14,3%");
 
         // Each day as Brasília sees it, the newest first in the filter and the oldest first in the chart
-        expect(html).toMatch(chip("/relatorio", "Todos", 7, { current: true }));
-        expect(html).toMatch(chip("/relatorio?envio=2026-12-05", "05/12", 3));
-        expect(html).toMatch(chip("/relatorio?envio=2026-12-04", "04/12", 3));
-        expect(html).toMatch(chip("/relatorio?envio=2026-12-03", "03/12", 1));
+        expect(html).toMatch(
+          chip("/relatorios", "Todos", 7, { current: true }),
+        );
+        expect(html).toMatch(chip("/relatorios?envio=2026-12-05", "05/12", 3));
+        expect(html).toMatch(chip("/relatorios?envio=2026-12-04", "04/12", 3));
+        expect(html).toMatch(chip("/relatorios?envio=2026-12-03", "03/12", 1));
         expect(text.indexOf("03/12 qui")).toBeLessThan(
           text.indexOf("04/12 sex"),
         );
@@ -231,16 +255,16 @@ describe("GET /relatorio", () => {
       });
 
       test("Keeps the contracts sent on one day", async () => {
-        const html = await getPage("/relatorio?envio=2026-12-04");
+        const html = await getPage("/relatorios?envio=2026-12-04");
         const text = textOf(html);
 
         expect(text).toContain(
           "Todas as cidades · enviados em 04/12 · posição de 05/12 às 15h00 · 3 contratos",
         );
         expect(text).toContain("Enviados em 04/12 3");
-        expect(html).toMatch(chip("/relatorio", "Todos", 7));
+        expect(html).toMatch(chip("/relatorios", "Todos", 7));
         expect(html).toMatch(
-          chip("/relatorio?envio=2026-12-04", "04/12", 3, { current: true }),
+          chip("/relatorios?envio=2026-12-04", "04/12", 3, { current: true }),
         );
         expect(html).not.toContain("Envios por dia");
         expect(text).toContain("Lia Atendente 1 1 2");
@@ -249,20 +273,20 @@ describe("GET /relatorio", () => {
         );
 
         // A day without contracts shows all of them
-        const unknown = textOf(await getPage("/relatorio?envio=2026-11-01"));
+        const unknown = textOf(await getPage("/relatorios?envio=2026-11-01"));
         expect(unknown).toContain("todos os envios");
       });
 
       test("Keeps the contracts of one city, and the day along", async () => {
-        const html = await getPage("/relatorio?cidade=Cidade+Beta");
+        const html = await getPage("/relatorios?cidade=Cidade+Beta");
         const text = textOf(html);
 
         expect(text).toContain(
           "Cidade Beta · todos os envios · posição de 05/12 às 15h00 · 1 contrato",
         );
-        expect(html).toMatch(chip("/relatorio", "Todas", 7));
+        expect(html).toMatch(chip("/relatorios", "Todas", 7));
         expect(html).toMatch(
-          chip("/relatorio?cidade=Cidade+Beta", "Cidade Beta", 1, {
+          chip("/relatorios?cidade=Cidade+Beta", "Cidade Beta", 1, {
             current: true,
           }),
         );
@@ -281,7 +305,7 @@ describe("GET /relatorio", () => {
         cities: ["20"],
       });
 
-      const response = await fetch(`${orchestrator.origin}/relatorio`, {
+      const response = await fetch(`${orchestrator.origin}/relatorios`, {
         headers: { cookie },
       });
       expect(response.status).toBe(200);
@@ -300,7 +324,7 @@ describe("GET /relatorio", () => {
         cities: [],
       });
 
-      const response = await fetch(`${orchestrator.origin}/relatorio`, {
+      const response = await fetch(`${orchestrator.origin}/relatorios`, {
         headers: { cookie },
       });
       const html = await response.text();
@@ -371,7 +395,7 @@ describe("GET /relatorio", () => {
     });
 
     test("Leaves out the contracts sent before the launch", async () => {
-      const html = await getPage("/relatorio?cidade=Cidade+Alfa");
+      const html = await getPage("/relatorios?cidade=Cidade+Alfa");
       const text = textOf(html);
 
       expect(text).toContain(
@@ -386,7 +410,7 @@ describe("GET /relatorio", () => {
     });
 
     test("Keeps every contract of a city without a launch date", async () => {
-      const text = textOf(await getPage("/relatorio"));
+      const text = textOf(await getPage("/relatorios"));
 
       expect(text).toContain(
         "Todas as cidades · todos os envios · posição de 06/12 às 15h00 · 2 contratos",

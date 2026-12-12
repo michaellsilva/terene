@@ -9,12 +9,14 @@ import {
 } from "#infra/errors.js";
 import queue from "#infra/queue.js";
 import source from "#infra/source.js";
+import auditRules from "#models/audit-rules.js";
 import audit from "#models/audit.js";
 import authorization from "#models/authorization.js";
 import contract from "#models/contract.js";
 import contractRefresh from "#models/contract-refresh.js";
 import reviewRules from "#models/review-rules.js";
 import review from "#models/review.js";
+import status from "#models/status.js";
 import visionCost from "#models/vision-cost.js";
 
 // The review bot's queue: contracts on their way that someone sent to the bot from its page, to be
@@ -269,6 +271,47 @@ async function summarize(user) {
         ? null
         : costs.reduce((sum, cost) => sum + cost, 0),
     },
+  };
+}
+
+// What the bot's page shows above its three tabs (send contracts and follow the queue, the opinions of
+// the contracts on their way, the audit of the approved ones), in the place chosen: the numbers of the
+// bot, the worker and its nightly round, how many contracts on their way the bot says can be approved
+// and how many approved ones have findings in the registration. A tab that loads one of those lists
+// itself hands over the promise of it (opinions, audits), so the list is read once.
+async function overview({
+  user,
+  city = null,
+  development = null,
+  opinions = null,
+  audits = null,
+}) {
+  const [summary, worker, opinionList, auditList] = await Promise.all([
+    summarize(user),
+    status.getWorker(),
+    opinions ??
+      review.listLatest({
+        user,
+        city,
+        development,
+        verdict: reviewRules.allVerdicts,
+      }),
+    audits ??
+      audit.listLatest({
+        user,
+        city,
+        development,
+        scope: auditRules.defaultScope,
+        verdict: auditRules.allVerdicts,
+      }),
+  ]);
+
+  return {
+    summary,
+    nightly: worker.nightly,
+    worker_state: worker.state,
+    ready: opinionList.verdict_counts.approve,
+    findings: auditList.verdict_counts.findings,
   };
 }
 
@@ -533,6 +576,7 @@ const botReview = {
   request,
   listRecent,
   summarize,
+  overview,
   drain,
   failInterrupted,
   hasQueued,

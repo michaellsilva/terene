@@ -179,25 +179,11 @@ function HomeContent({ user, summary, pendingSignatures, databaseError }) {
             )}
             {!seesNoCity && latestDone && (
               <nav className={styles.reports} aria-label="Relatórios">
-                <Link href={reportHref("/relatorio", city)}>Relatório</Link>
-                <Link href={reportHref("/pendencias", city)}>
-                  Pendências por corretor
-                </Link>
-                <Link href={reportHref("/assinaturas", city)}>
-                  Aprovados sem assinatura
-                </Link>
+                <Link href={reportHref("/relatorios", city)}>Relatórios</Link>
                 {authorization.can(user, "read:audit") && (
-                  <Link href={reportHref("/auditoria", city)}>
-                    Auditoria dos cadastros
+                  <Link href={reportHref("/bot", city)}>
+                    Bot de conferência
                   </Link>
-                )}
-                {authorization.can(user, "read:audit") && (
-                  <Link href={reportHref("/parecer", city)}>
-                    Parecer do bot
-                  </Link>
-                )}
-                {authorization.can(user, "read:audit") && (
-                  <Link href="/bot">Bot de conferência</Link>
                 )}
               </nav>
             )}

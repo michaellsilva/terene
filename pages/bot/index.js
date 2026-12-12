@@ -1,8 +1,8 @@
 import Head from "next/head";
-import Link from "next/link";
 import { useRouter } from "next/router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import AccountBar from "#components/account-bar.js";
+import BotHeader from "#components/bot-tabs.js";
 import ChipRow from "#components/chip-row.js";
 import ForbiddenPage from "#components/forbidden-page.js";
 import { countOf, formatInteger, formatMoment } from "#components/format.js";
@@ -17,15 +17,15 @@ import contractSearch from "#models/contract-search.js";
 import contractStatus from "#models/contract-status.js";
 import reviewRules from "#models/review-rules.js";
 import review from "#models/review.js";
-import status from "#models/status.js";
-import styles from "../styles/bot.module.css";
-import contracts from "../styles/contracts.module.css";
-import layout from "../styles/layout.module.css";
-import report from "../styles/report.module.css";
+import styles from "../../styles/bot.module.css";
+import contracts from "../../styles/contracts.module.css";
+import layout from "../../styles/layout.module.css";
+import report from "../../styles/report.module.css";
 
-// The review bot's page, for administrators while its opinions are measured: choose contracts on their
-// way and send them to the bot, which reads each one again, audits its registration and gives its
-// opinion now instead of at the nightly round; follow the queue; and say whether each opinion is right.
+// The "Conferir" tab of the review bot's page (components/bot-tabs.js), for administrators while its
+// opinions are measured: choose contracts on their way and send them to the bot, which reads each one
+// again, audits its registration and gives its opinion now instead of at the nightly round; follow the
+// queue; and say whether each opinion is right.
 const ALL = reviewRules.allVerdicts;
 // While contracts wait or are being checked, the queue is read again this often
 const POLL_MS = 4_000;
@@ -58,25 +58,23 @@ async function loadProps({ query }, user) {
       throw new ValidationError({ message: "Filtro desconhecido." });
     }
 
-    const [list, reviews, summary, worker] = await Promise.all([
-      review.listLatest({
-        user,
-        city: single(query.cidade),
-        development: single(query.empreendimento),
-        verdict: ALL,
-      }),
+    const place = {
+      user,
+      city: single(query.cidade),
+      development: single(query.empreendimento),
+    };
+    const opinions = review.listLatest({ ...place, verdict: ALL });
+    const [list, reviews, overview] = await Promise.all([
+      opinions,
       botReview.listRecent(user),
-      botReview.summarize(user),
-      status.getWorker(),
+      botReview.overview({ ...place, opinions }),
     ]);
 
     return {
       props: {
         list: narrow(list, statusFilter, verdictFilter),
         reviews,
-        summary,
-        nightly: worker.nightly,
-        workerState: worker.state,
+        overview,
         maxPerRequest: botReview.maxPerRequest,
         databaseError: null,
       },
@@ -159,13 +157,12 @@ function Bot({
   user,
   list,
   reviews: initialReviews = [],
-  summary: initialSummary = null,
-  nightly = null,
-  workerState = null,
+  overview = null,
   maxPerRequest = 0,
   databaseError,
 }) {
   const router = useRouter();
+  const initialSummary = overview?.summary ?? null;
   const [queue, setQueue] = useState({
     reviews: initialReviews,
     summary: initialSummary,
@@ -298,19 +295,12 @@ function Bot({
       </Head>
       <main className={`${layout.page} ${layout.wide}`}>
         <AccountBar user={user} />
-        <header className={layout.header}>
-          <div>
-            <p className={layout.back}>
-              <Link href="/">Conferência de contratos</Link>
-            </p>
-            <h1 className={layout.title}>Bot de conferência</h1>
-            {list?.latestReading && !seesNoCity && queue.summary && (
-              <p className={layout.position}>
-                {describe(queue.summary, nightly)}
-              </p>
-            )}
-          </div>
-        </header>
+        <BotHeader
+          current="check"
+          overview={list?.latestReading && !seesNoCity ? overview : null}
+          summary={queue.summary}
+          place={list}
+        />
 
         {databaseError && (
           <Notice tone="critical">
@@ -330,8 +320,10 @@ function Bot({
 
         {list?.latestReading && !seesNoCity && (
           <>
-            {WORKER_WARNINGS[workerState] && (
-              <Notice tone="warning">{WORKER_WARNINGS[workerState]}</Notice>
+            {WORKER_WARNINGS[overview?.worker_state] && (
+              <Notice tone="warning">
+                {WORKER_WARNINGS[overview.worker_state]}
+              </Notice>
             )}
             {notice && <Notice tone={notice.tone}>{notice.text}</Notice>}
             <div className={styles.columns}>
@@ -795,40 +787,6 @@ function Dot({ color, label, strong = false }) {
       {strong ? <strong>{label}</strong> : label}
     </span>
   );
-}
-
-// "3 na fila · 962 conferidos hoje · rodada às 3h · Haiku 5.5, US$ 0,55 no mês": the numbers of the
-// bot in one line, under the title, so the list and the queue stand out
-function describe(summary, nightly) {
-  const { vision } = summary;
-  const cost =
-    vision.cost_this_month === null
-      ? null
-      : `US$ ${vision.cost_this_month.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} no mês`;
-
-  return [
-    `${formatInteger(summary.queued + summary.running)} na fila`,
-    `${formatInteger(summary.done_today + summary.audited_today)} conferidos hoje`,
-    nightly
-      ? `rodada às ${nightlyTime(nightly)}`
-      : "rodada da madrugada desligada",
-    vision.label && [vision.label, cost].filter(Boolean).join(", "),
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
-
-// "3h" or "2h30" from the schedule "0 3 * * *"
-function nightlyTime(nightly) {
-  const daily = /^(\d{1,2}) (\d{1,2}) \* \* \*$/.exec(nightly.cron.trim());
-
-  if (!daily) {
-    return nightly.cron;
-  }
-
-  const minute = Number(daily[1]);
-
-  return `${Number(daily[2])}h${minute > 0 ? String(minute).padStart(2, "0") : ""}`;
 }
 
 function sentText({ queued, already }) {

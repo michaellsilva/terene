@@ -27,24 +27,39 @@ function textOf(html) {
     .replace(/\s+/g, " ");
 }
 
-describe("GET /auditoria", () => {
+describe("GET /bot/auditoria", () => {
   describe("Anonymous user", () => {
     test("Goes to the login, and back here after it", async () => {
       const response = await fetch(
-        `${orchestrator.origin}/auditoria?grupo=open`,
+        `${orchestrator.origin}/bot/auditoria?resultado=clear`,
         { redirect: "manual" },
       );
 
       expect(response.status).toBe(307);
       expect(response.headers.get("location")).toBe(
-        "/login?next=%2Fauditoria%3Fgrupo%3Dopen",
+        "/login?next=%2Fbot%2Fauditoria%3Fresultado%3Dclear",
+      );
+    });
+
+    test("The old address goes to the tab, with its filters", async () => {
+      const response = await fetch(
+        `${orchestrator.origin}/auditoria?resultado=clear`,
+        { redirect: "manual" },
+      );
+
+      expect(response.status).toBe(307);
+      expect(response.headers.get("location")).toBe(
+        "/bot/auditoria?resultado=clear",
       );
     });
   });
 
   describe("User who may search but is not an administrator", () => {
     test("Sees that the account may not open the screen", async () => {
-      const html = await getPage("/auditoria", await orchestrator.asOperator());
+      const html = await getPage(
+        "/bot/auditoria",
+        await orchestrator.asOperator(),
+      );
 
       expect(html).toContain(
         "Sua conta não tem permissão para ver esta tela. Peça a um administrador.",
@@ -55,9 +70,10 @@ describe("GET /auditoria", () => {
 
   describe("Administrator", () => {
     test("With no finished reading", async () => {
-      const text = textOf(await getPage("/auditoria"));
+      const text = textOf(await getPage("/bot/auditoria"));
 
-      expect(text).toContain("Auditoria dos cadastros");
+      expect(text).toContain("Bot de conferência");
+      expect(text).toContain("Conferir Parecer Auditoria dos aprovados");
       expect(text).toContain("Nenhuma leitura concluída ainda.");
       expect(text).not.toContain("Auditar cadastros");
     });
@@ -176,9 +192,18 @@ describe("GET /auditoria", () => {
       });
 
       test("Shows the approved contracts with findings, what is missing and who reviewed them", async () => {
-        const html = await getPage("/auditoria");
+        const html = await getPage("/bot/auditoria");
         const text = textOf(html);
 
+        // The tabs of the bot's page, this one open
+        expect(text).toContain(
+          "Conferir 0 na fila Parecer 0 podem aprovar Auditoria dos aprovados 1 com achados",
+        );
+        expect(html).toMatch(
+          /<a (?=[^>]*aria-current="page")[^>]*href="\/bot\/auditoria">Auditoria dos aprovados</,
+        );
+        // Only the approved ones: no group to choose
+        expect(text).not.toContain("Em andamento");
         expect(text).toContain(
           "Todas as cidades · 1 de 4 aprovados com achados · auditoria de 05/12 às 03h10",
         );
@@ -211,34 +236,32 @@ describe("GET /auditoria", () => {
       });
 
       test("Shows why the audit could not tell", async () => {
-        const text = textOf(await getPage("/auditoria?resultado=unknown"));
+        const text = textOf(await getPage("/bot/auditoria?resultado=unknown"));
 
         expect(text).toContain(
           "QD 02 LT 01 Corretor Dois Atendente Bia Cliente não encontrado no cadastro pelo nome do contrato",
         );
       });
 
-      test("Shows the contracts still on their way, with the status of each", async () => {
-        const text = textOf(await getPage("/auditoria?grupo=open"));
+      test("Leaves out the contracts still on their way, which are in the Parecer tab", async () => {
+        // The group of the old address is no longer a filter
+        const text = textOf(
+          await getPage("/bot/auditoria?grupo=open&resultado=all"),
+        );
 
-        expect(text).toContain("1 de 1 em andamento com achados");
-        expect(text).toContain(
-          "QD 03 LT 01 Corretor Dois Atendente Bia Com pendência Cônjuge não vinculado ao cadastro",
-        );
-        // The audit next to what the reviewers ask for in the chat
-        expect(text).toContain(
-          "Auditoria e conferentes Assunto Conferentes pedem Auditoria também aponta Só lendo o documento Só a auditoria aponta Endereço secundário 1 0 0 0 Cônjuge 1 1 0 0",
-        );
+        expect(text).toContain("1 de 4 aprovados com achados");
+        expect(text).not.toContain("QD 03 LT 01");
+        expect(text).not.toContain("Cônjuge não vinculado ao cadastro");
       });
 
       test("Goes back to the page without filters when a filter does not exist", async () => {
         const response = await fetch(
-          `${orchestrator.origin}/auditoria?resultado=talvez`,
+          `${orchestrator.origin}/bot/auditoria?resultado=talvez`,
           await orchestrator.asAdministrator({ redirect: "manual" }),
         );
 
         expect(response.status).toBe(307);
-        expect(response.headers.get("location")).toBe("/auditoria");
+        expect(response.headers.get("location")).toBe("/bot/auditoria");
       });
 
       test("Says when the last run stopped before the end", async () => {
@@ -253,7 +276,7 @@ describe("GET /auditoria", () => {
           ],
         });
 
-        const text = textOf(await getPage("/auditoria"));
+        const text = textOf(await getPage("/bot/auditoria"));
 
         expect(text).toContain(
           "A última auditoria parou antes do fim. O sistema de origem recusou o login do robô. Confira SOURCE_LOGIN e SOURCE_PASSWORD no .env.local.",
@@ -262,11 +285,20 @@ describe("GET /auditoria", () => {
         expect(text).toContain("auditoria de 05/12 às 03h10");
       });
 
-      test("Is linked from the home page, for administrators only", async () => {
-        expect(await getPage("/")).toContain('href="/auditoria"');
-        expect(
-          await getPage("/", await orchestrator.asOperator()),
-        ).not.toContain('href="/auditoria"');
+      // Last, since it moves a contract to the approved ones
+      test("Sets the audit next to what the reviewers ask for in the chat of the approved ones", async () => {
+        await database.query(
+          "UPDATE contracts SET status = 'approved_with_pending' WHERE source_code = 5;",
+        );
+
+        const text = textOf(await getPage("/bot/auditoria?resultado=all"));
+
+        expect(text).toContain(
+          "QD 03 LT 01 Corretor Dois Atendente Bia Cônjuge não vinculado ao cadastro",
+        );
+        expect(text).toContain(
+          "Auditoria e conferentes Assunto Conferentes pedem Auditoria também aponta Só lendo o documento Só a auditoria aponta Endereço secundário 1 0 0 0 Cônjuge 1 1 0 0",
+        );
       });
     });
   });
@@ -278,7 +310,7 @@ describe("GET /auditoria", () => {
         cities: [],
       });
 
-      const html = await getPage("/auditoria", { headers: { cookie } });
+      const html = await getPage("/bot/auditoria", { headers: { cookie } });
 
       expect(html).toContain("Sua conta ainda não vê nenhuma cidade.");
       expect(html).not.toContain("Auditar cadastros");

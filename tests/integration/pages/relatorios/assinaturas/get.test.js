@@ -28,17 +28,31 @@ function textOf(html) {
     .replace(/\s+/g, " ");
 }
 
-describe("GET /assinaturas", () => {
+describe("GET /relatorios/assinaturas", () => {
   describe("Anonymous user", () => {
     test("Goes to the login, and back here after it", async () => {
       const response = await fetch(
-        `${orchestrator.origin}/assinaturas?cidade=Cidade+Beta`,
+        `${orchestrator.origin}/relatorios/assinaturas?cidade=Cidade+Beta`,
         { redirect: "manual" },
       );
 
       expect(response.status).toBe(307);
       expect(response.headers.get("location")).toBe(
-        "/login?next=%2Fassinaturas%3Fcidade%3DCidade%2BBeta",
+        "/login?next=%2Frelatorios%2Fassinaturas%3Fcidade%3DCidade%2BBeta",
+      );
+    });
+
+    test("The old address goes to the tab, with its filters", async () => {
+      const response = await fetch(
+        `${orchestrator.origin}/assinaturas?cidade=Cidade+Beta`,
+        {
+          redirect: "manual",
+        },
+      );
+
+      expect(response.status).toBe(307);
+      expect(response.headers.get("location")).toBe(
+        "/relatorios/assinaturas?cidade=Cidade%20Beta",
       );
     });
   });
@@ -51,9 +65,12 @@ describe("GET /assinaturas", () => {
         values: [user.id],
       });
 
-      const response = await fetch(`${orchestrator.origin}/assinaturas`, {
-        headers: { cookie },
-      });
+      const response = await fetch(
+        `${orchestrator.origin}/relatorios/assinaturas`,
+        {
+          headers: { cookie },
+        },
+      );
       expect(response.status).toBe(200);
 
       const html = await response.text();
@@ -67,7 +84,7 @@ describe("GET /assinaturas", () => {
 
   describe("Default user", () => {
     test("With no finished reading", async () => {
-      const html = await getPage("/assinaturas");
+      const html = await getPage("/relatorios/assinaturas");
 
       expect(html).toContain("Nenhuma leitura concluída ainda.");
       expect(html).not.toContain("Baixar PDF");
@@ -88,7 +105,7 @@ describe("GET /assinaturas", () => {
         ],
       ]);
 
-      const html = await getPage("/assinaturas");
+      const html = await getPage("/relatorios/assinaturas");
 
       expect(html).toContain(
         "As assinaturas dos aprovados ainda não foram verificadas.",
@@ -229,8 +246,16 @@ describe("GET /assinaturas", () => {
       });
 
       test("Says how many approved contracts lack a signature, and what they lack", async () => {
-        const html = await getPage("/assinaturas");
+        const html = await getPage("/relatorios/assinaturas");
         const text = textOf(html);
+
+        // The tabs of the reports, this one open; on paper the title is the report's own
+        expect(html).toMatch(
+          /<a (?=[^>]*aria-current="page")[^>]*href="\/relatorios\/assinaturas">Aprovados sem assinatura</,
+        );
+        expect(text).toContain(
+          "Relatórios Aprovados sem assinatura Resumo Pendências por corretor Aprovados sem assinatura",
+        );
 
         // 18:00 UTC is 15:00 in Brasília
         expect(text).toContain(
@@ -246,8 +271,14 @@ describe("GET /assinaturas", () => {
         );
         // Only the contracts saved before the broker counted as signed after the buyer have this one
         expect(text).not.toContain("o comprador já assinou");
+        // Signed by the broker and the buyer, waiting only for the company: not a pendência, and out of
+        // the brokers' lists
         expect(text).toContain(
           "Assinados 2 1 só falta a empresa · 1 finalizado",
+        );
+        expect(text).not.toContain("QD 1 LT 3");
+        expect(text).toContain(
+          "Entram os contratos em Aprovado. Falta assinatura quando o contrato não foi enviado para assinatura ou quando o corretor ou o comprador não assinou.",
         );
         expect(text).toContain(
           "Mais 2 aprovados sem verificação: ainda não lidos, ou o sistema de origem recusou a consulta.",
@@ -260,7 +291,7 @@ describe("GET /assinaturas", () => {
       });
 
       test("Lists the brokers with the most contracts lacking a signature first", async () => {
-        const text = textOf(await getPage("/assinaturas"));
+        const text = textOf(await getPage("/relatorios/assinaturas"));
 
         // Lacking, then each state, then the broker's approved contracts
         expect(text).toContain("Ana Corretora 2 1 1 4");
@@ -301,7 +332,9 @@ describe("GET /assinaturas", () => {
       });
 
       test("Keeps the contracts of one city", async () => {
-        const html = await getPage("/assinaturas?cidade=Cidade+Beta");
+        const html = await getPage(
+          "/relatorios/assinaturas?cidade=Cidade+Beta",
+        );
         const text = textOf(html);
 
         expect(text).toContain(
@@ -328,9 +361,12 @@ describe("GET /assinaturas", () => {
         cities: ["20"],
       });
 
-      const response = await fetch(`${orchestrator.origin}/assinaturas`, {
-        headers: { cookie },
-      });
+      const response = await fetch(
+        `${orchestrator.origin}/relatorios/assinaturas`,
+        {
+          headers: { cookie },
+        },
+      );
       expect(response.status).toBe(200);
 
       const text = textOf(await response.text());
@@ -346,9 +382,12 @@ describe("GET /assinaturas", () => {
         cities: [],
       });
 
-      const response = await fetch(`${orchestrator.origin}/assinaturas`, {
-        headers: { cookie },
-      });
+      const response = await fetch(
+        `${orchestrator.origin}/relatorios/assinaturas`,
+        {
+          headers: { cookie },
+        },
+      );
       const html = await response.text();
 
       expect(html).toContain(

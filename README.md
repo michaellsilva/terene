@@ -49,7 +49,7 @@ npm run users:grant -- <usuario> --revoke                      # tira as de admi
 | `update:user:others`                 | Mudar a conta de outra pessoa, como a senha de quem esqueceu (`PATCH /api/v1/users/<usuario>`) |
 | `read:user:others`                   | Abrir a tela de usuários e listar as contas, com o email (`GET /api/v1/users`)                 |
 | `update:user:permissions`            | Mudar as cidades e o "Pode buscar" de uma conta (`PATCH /api/v1/users/<usuario>/permissions`)  |
-| `read:audit`, `create:audit_run`     | Abrir a auditoria dos cadastros e o parecer do bot, e pedir uma rodada da auditoria            |
+| `read:audit`, `create:audit_run`     | Abrir a página do bot de conferência e pedir uma rodada da auditoria                           |
 
 Mudar contratos no sistema de origem (`create:contract_action`, veja "Aprovar e mandar para assinatura") não vem com as de administrador: é dado a uma conta de cada vez, pelo nome, com `npm run users:grant -- <usuario> --feature create:contract_action`, e tirado com o mesmo comando e `--revoke`.
 
@@ -166,14 +166,14 @@ A consulta fica no perfil, em `chatHistory`, com os campos da solicitação em `
 
 ## Relatórios
 
-A página inicial tem os links das três telas de relatório. As três usam a última leitura, só das cidades que a conta vê, e têm os filtros de cidade e empreendimento. Cada cidade começa no dia do seu lançamento (`SOURCE_LAUNCH_DATES`): os contratos enviados antes ficam de fora.
+A página inicial tem o link dos relatórios (`/relatorios`), uma página com três abas, uma para cada relatório. As três usam a última leitura, só das cidades que a conta vê, e têm os filtros de cidade e empreendimento. Cada cidade começa no dia do seu lançamento (`SOURCE_LAUNCH_DATES`): os contratos enviados antes ficam de fora. A cidade e o empreendimento escolhidos passam de uma aba para a outra. No PDF, as abas ficam de fora e o título é o do relatório. Os endereços antigos (`/relatorio`, `/pendencias` e `/assinaturas`) levam à aba.
 
-- **Relatório** (`/relatorio`): os contratos por status, os envios dos últimos dias, e as tabelas por atendente e por corretor, com uma coluna para cada status. O filtro "Envio" (`?envio=2026-12-01`) deixa só os contratos enviados naquele dia (dia de Brasília).
-- **Pendências por corretor** (`/pendencias`): os contratos em Com pendência e Aprovado com pendência, divididos pelo que o chat diz que falta.
+- **Resumo** (`/relatorios`): os contratos por status, os envios dos últimos dias, e as tabelas por atendente e por corretor, com uma coluna para cada status. O filtro "Envio" (`?envio=2026-12-01`) deixa só os contratos enviados naquele dia (dia de Brasília).
+- **Pendências por corretor** (`/relatorios/pendencias`): os contratos em Com pendência e Aprovado com pendência, divididos pelo que o chat diz que falta.
   - Os grupos são cadastro ou documento, só assinatura e nada em aberto no chat; se o chat ainda não foi lido, o contrato aparece como "Chat não lido".
   - A lista mostra cada corretor, do que tem mais contratos para o que tem menos, com a pendência mais antiga. Clicar no corretor mostra os contratos dele.
   - "Aberta há" conta os dias desde o pedido mais antigo ainda aberto no chat; os da conferência automática contam da última mensagem dela.
-- **Aprovados sem assinatura** (`/assinaturas`): os contratos em Aprovado que ainda esperam a assinatura do corretor ou do comprador, pela última verificação de assinaturas.
+- **Aprovados sem assinatura** (`/relatorios/assinaturas`): os contratos em Aprovado que ainda esperam a assinatura do corretor ou do comprador, pela última verificação de assinaturas. Só conta como pendência o contrato não enviado para assinatura ou em que o corretor ou o comprador não assinou; o que espera só a empresa já está assinado pelos dois.
   - Os cards dizem quantos faltam: o comprador (o corretor já assinou), os dois, ou o pedido de assinatura que nem foi enviado. Ao lado, os já assinados pelos dois, que esperam só a empresa ou estão finalizados.
   - A lista mostra cada corretor, do que tem mais contratos sem assinatura para o que tem menos, com quantos aprovados ele tem. Clicar no corretor mostra os contratos dele.
   - Os aprovados que a verificação ainda não leu, ou cujo pedido o sistema de origem recusou, ficam contados à parte.
@@ -186,9 +186,9 @@ Cada tela tem dois botões:
 
 ## Auditoria dos cadastros
 
-A página inicial tem, para administradores, o link da auditoria (`/auditoria`): o Terene lê o cadastro do cliente de cada contrato e diz o que falta nele. Ela serve primeiro para olhar os contratos já aprovados; o grupo "Em andamento" mostra os que ainda estão a caminho.
+A página inicial tem, para administradores, o link do bot de conferência (`/bot`), que tem três abas: "Conferir", "Parecer" e "Auditoria dos aprovados" (`/bot/auditoria`). O Terene lê o cadastro do cliente de cada contrato e diz o que falta nele. A aba da auditoria mostra só os aprovados: é o controle de qualidade da conferência, porque um achado num aprovado é algo que passou. Os achados dos contratos em andamento aparecem no parecer de cada um, na aba "Parecer".
 
-"Auditar cadastros" põe uma rodada na fila. Para cada contrato da última leitura, um de cada vez e com a pausa de `SOURCE_PAUSE_MS`, o worker:
+"Auditar cadastros" põe na fila uma rodada dos aprovados; a rodada da madrugada audita também os em andamento. Para cada contrato da última leitura, um de cada vez e com a pausa de `SOURCE_PAUSE_MS`, o worker:
 
 1. Procura a pessoa pelo nome do cliente, exatamente como está no contrato, entre os clientes do vendedor do contrato; se não achar, entre os de todos. O contrato não traz o código do cliente. Sem ninguém com o nome ou com duas pessoas com o mesmo nome, o resultado é "Não deu para dizer", com o motivo.
 2. Lê o cadastro e a lista de anexos da pessoa e, quando ela é casada ou tem união estável, os do cônjuge vinculado. Quando o cliente é uma empresa, lê os do representante legal vinculado.
@@ -276,7 +276,7 @@ A tela mostra os contratos por resultado (com achados, sem achados, não deu par
 
 ## Parecer do bot
 
-A página inicial tem, para administradores, o link do parecer (`/parecer`): o que o bot de conferência diz de cada contrato que ainda não foi aprovado, olhando o que um conferente olha. Ele junta o que o Terene já guarda, sem ler nada de novo do sistema de origem: os achados da auditoria do cadastro, o que o chat diz que está aberto e as assinaturas. O bot só diz: não aprova contrato e não escreve no sistema de origem.
+A aba "Parecer" da página do bot (`/bot/parecer`) mostra o que o bot de conferência diz de cada contrato que ainda não foi aprovado, olhando o que um conferente olha. Ele junta o que o Terene já guarda, sem ler nada de novo do sistema de origem: os achados da auditoria do cadastro, o que o chat diz que está aberto e as assinaturas. O bot só diz: não aprova contrato e não escreve no sistema de origem.
 
 | Parecer             | Quando                                                                                                                    |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------- |
@@ -303,12 +303,12 @@ A rota é `GET /api/v1/reviews` (`city`, `development` e `verdict`).
 
 ### Bot de conferência
 
-A página `/bot`, também só de administradores (link na página inicial), manda contratos para o bot conferir agora, em vez de esperar a rodada das 3h:
+A aba "Conferir" da página do bot (`/bot`) manda contratos para o bot conferir agora, em vez de esperar a rodada das 3h:
 
 - **Escolher contratos**: os em andamento da última leitura, com os filtros de cidade, empreendimento, status e último parecer, a busca da lista e uma caixa em cada linha. "Conferir agora" manda os marcados, até 50 de cada vez.
 - **Fila do bot**: os que esperam, o que está sendo conferido e os conferidos nos últimos 7 dias, cada um com o parecer e os motivos. A fila se atualiza sozinha enquanto houver contrato esperando.
 - **Concordo / Discordo**: o que a pessoa acha do parecer, com uma nota opcional de até 300 caracteres sobre o que o bot errou. Uma resposta por pessoa para cada parecer, que ela pode trocar. Não muda nada no contrato nem no sistema de origem: fica guardado ao lado do parecer (`review_feedback`), para medir o bot.
-- **Números**: quantos esperam, quantos o bot conferiu hoje (a pedido e nas rodadas da auditoria), o horário da rodada da madrugada e o modelo com visão do mês, com o custo (`models/vision-cost.js`, que tem o preço de cada modelo; um modelo nesta máquina não custa nada).
+- **Números**: em cima das três abas, quantos esperam, quantos o bot conferiu hoje (a pedido e nas rodadas da auditoria), o horário da rodada da madrugada e o modelo com visão do mês, com o custo (`models/vision-cost.js`, que tem o preço de cada modelo; um modelo nesta máquina não custa nada).
 
 O worker confere um contrato de cada vez (`models/bot-review.js`), com um só login no sistema de origem para a fila toda: lê o contrato de novo (a linha da lista, o chat e as assinaturas, qualquer que seja o status, como a rodada da madrugada), audita o cadastro do cliente (com os anexos e o modelo com visão, se estiver ligado) e guarda o parecer. Um contrato aprovado enquanto esperava não ganha parecer. A fila guarda no máximo 100 contratos, e um contrato não entra duas vezes enquanto espera. Se o worker parar no meio, o que estava sendo conferido fica como falha e o resto continua quando ele voltar. Se o login do robô for recusado, ou se 5 contratos seguidos não puderem ser conferidos, a fila para e os que esperavam terminam com o motivo: o bot não insiste com o sistema de origem.
 

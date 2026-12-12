@@ -1,5 +1,4 @@
 import Head from "next/head";
-import Link from "next/link";
 import AccountBar from "#components/account-bar.js";
 import BrokerSheets, {
   PrintBrokerButton,
@@ -24,6 +23,7 @@ import {
   imageHrefFor,
   Legend,
   PlaceFilters,
+  ReportTabs,
   StackedBar,
 } from "#components/report-parts.js";
 import controller from "#infra/controller.js";
@@ -31,10 +31,11 @@ import { ServiceError } from "#infra/errors.js";
 import authorization from "#models/authorization.js";
 import pendencyKind from "#models/pendency-kind.js";
 import report from "#models/report.js";
-import layout from "../styles/layout.module.css";
-import styles from "../styles/report.module.css";
+import layout from "../../styles/layout.module.css";
+import styles from "../../styles/report.module.css";
 
-// The contracts with a pendência per broker: what each one waits for (a fix in the registration or a
+// The "Pendências por corretor" tab of the reports (ReportTabs, components/report-parts.js): the
+// contracts with a pendência per broker: what each one waits for (a fix in the registration or a
 // document, or only signatures) and how long it is open, so the team knows whom to chase first. Each
 // broker opens to their contracts. It prints as an A4 PDF, the overview first and then each broker's
 // contracts on a sheet of their own, so a supervisor prints one sheet per broker; "Baixar PDF do
@@ -69,7 +70,7 @@ async function loadProps({ query }, user) {
 
 export default function Pendencies({ user, forbidden, ...props }) {
   if (forbidden) {
-    return <ForbiddenPage user={user} title="Pendências por corretor" />;
+    return <ForbiddenPage user={user} title="Relatórios" />;
   }
 
   return <PendenciesContent user={user} {...props} />;
@@ -90,25 +91,21 @@ function PendenciesContent({ user, pendencies, databaseError }) {
       </Head>
       <main className={`${layout.page} ${layout.wide} ${className}`}>
         <AccountBar user={user} />
-        <header className={layout.header}>
-          <div>
-            <p className={layout.back}>
-              <Link href="/">Conferência de contratos</Link>
-            </p>
-            <h1 className={layout.title}>Pendências por corretor</h1>
-            {pendencies && !seesNoCity && (
-              <p className={layout.position}>{describe(pendencies)}</p>
-            )}
-          </div>
-          {hasData && (
-            <ExportButtons
-              imageHref={imageHrefFor("pendencies", {
-                city: pendencies.city,
-                development: pendencies.development,
-              })}
-            />
-          )}
-        </header>
+        <ReportTabs
+          current="pendencies"
+          place={pendencies}
+          line={pendencies && !seesNoCity ? describe(pendencies) : null}
+          action={
+            hasData && (
+              <ExportButtons
+                imageHref={imageHrefFor("pendencies", {
+                  city: pendencies.city,
+                  development: pendencies.development,
+                })}
+              />
+            )
+          }
+        />
 
         {databaseError && (
           <Notice tone="critical">
@@ -370,7 +367,7 @@ function hrefFor({ city = null, development = null }) {
     ),
   ).toString();
 
-  return query ? `/pendencias?${query}` : "/pendencias";
+  return query ? `/relatorios/pendencias?${query}` : "/relatorios/pendencias";
 }
 
 function single(value) {

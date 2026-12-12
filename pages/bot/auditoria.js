@@ -1,8 +1,8 @@
 import Head from "next/head";
-import Link from "next/link";
 import { useRouter } from "next/router";
 import { useEffect, useState } from "react";
 import AccountBar from "#components/account-bar.js";
+import BotHeader from "#components/bot-tabs.js";
 import ChipRow from "#components/chip-row.js";
 import ForbiddenPage from "#components/forbidden-page.js";
 import {
@@ -19,19 +19,21 @@ import { ServiceError, ValidationError } from "#infra/errors.js";
 import auditRules from "#models/audit-rules.js";
 import audit from "#models/audit.js";
 import authorization from "#models/authorization.js";
-import contractStatus from "#models/contract-status.js";
-import contracts from "../styles/contracts.module.css";
-import layout from "../styles/layout.module.css";
-import styles from "../styles/report.module.css";
+import botReview from "#models/bot-review.js";
+import contracts from "../../styles/contracts.module.css";
+import layout from "../../styles/layout.module.css";
+import styles from "../../styles/report.module.css";
 
 const POLL_INTERVAL_MS = 2_000;
 // The run saves each contract as it goes, so the page fills in
 const REFRESH_INTERVAL_MS = 10_000;
 const QUEUE_HINT_MS = 15_000;
 
-// What the audit found in the registration of each contract's client: a required field in blank, the
-// second address, the reference contacts, a document not attached. The approved contracts first, where
-// a finding means the review let something through, by finding and by attendant.
+// The "Auditoria dos aprovados" tab of the review bot's page (components/bot-tabs.js), the quality
+// control of the review: what the audit found in the registration of the client of each approved
+// contract (a required field in blank, the second address, the reference contacts, a document not
+// attached), where a finding means the review let something through, by finding and by attendant. The
+// findings of the contracts on their way are in the bot's opinion of each, in the "Parecer" tab.
 export const getServerSideProps = controller.guardPage(
   "read:audit",
   loadProps,
@@ -40,18 +42,27 @@ export const getServerSideProps = controller.guardPage(
 
 async function loadProps({ query }, user) {
   try {
-    const list = await audit.listLatest({
+    const place = {
       user,
       city: single(query.cidade),
       development: single(query.empreendimento),
-      scope: single(query.grupo),
+    };
+    const audits = audit.listLatest({
+      ...place,
+      scope: auditRules.defaultScope,
       verdict: single(query.resultado),
     });
-    return { props: { list, databaseError: null } };
+    const [list, overview] = await Promise.all([
+      audits,
+      botReview.overview({ ...place, audits }),
+    ]);
+    return { props: { list, overview, databaseError: null } };
   } catch (error) {
     // A filter that does not exist goes back to the page without filters
     if (error instanceof ValidationError) {
-      return { redirect: { destination: "/auditoria", permanent: false } };
+      return {
+        redirect: { destination: "/bot/auditoria", permanent: false },
+      };
     }
 
     if (!(error instanceof ServiceError)) {
@@ -69,13 +80,13 @@ async function loadProps({ query }, user) {
 
 export default function Audit({ user, forbidden, ...props }) {
   if (forbidden) {
-    return <ForbiddenPage user={user} title="Auditoria dos cadastros" />;
+    return <ForbiddenPage user={user} title="Bot de conferência" />;
   }
 
   return <AuditContent user={user} {...props} />;
 }
 
-function AuditContent({ user, list, databaseError }) {
+function AuditContent({ user, list, overview = null, databaseError }) {
   const router = useRouter();
   const [activeRun, setActiveRun] = useState(() =>
     isRunning(list?.latestRun) ? list.latestRun : null,
@@ -151,7 +162,7 @@ function AuditContent({ user, list, databaseError }) {
     setRequestError(null);
 
     try {
-      // The run audits the group on the screen: the approved ones or the ones on their way
+      // The run audits the group of this tab, the approved ones
       const response = await fetch("/api/v1/audit-runs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -180,31 +191,30 @@ function AuditContent({ user, list, databaseError }) {
   return (
     <>
       <Head>
-        <title>Terene · Auditoria dos cadastros</title>
+        <title>Terene · Auditoria dos aprovados</title>
       </Head>
       <main className={`${layout.page} ${layout.wide}`}>
         <AccountBar user={user} />
-        <header className={layout.header}>
-          <div>
-            <p className={layout.back}>
-              <Link href="/">Conferência de contratos</Link>
-            </p>
-            <h1 className={layout.title}>Auditoria dos cadastros</h1>
-            {list && !seesNoCity && (
-              <p className={layout.position}>{describe(list)}</p>
-            )}
-          </div>
-          {canRun && list?.latestReading && !seesNoCity && (
-            <button
-              type="button"
-              className={layout.secondaryButton}
-              onClick={startRun}
-              disabled={requesting || running}
-            >
-              {running ? "Auditando…" : "Auditar cadastros"}
-            </button>
-          )}
-        </header>
+        <BotHeader
+          current="audit"
+          overview={list?.latestReading && !seesNoCity ? overview : null}
+          place={list}
+          line={list?.latestReading && !seesNoCity ? describe(list) : null}
+          action={
+            canRun &&
+            list?.latestReading &&
+            !seesNoCity && (
+              <button
+                type="button"
+                className={layout.secondaryButton}
+                onClick={startRun}
+                disabled={requesting || running}
+              >
+                {running ? "Auditando…" : "Auditar cadastros"}
+              </button>
+            )
+          }
+        />
 
         {databaseError && (
           <Notice tone="critical">
@@ -277,30 +287,13 @@ function RunProgress({ run, queueHint }) {
   );
 }
 
-// City, development, group and verdict: each choice is a link, so a filtered page can be shared
+// City, development and verdict: each choice is a link, so a filtered page can be shared
 function Filters({ list }) {
   return (
     <div className={styles.filters}>
       <PlaceFilters
         data={list}
-        hrefFor={(place) =>
-          hrefFor({ ...place, scope: list.scope, verdict: list.verdict })
-        }
-      />
-      <ChipRow
-        label="Grupo"
-        items={auditRules.scopes.map((scope) => ({
-          key: scope.id,
-          label: scope.label,
-          count: list.scope_counts[scope.id],
-          href: hrefFor({
-            city: list.city,
-            development: list.development,
-            scope: scope.id,
-            verdict: list.verdict,
-          }),
-          current: list.scope === scope.id,
-        }))}
+        hrefFor={(place) => hrefFor({ ...place, verdict: list.verdict })}
       />
       <ChipRow
         label="Resultado"
@@ -317,7 +310,6 @@ function Filters({ list }) {
           href: hrefFor({
             city: list.city,
             development: list.development,
-            scope: list.scope,
             verdict: verdict.key,
           }),
           current: list.verdict === verdict.key,
@@ -465,7 +457,6 @@ function Agreement({ list }) {
 function ContractTable({ list }) {
   const showCity = list.city === null && list.cities.length > 1;
   const showDevelopment = list.development === null;
-  const showStatus = list.scope !== auditRules.defaultScope;
   const verdict =
     list.verdict === auditRules.allVerdicts
       ? null
@@ -499,7 +490,6 @@ function ContractTable({ list }) {
                 </th>
                 <th scope="col">Corretor</th>
                 <th scope="col">Atendente</th>
-                {showStatus && <th scope="col">Status</th>}
                 <th scope="col">Auditoria</th>
               </tr>
             </thead>
@@ -516,9 +506,6 @@ function ContractTable({ list }) {
                   </td>
                   <td>{item.broker ?? "–"}</td>
                   <td>{item.reviewer ?? "–"}</td>
-                  {showStatus && (
-                    <td>{contractStatus.find(item.status).label}</td>
-                  )}
                   <td>
                     <AuditCell item={item} />
                   </td>
@@ -583,22 +570,16 @@ function describe(list) {
   ].join(" · ");
 }
 
-function hrefFor({
-  city = null,
-  development = null,
-  scope = null,
-  verdict = null,
-}) {
+function hrefFor({ city = null, development = null, verdict = null }) {
   const query = new URLSearchParams(
     Object.entries({
       cidade: city,
       empreendimento: development,
-      grupo: scope === auditRules.defaultScope ? null : scope,
       resultado: verdict === auditRules.defaultVerdict ? null : verdict,
     }).filter(([, value]) => value),
   ).toString();
 
-  return query ? `/auditoria?${query}` : "/auditoria";
+  return query ? `/bot/auditoria?${query}` : "/bot/auditoria";
 }
 
 function isRunning(run) {

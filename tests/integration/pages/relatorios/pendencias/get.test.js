@@ -44,17 +44,31 @@ function request(at) {
   };
 }
 
-describe("GET /pendencias", () => {
+describe("GET /relatorios/pendencias", () => {
   describe("Anonymous user", () => {
     test("Goes to the login, and back here after it", async () => {
       const response = await fetch(
-        `${orchestrator.origin}/pendencias?cidade=Cidade+Beta`,
+        `${orchestrator.origin}/relatorios/pendencias?cidade=Cidade+Beta`,
         { redirect: "manual" },
       );
 
       expect(response.status).toBe(307);
       expect(response.headers.get("location")).toBe(
-        "/login?next=%2Fpendencias%3Fcidade%3DCidade%2BBeta",
+        "/login?next=%2Frelatorios%2Fpendencias%3Fcidade%3DCidade%2BBeta",
+      );
+    });
+
+    test("The old address goes to the tab, with its filters", async () => {
+      const response = await fetch(
+        `${orchestrator.origin}/pendencias?cidade=Cidade+Beta`,
+        {
+          redirect: "manual",
+        },
+      );
+
+      expect(response.status).toBe(307);
+      expect(response.headers.get("location")).toBe(
+        "/relatorios/pendencias?cidade=Cidade%20Beta",
       );
     });
   });
@@ -67,9 +81,12 @@ describe("GET /pendencias", () => {
         values: [user.id],
       });
 
-      const response = await fetch(`${orchestrator.origin}/pendencias`, {
-        headers: { cookie },
-      });
+      const response = await fetch(
+        `${orchestrator.origin}/relatorios/pendencias`,
+        {
+          headers: { cookie },
+        },
+      );
       expect(response.status).toBe(200);
 
       const html = await response.text();
@@ -83,7 +100,7 @@ describe("GET /pendencias", () => {
 
   describe("Default user", () => {
     test("With no finished reading", async () => {
-      const html = await getPage("/pendencias");
+      const html = await getPage("/relatorios/pendencias");
 
       expect(html).toContain("Nenhuma leitura concluída ainda.");
       expect(html).not.toContain("Baixar PDF");
@@ -187,8 +204,16 @@ describe("GET /pendencias", () => {
       });
 
       test("Says what the contracts wait for, per broker, from the one with the most", async () => {
-        const html = await getPage("/pendencias");
+        const html = await getPage("/relatorios/pendencias");
         const text = textOf(html);
+
+        // The tabs of the reports, this one open; on paper the title is the report's own
+        expect(html).toMatch(
+          /<a (?=[^>]*aria-current="page")[^>]*href="\/relatorios\/pendencias">Pendências por corretor</,
+        );
+        expect(text).toContain(
+          "Relatórios Pendências por corretor Resumo Pendências por corretor Aprovados sem assinatura",
+        );
 
         // 18:00 UTC is 15:00 in Brasília, and the approved contract stays out
         expect(text).toContain(
@@ -229,7 +254,7 @@ describe("GET /pendencias", () => {
       });
 
       test("Opens each broker to their contracts, from the one open the longest", async () => {
-        const text = textOf(await getPage("/pendencias"));
+        const text = textOf(await getPage("/relatorios/pendencias"));
 
         // Days as Brasília counts them, since the oldest request still open in the chat
         expect(text).toContain(
@@ -266,7 +291,7 @@ describe("GET /pendencias", () => {
       });
 
       test("Keeps the contracts of one city", async () => {
-        const html = await getPage("/pendencias?cidade=Cidade+Beta");
+        const html = await getPage("/relatorios/pendencias?cidade=Cidade+Beta");
         const text = textOf(html);
 
         expect(text).toContain(
@@ -294,9 +319,12 @@ describe("GET /pendencias", () => {
         cities: ["20"],
       });
 
-      const response = await fetch(`${orchestrator.origin}/pendencias`, {
-        headers: { cookie },
-      });
+      const response = await fetch(
+        `${orchestrator.origin}/relatorios/pendencias`,
+        {
+          headers: { cookie },
+        },
+      );
       expect(response.status).toBe(200);
 
       const text = textOf(await response.text());
@@ -312,9 +340,12 @@ describe("GET /pendencias", () => {
         cities: [],
       });
 
-      const response = await fetch(`${orchestrator.origin}/pendencias`, {
-        headers: { cookie },
-      });
+      const response = await fetch(
+        `${orchestrator.origin}/relatorios/pendencias`,
+        {
+          headers: { cookie },
+        },
+      );
       const html = await response.text();
 
       expect(html).toContain(
@@ -365,7 +396,7 @@ describe("GET /pendencias", () => {
     });
 
     test("Leaves out the contracts sent before the launch", async () => {
-      const text = textOf(await getPage("/pendencias"));
+      const text = textOf(await getPage("/relatorios/pendencias"));
 
       expect(text).toContain(
         "Todas as cidades · 1 contrato de 1 corretor · posição de 06/12 às 15h00",
@@ -408,7 +439,7 @@ describe("GET /pendencias", () => {
     });
 
     test("Lists on the sheet the items the screen opens with a click", async () => {
-      const text = textOf(await getPage("/pendencias"));
+      const text = textOf(await getPage("/relatorios/pendencias"));
       const items =
         "Falta: comprovante de endereço; comprovante de renda; certidão de casamento; ficha cadastral";
 

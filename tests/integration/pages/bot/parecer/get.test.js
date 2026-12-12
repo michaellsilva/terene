@@ -36,9 +36,21 @@ function textOf(html) {
     .replace(/\s+/g, " ");
 }
 
-describe("GET /parecer", () => {
+describe("GET /bot/parecer", () => {
   describe("Anonymous user", () => {
     test("Goes to the login, and back here after it", async () => {
+      const response = await fetch(
+        `${orchestrator.origin}/bot/parecer?parecer=pendency`,
+        { redirect: "manual" },
+      );
+
+      expect(response.status).toBe(307);
+      expect(response.headers.get("location")).toBe(
+        "/login?next=%2Fbot%2Fparecer%3Fparecer%3Dpendency",
+      );
+    });
+
+    test("The old address goes to the tab, with its filters", async () => {
       const response = await fetch(
         `${orchestrator.origin}/parecer?parecer=pendency`,
         { redirect: "manual" },
@@ -46,14 +58,17 @@ describe("GET /parecer", () => {
 
       expect(response.status).toBe(307);
       expect(response.headers.get("location")).toBe(
-        "/login?next=%2Fparecer%3Fparecer%3Dpendency",
+        "/bot/parecer?parecer=pendency",
       );
     });
   });
 
   describe("User who may search but is not an administrator", () => {
     test("Sees that the account may not open the screen", async () => {
-      const html = await getPage("/parecer", await orchestrator.asOperator());
+      const html = await getPage(
+        "/bot/parecer",
+        await orchestrator.asOperator(),
+      );
 
       expect(html).toContain(
         "Sua conta não tem permissão para ver esta tela. Peça a um administrador.",
@@ -64,9 +79,10 @@ describe("GET /parecer", () => {
 
   describe("Administrator", () => {
     test("With no finished reading", async () => {
-      const text = textOf(await getPage("/parecer"));
+      const text = textOf(await getPage("/bot/parecer"));
 
-      expect(text).toContain("Parecer do bot");
+      expect(text).toContain("Bot de conferência");
+      expect(text).toContain("Conferir Parecer Auditoria dos aprovados");
       expect(text).toContain("Nenhuma leitura concluída ainda.");
       expect(text).not.toContain("Pode aprovar");
     });
@@ -205,9 +221,16 @@ describe("GET /parecer", () => {
       });
 
       test("Shows the contracts that can be approved and the count of each opinion", async () => {
-        const html = await getPage("/parecer");
+        const html = await getPage("/bot/parecer");
         const text = textOf(html);
 
+        // The tabs of the bot's page, this one open
+        expect(text).toContain(
+          "Conferir 0 na fila Parecer 1 pode aprovar Auditoria dos aprovados 0 com achados",
+        );
+        expect(html).toMatch(
+          /<a (?=[^>]*aria-current="page")[^>]*href="\/bot\/parecer">Parecer</,
+        );
         expect(text).toContain(
           "Todas as cidades · 1 de 6 em andamento pode ser aprovado · leitura de 04/12 às 15h00",
         );
@@ -231,7 +254,7 @@ describe("GET /parecer", () => {
       });
 
       test("Shows the reasons of each opinion", async () => {
-        const text = textOf(await getPage("/parecer?parecer=all"));
+        const text = textOf(await getPage("/bot/parecer?parecer=all"));
 
         expect(text).toContain(
           "QD 01 LT 01 Corretor Um Atendente Ana Com pendência Só falta assinatura Assinatura: falta o comprador",
@@ -265,7 +288,7 @@ describe("GET /parecer", () => {
           },
         ]);
 
-        const text = textOf(await getPage("/parecer"));
+        const text = textOf(await getPage("/bot/parecer"));
 
         expect(text).toContain(
           "Parecer e conferentes Parecer do bot Aprovados depois Com pendência depois Pode aprovar 1 0 Só falta assinatura 0 1 Conferir de novo 0 0 Tem pendência 0 – Não sei 0 0",
@@ -274,19 +297,23 @@ describe("GET /parecer", () => {
 
       test("Goes back to the page without filters when a filter does not exist", async () => {
         const response = await fetch(
-          `${orchestrator.origin}/parecer?parecer=talvez`,
+          `${orchestrator.origin}/bot/parecer?parecer=talvez`,
           await orchestrator.asAdministrator({ redirect: "manual" }),
         );
 
         expect(response.status).toBe(307);
-        expect(response.headers.get("location")).toBe("/parecer");
+        expect(response.headers.get("location")).toBe("/bot/parecer");
       });
 
-      test("Is linked from the home page, for administrators only", async () => {
-        expect(await getPage("/")).toContain('href="/parecer"');
-        expect(
-          await getPage("/", await orchestrator.asOperator()),
-        ).not.toContain('href="/parecer"');
+      test("Keeps the development chosen in the links of the other tabs", async () => {
+        const html = await getPage(
+          "/bot/parecer?empreendimento=Residencial+Alfa",
+        );
+
+        expect(html).toContain('href="/bot?empreendimento=Residencial+Alfa"');
+        expect(html).toContain(
+          'href="/bot/auditoria?empreendimento=Residencial+Alfa"',
+        );
       });
     });
   });
@@ -298,7 +325,7 @@ describe("GET /parecer", () => {
         cities: [],
       });
 
-      const html = await getPage("/parecer", { headers: { cookie } });
+      const html = await getPage("/bot/parecer", { headers: { cookie } });
 
       expect(html).toContain("Sua conta ainda não vê nenhuma cidade.");
       expect(html).not.toContain("Residencial Alfa");
