@@ -87,3 +87,37 @@ export function listNames(names) {
     ? names[0]
     : `${names.slice(0, -1).join(", ")} e ${names.at(-1)}`;
 }
+
+// Connectors kept in lower case when a name written in capitals turns into "Nome Sobrenome"
+const NAME_PARTICLES = new Set(["da", "das", "de", "do", "dos", "e"]);
+
+// A person's name as the reports show it: "ANA MARIA DA SILVA" turns into "Ana Maria da Silva", roman
+// numerals stay ("JOSE SILVA II"), and a name already in mixed case stays as it was written
+export function formatName(name) {
+  if (!name) {
+    return name;
+  }
+
+  const clean = name.trim().replace(/\s+/g, " ");
+
+  if (clean !== clean.toLocaleUpperCase("pt-BR")) {
+    return clean;
+  }
+
+  return clean
+    .split(" ")
+    .map((word, index) => {
+      const lower = word.toLocaleLowerCase("pt-BR");
+
+      if (index > 0 && NAME_PARTICLES.has(lower)) {
+        return lower;
+      }
+
+      if (index > 0 && /^[IVX]{1,4}$/.test(word)) {
+        return word;
+      }
+
+      return lower.charAt(0).toLocaleUpperCase("pt-BR") + lower.slice(1);
+    })
+    .join(" ");
+}

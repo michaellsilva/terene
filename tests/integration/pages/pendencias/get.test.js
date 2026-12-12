@@ -174,7 +174,8 @@ describe("GET /pendencias", () => {
               7,
               "Jardim Delta",
               "QD 9 LT 9",
-              "Dani Corretora",
+              // As the source system writes many names
+              "DANI CORRETORA",
               "Lia Atendente",
               "pending",
               null,
@@ -232,16 +233,16 @@ describe("GET /pendencias", () => {
 
         // Days as Brasília counts them, since the oldest request still open in the chat
         expect(text).toContain(
-          "1 Residencial Alfa QD 01 LT 01 Com pend. Lia Atendente 4 dias",
+          "1 Residencial Alfa QD 01 LT 01 Lia Atendente 4 dias",
         );
         expect(text).toContain(
-          "2 Residencial Alfa QD 01 LT 02 Aprov. c/ pend. Lia Atendente hoje",
+          "2 Residencial Alfa QD 01 LT 02 Lia Atendente hoje",
         );
         expect(text).toContain(
-          "3 Residencial Alfa QD 01 LT 03 Com pend. Bia Atendente –",
+          "3 Residencial Alfa QD 01 LT 03 Bia Atendente –",
         );
         expect(text).toContain(
-          "5 Residencial Alfa QD 02 LT 02 Com pend. Bia Atendente 1 dia",
+          "5 Residencial Alfa QD 02 LT 02 Bia Atendente 1 dia",
         );
         expect(text.indexOf("1 Residencial Alfa QD 01 LT 01")).toBeLessThan(
           text.indexOf("2 Residencial Alfa QD 01 LT 02"),
@@ -250,12 +251,17 @@ describe("GET /pendencias", () => {
           text.indexOf("3 Residencial Alfa QD 01 LT 03"),
         );
 
-        // The PDF has each broker on a sheet of their own, which says what report it comes from
+        // No status column: Com pendência and Aprovado com pendência are chased the same way
+        expect(text).not.toContain("Com pend.");
+        expect(text).not.toContain("Aprov. c/ pend.");
+
+        // The PDF has each broker on a sheet of their own, which says what report it comes from, with the
+        // development in the heading when the broker has only one, and the site's columns first
         expect(text).toContain(
-          "Pendências por corretor · Todas as cidades · posição de 05/12 às 15h00 Ana Corretora · 3 contratos · mais antiga há 4 dias",
+          "Pendências por corretor · Todas as cidades · posição de 05/12 às 15h00 Ana Corretora 3 contratos · mais antiga há 4 dias · Residencial Alfa 1 cadastro ou documento 1 só assinatura 1 nada em aberto no chat Código Identificador Atendente Aberta há Pendência 1 QD 01 LT 01 Lia Atendente 4 dias",
         );
         expect(text).toContain(
-          "Pendências por corretor · Todas as cidades · posição de 05/12 às 15h00 Bruno Corretor · 1 contrato Código",
+          "Pendências por corretor · Todas as cidades · posição de 05/12 às 15h00 Bruno Corretor 1 contrato · Residencial Alfa 1 chat não lido Código",
         );
       });
 
@@ -270,6 +276,11 @@ describe("GET /pendencias", () => {
         // One development: no column for it
         expect(text).toContain("7 QD 9 LT 9 Lia Atendente 2 dias");
         expect(text).not.toContain("Ana Corretora");
+        // A name in capitals reads as "Nome Sobrenome", on the screen and on the sheet
+        expect(text).toContain(
+          "Dani Corretora 1 contrato · mais antiga há 2 dias",
+        );
+        expect(text).not.toContain("DANI CORRETORA");
         expect(html).toContain(
           'href="/api/v1/report-images/pendencies?city=Cidade+Beta"',
         );

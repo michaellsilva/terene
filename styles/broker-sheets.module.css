@@ -1,0 +1,138 @@
+/* The PDF's sheet per broker (components/broker-sheets.js), of Pendências por corretor and Aprovados
+   sem assinatura */
+.sheets {
+  display: none;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  margin: 2px 0 6px;
+}
+
+.actions button {
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+@media print {
+  .actions {
+    display: none;
+  }
+
+  .sheets {
+    display: block;
+  }
+
+  .sheet {
+    break-before: page;
+  }
+
+  /* "Baixar PDF do corretor": that broker's sheet and nothing else */
+  .printingOne > :not(.sheets) {
+    display: none !important;
+  }
+
+  .printingOne .sheet {
+    break-before: auto;
+  }
+
+  /* The same column widths for every broker */
+  .table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 9.5px;
+    table-layout: fixed;
+  }
+
+  .table th,
+  .table td {
+    padding: 5px 6px;
+    text-align: left;
+    vertical-align: top;
+  }
+
+  .table th:first-child,
+  .table td:first-child {
+    padding-left: 0;
+  }
+
+  .table thead tr:last-child th {
+    overflow: hidden;
+    border-bottom: 1.5px solid var(--ink);
+    color: var(--ink-secondary);
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .table tbody tr {
+    border-bottom: 1px solid var(--gridline);
+    break-inside: avoid;
+  }
+
+  .table tbody :is(span, p, div, ul, li) {
+    font-size: inherit;
+  }
+
+  .identifier {
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .nowrap {
+    white-space: nowrap;
+  }
+
+  /* The broker at the top of the sheet */
+  .table th.headingCell {
+    padding: 0 0 10px;
+    color: var(--ink);
+    font-weight: 400;
+    white-space: normal;
+  }
+
+  .report {
+    display: block;
+    margin: 0 0 4px;
+    color: var(--ink-secondary);
+    font-size: 9px;
+  }
+
+  .name {
+    display: block;
+    font-size: 18px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+
+  .facts {
+    display: block;
+    margin: 3px 0 0;
+    color: var(--ink-secondary);
+    font-size: 11px;
+  }
+
+  .tally {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    margin: 7px 0 0;
+    font-size: 10px;
+  }
+
+  .tallyItem {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    margin-right: 5px;
+    border-radius: 50%;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+}

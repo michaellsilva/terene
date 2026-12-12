@@ -278,9 +278,11 @@ test.describe("An operator who may search", () => {
           .getByRole("row")
           .filter({ hasText: "QD 01 LT 04" }),
       ).toBeHidden();
-      await expect(
-        page.getByText(`${OTHER_BROKER.name} · 1 contrato`),
-      ).toBeVisible();
+      const sheet = page
+        .locator("thead")
+        .filter({ hasText: OTHER_BROKER.name });
+      await expect(sheet).toBeVisible();
+      await expect(sheet).toContainText("1 contrato");
       await page.emulateMedia({ media: null });
     });
 
@@ -327,6 +329,29 @@ test.describe("An operator who may search", () => {
       await expect(
         page.getByRole("group").filter({ hasText: "Corretor Teste" }),
       ).toHaveCount(0);
+    });
+
+    await test.step("Prints only one broker's sheet of the approved contracts without a signature", async () => {
+      // As "Baixar PDF" prints it: the overview, then Corretora Exemplo
+      expect(await sheetsOf(page)).toBe(2);
+      await page.evaluate(() => {
+        window.print = () => {
+          window.printedAs = document.title;
+        };
+      });
+
+      const broker = page
+        .getByRole("group")
+        .filter({ hasText: OTHER_BROKER.name });
+      await broker.getByText(OTHER_BROKER.name).click();
+      await broker
+        .getByRole("button", { name: "Baixar PDF do corretor" })
+        .click();
+
+      expect(await page.evaluate(() => window.printedAs)).toMatch(
+        new RegExp(`^Aprovados sem assinatura · ${OTHER_BROKER.name} · `),
+      );
+      expect(await sheetsOf(page)).toBe(1);
     });
 
     await test.step("Sees on the status page that the worker is up, and the latest runs", async () => {

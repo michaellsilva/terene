@@ -210,7 +210,8 @@ describe("GET /assinaturas", () => {
               11,
               "Jardim Delta",
               "QD 9 LT 9",
-              "Dani Corretora",
+              // As the source system writes many names
+              "DANI CORRETORA",
               "Lia Atendente",
               "approved",
               "missing_buyer",
@@ -289,9 +290,13 @@ describe("GET /assinaturas", () => {
           text.indexOf("4 Residencial Alfa QD 2 LT 1"),
         );
 
-        // The PDF lists every broker's contracts after the overview
+        // Each broker prints their sheet alone
+        expect(text.match(/Baixar PDF do corretor/g)).toHaveLength(4);
+
+        // The PDF has each broker on a sheet of their own, which says what report it comes from, with the
+        // development in the heading when the broker has only one, and the site's columns first
         expect(text).toContain(
-          "Ana Corretora · 2 contratos sem assinatura de 4 aprovados",
+          "Aprovados sem assinatura · Todas as cidades · posição de 05/12 às 15h00 Ana Corretora 2 contratos sem assinatura de 4 aprovados · Residencial Alfa 1 falta o comprador 1 não enviado para assinatura Código Identificador Atendente Assinatura 1 QD 1 LT 1 Lia Atendente Falta o comprador",
         );
       });
 
@@ -304,6 +309,11 @@ describe("GET /assinaturas", () => {
         );
         // One development: no column for it
         expect(text).toContain("11 QD 9 LT 9 Lia Atendente Falta o comprador");
+        // A name in capitals reads as "Nome Sobrenome", on the screen and on the sheet
+        expect(text).toContain(
+          "Dani Corretora 1 contrato sem assinatura de 1 aprovado · Jardim Delta",
+        );
+        expect(text).not.toContain("DANI CORRETORA");
         expect(text).not.toContain("Ana Corretora");
         expect(html).toContain(
           'href="/api/v1/report-images/signatures?city=Cidade+Beta"',

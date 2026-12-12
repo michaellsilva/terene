@@ -1,12 +1,17 @@
 import Head from "next/head";
 import Link from "next/link";
 import AccountBar from "#components/account-bar.js";
+import BrokerSheets, {
+  PrintBrokerButton,
+  usePrintBroker,
+} from "#components/broker-sheets.js";
 import ForbiddenPage from "#components/forbidden-page.js";
 import {
   countOf,
   formatDate,
   formatInteger,
   formatMoment,
+  formatName,
   formatShare,
 } from "#components/format.js";
 import NoCities from "#components/no-cities.js";
@@ -33,7 +38,8 @@ const SIGNED = signatureStatus.find("signed").color;
 
 // The approved contracts still lacking the broker's or the buyer's signature, per broker, so the team
 // knows whom to ask for which signature. Each broker opens to their contracts. It prints as an A4 PDF,
-// the overview first and then every broker's contracts, and downloads as an image.
+// the overview first and then each broker's contracts on a sheet of their own; "Baixar PDF do
+// corretor", inside each broker, prints only their sheet. It also downloads as an image.
 export const getServerSideProps = controller.guardPage(
   "read:contract",
   loadProps,
@@ -76,13 +82,17 @@ function SignaturesContent({ user, signatures, databaseError }) {
     signatures !== null && signatures.unchecked < signatures.approved;
   const hasData =
     signatures?.reading && signatures.approved > 0 && checked && !seesNoCity;
+  // "Baixar PDF do corretor"
+  const { printing, printBroker, className } = usePrintBroker((broker) =>
+    documentTitle(signatures, broker),
+  );
 
   return (
     <>
       <Head>
-        <title>{documentTitle(signatures)}</title>
+        <title>{documentTitle(signatures, printing)}</title>
       </Head>
-      <main className={`${layout.page} ${layout.wide}`}>
+      <main className={`${layout.page} ${layout.wide} ${className}`}>
         <AccountBar user={user} />
         <header className={layout.header}>
           <div>
@@ -152,7 +162,9 @@ function SignaturesContent({ user, signatures, databaseError }) {
               ]}
             />
 
-            {signatures.total > 0 && <Brokers signatures={signatures} />}
+            {signatures.total > 0 && (
+              <Brokers signatures={signatures} onPrint={printBroker} />
+            )}
 
             <p className={styles.footnote}>
               {[
@@ -164,6 +176,10 @@ function SignaturesContent({ user, signatures, databaseError }) {
                 .filter(Boolean)
                 .join(" ")}
             </p>
+
+            {signatures.total > 0 && (
+              <PrintedSheets signatures={signatures} only={printing} />
+            )}
           </>
         )}
       </main>
@@ -171,7 +187,7 @@ function SignaturesContent({ user, signatures, databaseError }) {
   );
 }
 
-function Brokers({ signatures }) {
+function Brokers({ signatures, onPrint }) {
   const largest = Math.max(...signatures.brokers.map(({ total }) => total));
   const states = signatures.lacking.filter(({ count }) => count > 0);
   const columns = {
@@ -180,67 +196,65 @@ function Brokers({ signatures }) {
   };
 
   return (
-    <>
-      <section className={styles.section} aria-labelledby="brokers-title">
-        <h2 id="brokers-title" className={styles.sectionTitle}>
-          Por corretor
-        </h2>
-        <p className={`${styles.sectionNote} ${styles.noPrint}`}>
-          Clique num corretor para ver os contratos dele.
-        </p>
-        <div className={styles.brokerHead} aria-hidden="true">
-          <span>Corretor</span>
-          <span>Sem assinatura</span>
-          <span>O que falta</span>
-          <span>Aprovados</span>
-        </div>
-        <ul className={styles.brokers}>
-          {signatures.brokers.map((broker) => (
-            <li key={broker.name ?? "nobody"}>
-              <details className={styles.broker}>
-                <summary className={styles.brokerRow}>
-                  <span className={styles.brokerName}>
-                    {broker.name ?? "Sem corretor"}
-                  </span>
-                  <span className={styles.brokerTotal}>
-                    {formatInteger(broker.total)}
-                  </span>
-                  <span>
-                    <StackedBar
-                      label={broker.name ?? "Sem corretor"}
-                      max={largest}
-                      segments={states.map((state) => ({
-                        key: state.id,
-                        label: state.label,
-                        color: state.color,
-                        count: broker.states[state.id],
-                      }))}
-                    />
-                  </span>
-                  <span className={styles.age}>
-                    {formatInteger(broker.approved)}
-                  </span>
-                </summary>
-                <div className={styles.brokerContracts}>
-                  <BrokerContracts broker={broker} columns={columns} />
-                </div>
-              </details>
-            </li>
-          ))}
-        </ul>
-        <div className={styles.footnote}>
-          <Legend
-            items={states.map((state) => ({
-              key: state.id,
-              label: state.label,
-              color: state.color,
-              count: state.count,
-            }))}
-          />
-        </div>
-      </section>
-      <PrintedContracts signatures={signatures} columns={columns} />
-    </>
+    <section className={styles.section} aria-labelledby="brokers-title">
+      <h2 id="brokers-title" className={styles.sectionTitle}>
+        Por corretor
+      </h2>
+      <p className={`${styles.sectionNote} ${styles.noPrint}`}>
+        Clique num corretor para ver os contratos dele.
+      </p>
+      <div className={styles.brokerHead} aria-hidden="true">
+        <span>Corretor</span>
+        <span>Sem assinatura</span>
+        <span>O que falta</span>
+        <span>Aprovados</span>
+      </div>
+      <ul className={styles.brokers}>
+        {signatures.brokers.map((broker) => (
+          <li key={broker.name ?? "nobody"}>
+            <details className={styles.broker}>
+              <summary className={styles.brokerRow}>
+                <span className={styles.brokerName}>
+                  {formatName(broker.name) ?? "Sem corretor"}
+                </span>
+                <span className={styles.brokerTotal}>
+                  {formatInteger(broker.total)}
+                </span>
+                <span>
+                  <StackedBar
+                    label={formatName(broker.name) ?? "Sem corretor"}
+                    max={largest}
+                    segments={states.map((state) => ({
+                      key: state.id,
+                      label: state.label,
+                      color: state.color,
+                      count: broker.states[state.id],
+                    }))}
+                  />
+                </span>
+                <span className={styles.age}>
+                  {formatInteger(broker.approved)}
+                </span>
+              </summary>
+              <div className={`${styles.brokerContracts} ${styles.noPrint}`}>
+                <PrintBrokerButton onClick={() => onPrint(broker)} />
+                <BrokerContracts broker={broker} columns={columns} />
+              </div>
+            </details>
+          </li>
+        ))}
+      </ul>
+      <div className={styles.footnote}>
+        <Legend
+          items={states.map((state) => ({
+            key: state.id,
+            label: state.label,
+            color: state.color,
+            count: state.count,
+          }))}
+        />
+      </div>
+    </section>
   );
 }
 
@@ -264,7 +278,7 @@ function BrokerContracts({ broker, columns }) {
               <td>{row.source_code}</td>
               {columns.development && <td>{row.development}</td>}
               <td className={styles.age}>{row.identifier}</td>
-              <td>{row.reviewer ?? "–"}</td>
+              <td>{formatName(row.reviewer) ?? "–"}</td>
               <td>{signatureStatus.find(row.state).label}</td>
             </tr>
           ))}
@@ -274,23 +288,39 @@ function BrokerContracts({ broker, columns }) {
   );
 }
 
-// Only in the PDF, after the overview: each broker with their contracts
-function PrintedContracts({ signatures, columns }) {
+// The PDF's sheet per broker, by what their contracts lack
+function PrintedSheets({ signatures, only }) {
+  const states = signatures.lacking.filter(({ count }) => count > 0);
+
   return (
-    <section className={styles.printOnly} aria-hidden="true">
-      <h2 className={styles.sectionTitle}>Contratos por corretor</h2>
-      {signatures.brokers.map((broker) => (
-        <div key={broker.name ?? "nobody"}>
-          <h3 className={styles.brokerTitle}>
-            {broker.name ?? "Sem corretor"}{" "}
-            <span>
-              {`· ${countOf(broker.total, "contrato", "contratos")} sem assinatura de ${formatInteger(broker.approved)} aprovados`}
-            </span>
-          </h3>
-          <BrokerContracts broker={broker} columns={columns} />
-        </div>
-      ))}
-    </section>
+    <BrokerSheets
+      report={[
+        "Aprovados sem assinatura",
+        signatures.development ?? signatures.city ?? "Todas as cidades",
+        `posição de ${formatMoment(signatures.reading.finished_at)}`,
+      ].join(" · ")}
+      brokers={signatures.brokers}
+      only={only}
+      factsOf={(broker) => [
+        `${countOf(broker.total, "contrato", "contratos")} sem assinatura de ${countOf(broker.approved, "aprovado", "aprovados")}`,
+      ]}
+      tallyOf={(broker) =>
+        states.map((state) => ({
+          key: state.id,
+          label: state.label,
+          color: state.color,
+          count: broker.states[state.id],
+        }))
+      }
+      widths={{ reviewer: "24%" }}
+      columns={[
+        {
+          key: "signature",
+          label: "Assinatura",
+          cell: (row) => signatureStatus.find(row.state).label,
+        },
+      ]}
+    />
   );
 }
 
@@ -331,10 +361,12 @@ function describe(signatures) {
   ].join(" · ");
 }
 
-// The name the browser gives the PDF: "Aprovados sem assinatura · Cidade Alfa · 06-12-2026"
-function documentTitle(signatures) {
+// The name the browser gives the PDF: "Aprovados sem assinatura · Cidade Alfa · 06-12-2026", and for a
+// broker's sheet alone "Aprovados sem assinatura · Ana Corretora · Cidade Alfa · 06-12-2026"
+function documentTitle(signatures, broker = null) {
   return [
     "Aprovados sem assinatura",
+    broker && (formatName(broker.name) ?? "Sem corretor"),
     signatures?.development ?? signatures?.city,
     signatures?.reading &&
       formatDate(signatures.reading.finished_at).replaceAll("/", "-"),

@@ -9,6 +9,7 @@ import {
   formatDayKey,
   formatInteger,
   formatMoment,
+  formatName,
   formatShare,
   weekdayOf,
 } from "#components/format.js";
@@ -30,7 +31,7 @@ const SIGNED = signatureStatus.find("signed").color;
 // Rows that fit under the cards and above the footer
 const MAX_DAYS = 7;
 const MAX_ROWS = 15;
-const NAME_LENGTH = 25;
+const NAME_LENGTH = 30;
 const FONT_WEIGHTS = [400, 600, 700, 800];
 
 let fonts;
@@ -131,7 +132,7 @@ async function renderSummary(summary) {
           {summary.by_reviewer.slice(0, MAX_DAYS).map((row) => (
             <Row
               key={row.name ?? "nobody"}
-              label={shorten(row.name ?? "Sem atendente")}
+              label={shorten(formatName(row.name) ?? "Sem atendente")}
               labelWidth={330}
               total={row.total}
               max={summary.by_reviewer[0]?.total ?? 0}
@@ -188,7 +189,7 @@ async function renderPendencies(pendencies) {
         {shown.map((broker) => (
           <Row
             key={broker.name ?? "nobody"}
-            label={shorten(broker.name ?? "Sem corretor")}
+            label={shorten(formatName(broker.name) ?? "Sem corretor")}
             labelWidth={330}
             total={broker.total}
             max={several[0]?.total ?? 0}
@@ -215,7 +216,7 @@ async function renderPendencies(pendencies) {
           {hidden > 0
             ? `Mais ${countOf(hidden, "corretor", "corretores")} com 2 ou mais contratos e ${countOf(single.length, "corretor", "corretores")} com 1. A lista inteira está no Terene, em Pendências por corretor.`
             : `Com 1 contrato cada (${single.length}): ${listUpTo(
-                single.map(({ name }) => name),
+                single.map(({ name }) => formatName(name)),
                 150,
               )}`}
         </div>
@@ -292,7 +293,7 @@ async function renderSignatures(signatures) {
           {shown.map((broker) => (
             <Row
               key={broker.name ?? "nobody"}
-              label={shorten(broker.name ?? "Sem corretor")}
+              label={shorten(formatName(broker.name) ?? "Sem corretor")}
               labelWidth={330}
               total={broker.total}
               max={shown[0].total}
@@ -669,10 +670,23 @@ function placeOf(report) {
   );
 }
 
+// "Ricardo Alexandre Rodrigues…": whole words within NAME_LENGTH characters, without a "de" or "da"
+// left at the end
 function shorten(name) {
-  return name.length > NAME_LENGTH
-    ? `${name.slice(0, NAME_LENGTH - 1).trimEnd()}…`
-    : name;
+  if (name.length <= NAME_LENGTH) {
+    return name;
+  }
+
+  let shown = name.split(" ")[0].slice(0, NAME_LENGTH - 1);
+
+  for (const word of name.split(" ").slice(1)) {
+    if (`${shown} ${word}`.length > NAME_LENGTH - 1) {
+      break;
+    }
+    shown = `${shown} ${word}`;
+  }
+
+  return `${shown.replace(/ (da|das|de|do|dos|e)$/i, "")}…`;
 }
 
 // "A, B, C e mais 9", within about length characters
