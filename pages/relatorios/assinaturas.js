@@ -37,10 +37,11 @@ const ORANGE = contractStatus.find("pending").color;
 const SIGNED = signatureStatus.find("signed").color;
 
 // The "Aprovados sem assinatura" tab of the reports (ReportTabs, components/report-parts.js): the
-// approved contracts still lacking the broker's or the buyer's signature, per broker, so the team
-// knows whom to ask for which signature. Each broker opens to their contracts. It prints as an A4 PDF,
-// the overview first and then each broker's contracts on a sheet of their own; "Baixar PDF do
-// corretor", inside each broker, prints only their sheet. It also downloads as an image.
+// contracts in Aprovado or Aprovado com pendência never sent to sign or still lacking the broker's
+// or the buyer's signature, per broker, so the team knows whom to ask for which signature. Each
+// broker opens to their contracts. It prints as an A4 PDF, the overview first and then each
+// broker's contracts on a sheet of their own; "Baixar PDF do corretor", inside each broker, prints
+// only their sheet. It also downloads as an image.
 export const getServerSideProps = controller.guardPage(
   "read:contract",
   loadProps,
@@ -165,7 +166,7 @@ function SignaturesContent({ user, signatures, databaseError }) {
 
             <p className={styles.footnote}>
               {[
-                "Entram os contratos em Aprovado. Falta assinatura quando o contrato não foi enviado para assinatura ou quando o corretor ou o comprador não assinou. A assinatura segue a ordem corretor, compradores e empresa: quando um comprador já assinou, o corretor conta como assinado, e quando alguém da empresa já assinou, o comprador também.",
+                "Entram os contratos em Aprovado e em Aprovado com pendência. Falta assinatura quando o contrato não foi enviado para assinatura ou quando o corretor ou o comprador não assinou. A assinatura segue a ordem corretor, compradores e empresa: quando um comprador já assinou, o corretor conta como assinado, e quando alguém da empresa já assinou, o comprador também.",
                 signatures.unchecked > 0 &&
                   `Mais ${countOf(signatures.unchecked, "aprovado", "aprovados")} sem verificação: ainda não lidos, ou o sistema de origem recusou a consulta.`,
                 source(signatures),
@@ -190,6 +191,7 @@ function Brokers({ signatures, onPrint }) {
   const columns = {
     development:
       signatures.development === null && signatures.developments.length > 1,
+    status: withStatus(signatures),
   };
 
   return (
@@ -266,6 +268,7 @@ function BrokerContracts({ broker, columns }) {
             {columns.development && <th scope="col">Empreendimento</th>}
             <th scope="col">Identificador</th>
             <th scope="col">Atendente</th>
+            {columns.status && <th scope="col">Status</th>}
             <th scope="col">Assinatura</th>
           </tr>
         </thead>
@@ -276,6 +279,9 @@ function BrokerContracts({ broker, columns }) {
               {columns.development && <td>{row.development}</td>}
               <td className={styles.age}>{row.identifier}</td>
               <td>{formatName(row.reviewer) ?? "–"}</td>
+              {columns.status && (
+                <td>{contractStatus.find(row.status).label}</td>
+              )}
               <td>{signatureStatus.find(row.state).label}</td>
             </tr>
           ))}
@@ -311,13 +317,26 @@ function PrintedSheets({ signatures, only }) {
       }
       widths={{ reviewer: "24%" }}
       columns={[
+        withStatus(signatures) && {
+          key: "status",
+          label: "Status",
+          width: "22%",
+          cell: (row) => contractStatus.find(row.status).label,
+        },
         {
           key: "signature",
           label: "Assinatura",
           cell: (row) => signatureStatus.find(row.state).label,
         },
-      ]}
+      ].filter(Boolean)}
     />
+  );
+}
+
+// The Status column, only when some contract listed is in Aprovado com pendência
+function withStatus(signatures) {
+  return signatures.brokers.some((broker) =>
+    broker.contracts.some(({ status }) => status !== "approved"),
   );
 }
 

@@ -173,9 +173,9 @@ A página inicial tem o link dos relatórios (`/relatorios`), uma página com tr
   - Os grupos são cadastro ou documento, só assinatura e nada em aberto no chat; se o chat ainda não foi lido, o contrato aparece como "Chat não lido".
   - A lista mostra cada corretor, do que tem mais contratos para o que tem menos, com a pendência mais antiga. Clicar no corretor mostra os contratos dele.
   - "Aberta há" conta os dias desde o pedido mais antigo ainda aberto no chat; os da conferência automática contam da última mensagem dela.
-- **Aprovados sem assinatura** (`/relatorios/assinaturas`): os contratos em Aprovado que ainda esperam a assinatura do corretor ou do comprador, pela última verificação de assinaturas. Só conta como pendência o contrato não enviado para assinatura ou em que o corretor ou o comprador não assinou; o que espera só a empresa já está assinado pelos dois.
+- **Aprovados sem assinatura** (`/relatorios/assinaturas`): os contratos em Aprovado e em Aprovado com pendência que ainda esperam a assinatura do corretor ou do comprador, pela última verificação de assinaturas. Só conta como pendência o contrato não enviado para assinatura ou em que o corretor ou o comprador não assinou; o que espera só a empresa já está assinado pelos dois.
   - Os cards dizem quantos faltam: o comprador (o corretor já assinou), os dois, ou o pedido de assinatura que nem foi enviado. Ao lado, os já assinados pelos dois, que esperam só a empresa ou estão finalizados.
-  - A lista mostra cada corretor, do que tem mais contratos sem assinatura para o que tem menos, com quantos aprovados ele tem. Clicar no corretor mostra os contratos dele.
+  - A lista mostra cada corretor, do que tem mais contratos sem assinatura para o que tem menos, com quantos aprovados ele tem. Clicar no corretor mostra os contratos dele, com o status de cada um quando algum é Aprovado com pendência.
   - Os aprovados que a verificação ainda não leu, ou cujo pedido o sistema de origem recusou, ficam contados à parte.
 
 Cada tela tem dois botões:
