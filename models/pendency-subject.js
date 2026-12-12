@@ -39,17 +39,33 @@ const SUBJECTS = [
     id: "identity_document",
     label: "Documento de identidade",
     pattern:
-      /\bRG\b|\bCNH\b|IDENTIDADE|IDENTIFICA|DOCUMENTO COM FOTO|CTPS|CARTEIRA|HABILITA/,
+      /\bRG\b|\bCNH\b|IDENTIDADE|IDENTIFICA|DOCUMENTO COM FOTO|CTPS|CARTEIRA|HABILITA|DOCUMENTOS? DOS? (SOCIO|REPRESENTANTE)/,
   },
   {
     id: "spouse",
     label: "Cônjuge",
     pattern: /CONJUG|ESPOS|MARIDO|COMPANHEIR/,
   },
+  // That the articles of association give the partner the powers to buy in the company's name
+  {
+    id: "partner_powers",
+    label: "Poderes do sócio",
+    pattern:
+      /\bPODERES?\b.*\b(EMPRESA|SOCIEDADE)\b|\bSOCIOS?\b(?![- ]?ECONOMIC).*\bPODERES?\b/,
+  },
+  // A company's articles of association, its amendments or the minutes of its meetings
+  {
+    id: "articles",
+    label: "Contrato social",
+    pattern:
+      /CONTRATO SOCIAL|ESTATUTO SOCIAL|ALTERACAO CONTRATUAL|CONSOLIDACAO CONTRATUAL|\bATAS?\b/,
+  },
+  // Anything else of a company: a power of attorney, the tax registration card, the partners. The
+  // form's "socio-economic" section is not a partner.
   {
     id: "company",
     label: "Pessoa jurídica",
-    pattern: /CONTRATO SOCIAL|SOCIO|PROCURA|CNPJ|\bATA\b|EMPRESA/,
+    pattern: /SOCIO(?![- ]?ECONOMIC)|PROCURA|CNPJ|EMPRESA/,
   },
   {
     id: "values",
@@ -101,7 +117,7 @@ const NATURES = [
     id: "invalid",
     label: "Inválido",
     pattern:
-      /VENCID|DESATUALIZ|ANTIG|ILEGIV|LEGIV|NITID|RASGAD|CORTAD|BORRAD|FORMATO|NAO ACEIT|NAO E PERMITID|NAO E ACEIT|INVALID|15 ANOS|5 ANOS|ATUALIZAD/,
+      /VENCID|DESATUALIZ|ANTIG|ILEGIV|LEGIV|NITID|RASGAD|CORTAD|BORRAD|FORMATO|NAO ACEIT|NAO E PERMITID|NAO E ACEIT|INVALID|15 ANOS|5 ANOS|ATUALIZAD|ULTIMA ALTERACAO|CONSOLIDAD/,
   },
   {
     id: "divergent",

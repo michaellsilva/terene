@@ -39,7 +39,6 @@
       "developmentCode": "development.id"
     },
     "statuses": {
-      "none": "awaiting",
       "101": "awaiting",
       "102": "in_review",
       "103": "pending",
@@ -48,7 +47,8 @@
       "106": "approved",
       "107": "cancelled",
       "108": "reviewed_awaiting_broker",
-      "109": "approved_by_broker"
+      "109": "approved_by_broker",
+      "none": "awaiting"
     }
   },
   "signatureList": {
@@ -203,7 +203,43 @@
       "root": "result",
       "company": {
         "field": "kind",
-        "values": ["2"]
+        "values": ["2"],
+        "required": [
+          {
+            "id": "company_name",
+            "label": "Razão social",
+            "field": "name"
+          },
+          {
+            "id": "zip",
+            "label": "CEP",
+            "field": "home.zip"
+          },
+          {
+            "id": "email",
+            "label": "E-mail",
+            "field": "email"
+          }
+        ],
+        "representativeKinds": ["81"],
+        "attachments": [
+          {
+            "id": "articles",
+            "label": "Contrato social",
+            "anyOf": ["company"]
+          },
+          {
+            "id": "representative_identity",
+            "label": "Documento do representante",
+            "anyOf": ["identity"],
+            "inRepresentative": ["identity"]
+          },
+          {
+            "id": "address_proof",
+            "label": "Comprovante de endereço",
+            "anyOf": ["address_proof"]
+          }
+        ]
       },
       "required": [
         {
@@ -314,13 +350,18 @@
         "75": "marriage_certificate",
         "76": "annotation",
         "77": "spouse_identity",
-        "78": "other"
+        "78": "other",
+        "83": "company"
       },
       "file": {
         "url": "url",
         "lastModified": true
       },
       "recognize": [
+        {
+          "kind": "company",
+          "anyOf": ["ARTICLES OF ASSOCIATION"]
+        },
         {
           "kind": "birth_certificate",
           "anyOf": ["BIRTH CERTIFICATE"]

@@ -73,8 +73,9 @@ const ATTACHMENT_KINDS = [
   "company",
   "other",
 ];
-// A registration has a handful of linked people; more than this is not a couple's
-const MAX_SPOUSES = 2;
+// A registration has a handful of linked people; more than this is not a couple's, nor a company's
+// representatives
+const MAX_LINKED = 2;
 // The attachments of a person that are read, when what is missing cannot be told by their types: more
 // files than this, or a file larger than this, and the reading is not complete
 const MAX_FILES_READ = 12;
@@ -262,10 +263,30 @@ const profileSchema = z.object({
         bodyFormat,
         // Where the person is in the answer: the answer itself when left out
         root: fieldPath.optional(),
-        // The field that tells a company from a person, and its values for a company. A company's
-        // registration is not audited.
+        // A company has a form of its own: the field that tells it from a person and its values for a
+        // company, what cannot be blank in it, the kinds of the linked people (linked) who represent
+        // it, whose own registration is read like a spouse's, and what it has to have attached, like
+        // attachments.required. "inRepresentative" are the kinds that also count when they are in a
+        // representative's own registration. None of a person's rules applies to a company.
         company: z
-          .object({ field: fieldPath, values: z.array(z.string()).min(1) })
+          .object({
+            field: fieldPath,
+            values: z.array(z.string()).min(1),
+            required: z.array(markedField).default([]),
+            representativeKinds: z.array(z.string()).default([]),
+            attachments: z
+              .array(
+                z.object({
+                  id: z.string().min(1),
+                  label: z.string().min(1),
+                  anyOf: z.array(z.enum(ATTACHMENT_KINDS)).min(1),
+                  inRepresentative: z
+                    .array(z.enum(ATTACHMENT_KINDS))
+                    .default([]),
+                }),
+              )
+              .min(1),
+          })
           .optional(),
         required: z.array(markedField).min(1),
         maritalStatus: z
@@ -1661,14 +1682,20 @@ async function connect() {
 
     await sleep(pauseMs);
     const holder = await readPerson(document);
-    const spouses = [];
+    const company = isCompany(holder.record, settings.detail);
+    // A person's spouses, a company's representatives
+    const linked = [];
 
-    for (const spouseDocument of spouseDocuments(holder.record, settings)) {
+    for (const linkedDocument of linkedDocuments(
+      holder.record,
+      settings,
+      company,
+    )) {
       await sleep(pauseMs);
-      spouses.push(await readPerson(spouseDocument));
+      linked.push(await readPerson(linkedDocument));
     }
 
-    const marks = registrationMarks(settings, holder, spouses);
+    const marks = registrationMarks(settings, holder, linked, company);
 
     // A required document that is not there by its type may be there under another type, or inside
     // a file with more than one document: with a reader, the person's attachments are read to tell
@@ -1690,10 +1717,11 @@ async function connect() {
       );
     }
 
-    // A reviewer asked for something: whether a file of the client or of the spouse arrived since
+    // A reviewer asked for something: whether a file of the client, of the spouse or of the
+    // representative arrived since
     if (since !== null && settings.attachments.file?.lastModified) {
       marks.sentSince = await countSentSince(
-        [holder, ...spouses].flatMap(({ addresses }) => addresses),
+        [holder, ...linked].flatMap(({ addresses }) => addresses),
         since,
         signal,
       );
@@ -2023,9 +2051,22 @@ async function connect() {
   };
 }
 
-// The documents of the spouses linked to a registration, to read theirs
-function spouseDocuments(record, { detail }) {
-  if (!detail.linked) {
+// Whether a registration is a company's, by the field the profile names
+function isCompany(record, { company }) {
+  return (
+    company !== undefined &&
+    company.values.includes(String(requireField(record, company.field)))
+  );
+}
+
+// The documents of the people linked to a registration whose own registration is read too: a
+// person's spouses, a company's representatives
+function linkedDocuments(record, { detail }, company) {
+  const kinds = company
+    ? detail.company.representativeKinds
+    : (detail.linked?.spouseKinds ?? []);
+
+  if (!detail.linked || kinds.length === 0) {
     return [];
   }
 
@@ -2036,22 +2077,19 @@ function spouseDocuments(record, { detail }) {
   }
 
   return (Array.isArray(linked) ? linked : [])
-    .filter((person) =>
-      detail.linked.spouseKinds.includes(
-        String(get(person, detail.linked.kind)),
-      ),
-    )
+    .filter((person) => kinds.includes(String(get(person, detail.linked.kind))))
     .map((person) => get(person, detail.linked.document))
     .filter((document) => !isBlank(document))
     .map(String)
-    .slice(0, MAX_SPOUSES);
+    .slice(0, MAX_LINKED);
 }
 
 // What the audit needs of a registration, and nothing else: no value of any field, only whether it is
 // filled in, how many there are of something, and which document is not attached. A field the profile
 // names and the answer does not have at all means the system changed, and stops the reading: every
-// client would look incomplete otherwise.
-function registrationMarks({ detail, attachments }, holder, spouses) {
+// client would look incomplete otherwise. linked: the registrations of the person's spouses or of the
+// company's representatives.
+function registrationMarks({ detail, attachments }, holder, linked, company) {
   const { record, kinds } = holder;
   const blankOf = (fields, from) =>
     fields
@@ -2061,26 +2099,18 @@ function registrationMarks({ detail, attachments }, holder, spouses) {
       })
       .map(({ id, label }) => ({ id, label }));
 
-  const company =
-    detail.company !== undefined &&
-    detail.company.values.includes(
-      String(requireField(record, detail.company.field)),
-    );
-
-  if (company) {
-    return { company: true };
-  }
-
-  const status = maritalStatusOf(record, detail.maritalStatus);
+  // A company has no marital status, and none of a person's fields
+  const status = company ? null : maritalStatusOf(record, detail.maritalStatus);
   const couple = COUPLE_STATUSES.has(status);
   const marks = {
-    company: false,
-    blank: blankOf(detail.required, record),
+    company,
+    blank: blankOf(company ? detail.company.required : detail.required, record),
     couple,
     coupleBlank: couple
       ? blankOf(detail.maritalStatus.coupleRequired, record)
       : [],
     spouse: null,
+    representative: null,
     secondAddress: null,
     phones: null,
     referenceContacts: null,
@@ -2092,13 +2122,21 @@ function registrationMarks({ detail, attachments }, holder, spouses) {
 
   if (couple && detail.linked) {
     marks.spouse = {
-      linked: spouses.length > 0,
+      linked: linked.length > 0,
       blank: uniqueById(
-        spouses.flatMap((spouse) =>
+        linked.flatMap((spouse) =>
           blankOf(detail.linked.spouseRequired, spouse.record),
         ),
       ),
     };
+  }
+
+  if (
+    company &&
+    detail.linked &&
+    detail.company.representativeKinds.length > 0
+  ) {
+    marks.representative = { linked: linked.length > 0 };
   }
 
   if (detail.secondAddress) {
@@ -2144,10 +2182,17 @@ function registrationMarks({ detail, attachments }, holder, spouses) {
     marks.invalidEmail = !isBlank(email) && !EMAIL.test(String(email).trim());
   }
 
-  const spouseKinds = spouses.flatMap((spouse) => spouse.kinds);
-  const asked = attachments.required.filter(
-    ({ when }) => when === undefined || when.includes(status),
-  );
+  // A person's documents follow the marital status; a company has a list of its own. inLinked: the
+  // kinds that also count in a spouse's or a representative's own registration.
+  const asked = company
+    ? detail.company.attachments.map(({ inRepresentative, ...rule }) => ({
+        ...rule,
+        inLinked: inRepresentative,
+      }))
+    : attachments.required
+        .filter(({ when }) => when === undefined || when.includes(status))
+        .map(({ inSpouse, ...rule }) => ({ ...rule, inLinked: inSpouse }));
+  const linkedKinds = linked.flatMap((person) => person.kinds);
   const attached = asked.filter(({ anyOf }) =>
     kinds.some((kind) => anyOf.includes(kind)),
   );
@@ -2159,7 +2204,7 @@ function registrationMarks({ detail, attachments }, holder, spouses) {
     .filter(
       (rule) =>
         !attached.includes(rule) &&
-        !spouseKinds.some((kind) => rule.inSpouse.includes(kind)),
+        !linkedKinds.some((kind) => rule.inLinked.includes(kind)),
     )
     .map(({ id, label, anyOf }) => ({
       id,
@@ -2172,14 +2217,24 @@ function registrationMarks({ detail, attachments }, holder, spouses) {
 }
 
 // How the attached documents are read is left out: it changes only what is said of a registration with
-// a document missing, and that one is read again in every run
+// a document missing, and that one is read again in every run. So are a company's rules, past the field
+// that tells a company: a company's registration is read again in every run too (models/audit.js),
+// and a change in them leaves alone every person's. The keys keep their order, so a profile that
+// changes nothing else keeps its version.
 function registrationVersionOf(registration) {
   const { file, recognize, ...attachments } = registration.attachments;
   void file;
   void recognize;
+  const detail = Object.fromEntries(
+    Object.entries(registration.detail).map(([key, value]) =>
+      key === "company" && value
+        ? [key, { field: value.field, values: value.values }]
+        : [key, value],
+    ),
+  );
 
   return createHash("sha256")
-    .update(JSON.stringify({ ...registration, attachments }))
+    .update(JSON.stringify({ ...registration, detail, attachments }))
     .digest("hex")
     .slice(0, 8);
 }

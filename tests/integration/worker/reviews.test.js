@@ -143,7 +143,7 @@ describe("Worker process", () => {
             { kind: "signature_unchecked" },
           ],
           contract_status: "pending",
-          rules: "3",
+          rules: "4",
           seen_again: false,
         },
         // In review: its chat and its signatures are read by the nightly round, not by a reading
@@ -153,7 +153,7 @@ describe("Worker process", () => {
           verdict: "unknown",
           reasons: [{ kind: "chat_unread" }, { kind: "signature_unchecked" }],
           contract_status: "in_review",
-          rules: "3",
+          rules: "4",
           seen_again: false,
         },
         {
@@ -164,7 +164,7 @@ describe("Worker process", () => {
             { kind: "signature_unchecked" },
           ],
           contract_status: "pending",
-          rules: "3",
+          rules: "4",
           seen_again: false,
         },
       ]);

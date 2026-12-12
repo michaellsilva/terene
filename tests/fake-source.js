@@ -221,6 +221,8 @@ const FILE = {
   other: 78,
   // A type the profile does not list
   unlisted: 79,
+  // A company's articles of association
+  articles: 83,
 };
 
 // An attachment is its type alone, or { type, content, url, sentAt }: content are the bytes of its file

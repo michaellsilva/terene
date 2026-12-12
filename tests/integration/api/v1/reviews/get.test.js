@@ -37,6 +37,26 @@ const UNREADABLE_IDENTITY = request(
   "Dados Pessoais › Nome",
   "RG ilegível, anexar de novo",
 );
+// The registration of a company, with nothing missing
+const CLEAR_COMPANY = {
+  verdict: "clear",
+  facts: { person: "found", company: true },
+};
+const PARTNER_POWERS = request(
+  "Dados Pessoais › Nome",
+  "Falta: os poderes do sócio para comprar em nome da empresa",
+);
+// The same, in the automatic reviewer's list of what is missing
+const PARTNER_POWERS_MISSING = {
+  kind: "missing",
+  text: "PJ: contrato social com os poderes do sócio para comprar em nome da empresa",
+  from: "automatic",
+  at: "2026-12-01T15:30:00.000Z",
+};
+const ARTICLES = request(
+  "Dados Pessoais › Nome",
+  "Anexar o contrato social da empresa",
+);
 
 // The chats and the signatures were seen in the night before the reading, as the nightly round does
 const SEEN = { seenAt: "2026-12-04T06:10:00Z" };
@@ -194,6 +214,43 @@ beforeAll(async () => {
         },
         CLEAR,
       ],
+      // A company: the partner's powers are seldom written out in the articles, so the bot does not
+      // ask for them
+      [
+        15,
+        "Residencial Alfa",
+        "QD 08 LT 01",
+        "Corretor Um",
+        "Atendente Ana",
+        "pending",
+        "signed",
+        { items: [PARTNER_POWERS_MISSING, PARTNER_POWERS] },
+        CLEAR_COMPANY,
+      ],
+      // A company's articles, asked for and no longer missing in the audit
+      [
+        16,
+        "Residencial Alfa",
+        "QD 08 LT 02",
+        "Corretor Um",
+        "Atendente Ana",
+        "pending",
+        "signed",
+        { items: [ARTICLES] },
+        CLEAR_COMPANY,
+      ],
+      // The same request of a person's contract: the audit has no articles to look for
+      [
+        17,
+        "Residencial Alfa",
+        "QD 08 LT 03",
+        "Corretor Um",
+        "Atendente Ana",
+        "pending",
+        "signed",
+        { items: [ARTICLES] },
+        CLEAR,
+      ],
       // Approved since the bot gave its opinions, and one that is out of every list
       [9, "Residencial Alfa", "QD 05 LT 01", "Corretor Um", null, "approved"],
       [10, "Residencial Alfa", "QD 05 LT 02", "Corretor Um", null, "approved"],
@@ -328,22 +385,22 @@ describe("GET /api/v1/reviews", () => {
           finished_at: "2026-12-04T18:00:00.000Z",
         },
         cities: [
-          { name: "Cidade Alfa", total: 11 },
+          { name: "Cidade Alfa", total: 14 },
           { name: "Cidade Beta", total: 1 },
         ],
         city: null,
         developments: [
           { name: "Jardim Beta", total: 1 },
-          { name: "Residencial Alfa", total: 11 },
+          { name: "Residencial Alfa", total: 14 },
         ],
         development: null,
         verdict: "approve",
         verdict_counts: {
-          all: 12,
-          approve: 2,
+          all: 15,
+          approve: 3,
           signature: 1,
-          recheck: 2,
-          pendency: 4,
+          recheck: 3,
+          pendency: 5,
           unknown: 3,
         },
         shadow: {
@@ -389,6 +446,22 @@ describe("GET /api/v1/reviews", () => {
             audited_at: "2026-12-01T17:00:00.000Z",
             last_message: null,
           },
+          {
+            source_code: 15,
+            city: "Cidade Alfa",
+            development: "Residencial Alfa",
+            identifier: "QD 08 LT 01",
+            block: "08",
+            lot: "01",
+            broker: "Corretor Um",
+            reviewer: "Atendente Ana",
+            status: "pending",
+            sent_at: "2026-12-01T13:00:00.000Z",
+            verdict: "approve",
+            reasons: [],
+            audited_at: "2026-12-01T17:00:00.000Z",
+            last_message: null,
+          },
         ],
       });
     });
@@ -399,13 +472,14 @@ describe("GET /api/v1/reviews", () => {
       expect(text).not.toContain("Cliente Secreto");
       expect(text).not.toContain("ANEXAR COMPROVANTE");
       expect(text).not.toContain("ilegível");
+      expect(text).not.toContain("poderes");
     });
 
     test("With every opinion, by block and lot, and the reasons of each", async () => {
       const responseBody = await (await get("?verdict=all")).json();
 
       expect(codesOf(responseBody)).toEqual([
-        2, 1, 3, 4, 5, 6, 7, 8, 12, 13, 14, 21,
+        2, 1, 3, 4, 5, 6, 7, 8, 12, 13, 14, 15, 16, 17, 21,
       ]);
       expect(
         Object.fromEntries(
@@ -453,6 +527,9 @@ describe("GET /api/v1/reviews", () => {
           "unknown",
           [{ kind: "chat_unread" }, { kind: "signature_unchecked" }],
         ],
+        15: ["approve", []],
+        16: ["recheck", [{ kind: "answered", subject: "articles" }]],
+        17: ["pendency", [{ kind: "request", subject: "articles" }]],
         21: [
           "pendency",
           [
@@ -479,10 +556,10 @@ describe("GET /api/v1/reviews", () => {
 
     test("With one opinion", async () => {
       expect(codesOf(await (await get("?verdict=recheck")).json())).toEqual([
-        3, 12,
+        3, 12, 16,
       ]);
       expect(codesOf(await (await get("?verdict=pendency")).json())).toEqual([
-        4, 8, 13, 21,
+        4, 8, 13, 17, 21,
       ]);
     });
 

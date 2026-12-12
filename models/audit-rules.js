@@ -62,7 +62,8 @@ const GROUPS = [
   { id: "attachment", label: "Documento não anexado" },
 ];
 
-// Why the audit could not tell, when it found nothing
+// Why the audit could not tell, when it found nothing. "company" is of the audits from before a
+// company's registration had rules of its own.
 const UNKNOWN_REASONS = {
   not_found: "Cliente não encontrado no cadastro pelo nome do contrato",
   ambiguous: "Mais de um cliente com o mesmo nome",
@@ -80,12 +81,9 @@ function evaluate(registration) {
     return { verdict: "unknown", findings: [], facts };
   }
 
+  // A company is audited by rules of its own: the profile says which fields and documents
   if (registration.company) {
-    return {
-      verdict: "unknown",
-      findings: [],
-      facts: { person: "company" },
-    };
+    facts.company = true;
   }
 
   const findings = [
@@ -111,6 +109,10 @@ function evaluate(registration) {
 
   for (const { id, label } of registration.spouse?.blank ?? []) {
     findings.push({ kind: "blank_spouse_field", id, label });
+  }
+
+  if (registration.representative && !registration.representative.linked) {
+    findings.push({ kind: "representative_missing" });
   }
 
   if (
@@ -198,6 +200,7 @@ const SUBJECT_OF_ATTACHMENT = {
   annotation: "civil_certificate",
   identity: "identity_document",
   spouse_identity: "spouse",
+  company: "articles",
 };
 
 function subjectOf(finding) {
@@ -221,7 +224,9 @@ function subjectOf(finding) {
 }
 
 // The subjects the audit can speak of. On the ones about a document it only knows whether one is
-// attached: a request about an old or unreadable document is beyond it.
+// attached: a request about an old or unreadable document is beyond it. Of a company's articles it
+// speaks only when the client is a company: a person's request that names them is about something
+// else (the company the client works for).
 const SUBJECTS = [
   { id: "second_address", document: false },
   { id: "reference_contacts", document: false },
@@ -229,17 +234,23 @@ const SUBJECTS = [
   { id: "address_proof", document: true },
   { id: "civil_certificate", document: true },
   { id: "identity_document", document: true },
+  { id: "articles", document: true, companyOnly: true },
 ];
 
 // A request about a document that is attached but old, unreadable or different from the registration:
 // the list of attachments does not tell, only reading the document
 const BEYOND_THE_LIST = new Set(["invalid", "divergent"]);
 
-// Whether the audit can tell if a request about this subject, of this nature, still stands
-function speaksOf(subject, nature) {
+// Whether the audit can tell if a request about this subject, of this nature, still stands. company:
+// whether the client is a company (the audit's facts.company).
+function speaksOf(subject, nature, { company = false } = {}) {
   const known = SUBJECTS.find(({ id }) => id === subject);
 
-  return Boolean(known) && !(known.document && BEYOND_THE_LIST.has(nature));
+  return (
+    Boolean(known) &&
+    !(known.companyOnly && !company) &&
+    !(known.document && BEYOND_THE_LIST.has(nature))
+  );
 }
 
 // The same finding in two contracts has the same key, to count by
@@ -262,6 +273,8 @@ function describe(finding) {
       return "E-mail fora do formato";
     case "spouse_missing":
       return "Cônjuge não vinculado ao cadastro";
+    case "representative_missing":
+      return "Representante legal não vinculado ao cadastro";
     case "second_address":
       return {
         blank: "Endereço secundário em branco",
