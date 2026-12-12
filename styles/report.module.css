@@ -1,4 +1,5 @@
-/* The report pages (Relatório and Pendências por corretor), on the screen and printed as an A4 PDF */
+/* The report pages (Relatório, Pendências por corretor and Aprovados sem assinatura), on the screen and
+   printed as an A4 PDF; the sheet per broker is in broker-sheets.module.css */
 .exports {
   display: flex;
   flex: none;
@@ -289,17 +290,6 @@
   margin: 0 0 12px 18px;
 }
 
-.brokerActions {
-  display: flex;
-  justify-content: flex-end;
-  margin: 2px 0 6px;
-}
-
-.brokerActions button {
-  padding: 6px 12px;
-  font-size: 13px;
-}
-
 /* A broker's contracts: text columns, read from the left */
 .table.contracts td,
 .table.contracts th {
@@ -343,97 +333,10 @@
   }
 }
 
-/* Only in the PDF: after the overview, each broker on a sheet of their own, with a heading the browser
-   repeats on every sheet the broker takes */
-.printOnly {
-  display: none;
-}
-
-/* As wide as the table: in a fixed table the first row also sets the widths of the columns without one
-   of their own, like the pendência, so this cell drops the narrow width of the first column */
-.table.contracts th.sheetHeading {
-  width: auto;
-  min-width: 0;
-  padding: 0 0 8px;
-  border-bottom: 0;
-  color: var(--ink);
-  font-weight: 400;
-  text-align: left;
-  white-space: normal;
-}
-
-.sheetReport {
-  display: block;
-  margin: 0 0 4px;
-  color: var(--ink-secondary);
-  font-size: 11px;
-}
-
-.brokerTitle {
-  display: block;
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.brokerTitle span {
-  color: var(--ink-secondary);
-  font-weight: 400;
-}
-
 /* The PDF: no filters nor buttons, smaller type so the tables fit the sheet, and the colors kept */
 @media print {
   .noPrint {
     display: none !important;
-  }
-
-  .printOnly {
-    display: block;
-  }
-
-  .sheet {
-    break-before: page;
-  }
-
-  /* "Baixar PDF do corretor": that broker's sheet and nothing else */
-  .printingOne > :not(.printOnly) {
-    display: none !important;
-  }
-
-  .printingOne .sheet {
-    break-before: auto;
-  }
-
-  /* The same column widths for every broker; the pendência takes the rest */
-  .sheetTable {
-    table-layout: fixed;
-  }
-
-  .codeColumn {
-    width: 6%;
-  }
-
-  .developmentColumn {
-    width: 13%;
-  }
-
-  .identifierColumn {
-    width: 10%;
-  }
-
-  .statusColumn {
-    width: 10%;
-  }
-
-  .reviewerColumn {
-    width: 12%;
-  }
-
-  .ageColumn {
-    width: 9%;
-  }
-
-  .table.contracts tbody :is(span, p, div, ul, li) {
-    font-size: inherit;
   }
 
   .cards {
@@ -471,8 +374,28 @@
     min-width: 0;
   }
 
+  /* The overview's brokers on one line each, a long name cut at the end */
+  .brokerHead,
+  .brokerRow {
+    grid-template-columns: minmax(0, 1.5fr) 64px 2fr 64px;
+    gap: 10px;
+    padding: 2px 0;
+    font-size: 10px;
+  }
+
+  .brokerHead span {
+    white-space: nowrap;
+  }
+
   .brokerRow {
     break-inside: avoid;
+  }
+
+  .brokerName {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .card,

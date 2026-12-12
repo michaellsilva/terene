@@ -69,7 +69,7 @@ function chip(href, label, count, { current = false } = {}) {
 
 async function getHome(path = "/") {
   const response = await fetch(
-    `http://localhost:3000${path}`,
+    `${orchestrator.origin}${path}`,
     await orchestrator.asOperator(),
   );
   expect(response.status).toBe(200);
@@ -79,7 +79,7 @@ async function getHome(path = "/") {
 describe("GET /", () => {
   describe("Anonymous user", () => {
     test("Goes to the login, and back here after it", async () => {
-      const response = await fetch("http://localhost:3000/", {
+      const response = await fetch(`${orchestrator.origin}/`, {
         redirect: "manual",
       });
 
@@ -92,7 +92,7 @@ describe("GET /", () => {
     describe("Opening the summary", () => {
       test("With no readings yet", async () => {
         const response = await fetch(
-          "http://localhost:3000/",
+          `${orchestrator.origin}/`,
           await orchestrator.asOperator(),
         );
         expect(response.status).toBe(200);
@@ -122,7 +122,7 @@ describe("GET /", () => {
         });
 
         const response = await fetch(
-          "http://localhost:3000/",
+          `${orchestrator.origin}/`,
           await orchestrator.asOperator(),
         );
         expect(response.status).toBe(200);
@@ -162,7 +162,7 @@ describe("GET /", () => {
         });
 
         const response = await fetch(
-          "http://localhost:3000/",
+          `${orchestrator.origin}/`,
           await orchestrator.asOperator(),
         );
         expect(response.status).toBe(200);
@@ -187,7 +187,7 @@ describe("GET /", () => {
         });
 
         const response = await fetch(
-          "http://localhost:3000/",
+          `${orchestrator.origin}/`,
           await orchestrator.asOperator(),
         );
         expect(response.status).toBe(200);
@@ -210,7 +210,7 @@ describe("GET /", () => {
         });
 
         const response = await fetch(
-          "http://localhost:3000/",
+          `${orchestrator.origin}/`,
           await orchestrator.asOperator(),
         );
         expect(response.status).toBe(200);
@@ -403,7 +403,7 @@ describe("GET /", () => {
         ]);
 
         const response = await fetch(
-          "http://localhost:3000/",
+          `${orchestrator.origin}/`,
           await orchestrator.asOperator(),
         );
         expect(response.status).toBe(200);
@@ -478,7 +478,7 @@ describe("GET /", () => {
     });
 
     async function getAs(cookie) {
-      const response = await fetch("http://localhost:3000/", {
+      const response = await fetch(`${orchestrator.origin}/`, {
         headers: { cookie },
       });
       expect(response.status).toBe(200);

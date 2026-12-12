@@ -9,9 +9,14 @@ import session from "#models/session.js";
 import user from "#models/user.js";
 
 const execFileAsync = promisify(execFile);
+// Jest gives each test file a process.env of its own, with the settings of its lane (tests/lane-env.js),
+// which a child process gets only when given: every node this file starts takes it
+const inLane = () => ({ env: process.env });
 
+// The address of the app's server, in the lane of this test file (tests/lanes.js)
+const origin = process.env.APP_ORIGIN;
 // Mailpit, from infra/compose.yaml, keeps the emails the app sends
-const EMAIL_API = "http://127.0.0.1:8025/api/v1";
+const EMAIL_API = process.env.EMAIL_API_URL;
 
 async function waitForAllServices() {
   await waitForWebServer();
@@ -37,7 +42,7 @@ async function waitForAllServices() {
     });
 
     async function fetchStatusPage() {
-      const response = await fetch("http://localhost:3000/api/v1/status");
+      const response = await fetch(`${origin}/api/v1/status`);
 
       if (response.status !== 200) {
         throw new Error(`Status page returned ${response.status}`);
@@ -55,16 +60,22 @@ async function clearDatabase() {
 
 // The migrations route needs an administrator, so the tests run the same script as npm run migrations:up
 async function runPendingMigrations() {
-  await execFileAsync(process.execPath, ["infra/scripts/run-migrations.js"]);
+  await execFileAsync(
+    process.execPath,
+    ["infra/scripts/run-migrations.js"],
+    inLane(),
+  );
 }
 
 // Undoes the newest migration, so that an administrator has one to run. node-pg-migrate loads only
 // as an ES module, which Jest does not, so a node of its own runs it.
 async function rollbackLastMigration() {
-  await execFileAsync(process.execPath, [
-    "--input-type=module",
-    "--eval",
-    `import "#infra/env.js";
+  await execFileAsync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "--eval",
+      `import "#infra/env.js";
     import { resolve } from "node:path";
     import { runner } from "node-pg-migrate";
     await runner({
@@ -75,7 +86,9 @@ async function rollbackLastMigration() {
       migrationsTable: "pgmigrations",
       log: () => {},
     });`,
-  ]);
+    ],
+    inLane(),
+  );
 }
 
 // A user as the sign-up creates it: waiting for the activation link
@@ -196,7 +209,7 @@ async function getLastEmail() {
 // tests' address is left alone, and gives back the token in the email's link
 async function requestPasswordReset(email) {
   await deleteAllEmails();
-  const response = await fetch("http://localhost:3000/api/v1/password-resets", {
+  const response = await fetch(`${origin}/api/v1/password-resets`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -215,7 +228,7 @@ async function requestPasswordReset(email) {
 
 async function requestReading() {
   const response = await fetch(
-    "http://localhost:3000/api/v1/readings",
+    `${origin}/api/v1/readings`,
     await asOperator({
       method: "POST",
     }),
@@ -238,7 +251,7 @@ async function waitForReading(id) {
 
   async function fetchReading() {
     const response = await fetch(
-      `http://localhost:3000/api/v1/readings/${id}`,
+      `${origin}/api/v1/readings/${id}`,
       await asOperator(),
     );
     const reading = await response.json();
@@ -257,7 +270,7 @@ async function waitForReading(id) {
 
 async function requestSignatureSweep() {
   const response = await fetch(
-    "http://localhost:3000/api/v1/signature-sweeps",
+    `${origin}/api/v1/signature-sweeps`,
     await asOperator({ method: "POST" }),
   );
 
@@ -278,7 +291,7 @@ async function waitForSignatureSweep(id) {
 
   async function fetchSweep() {
     const response = await fetch(
-      `http://localhost:3000/api/v1/signature-sweeps/${id}`,
+      `${origin}/api/v1/signature-sweeps/${id}`,
       await asOperator(),
     );
     const sweep = await response.json();
@@ -295,7 +308,7 @@ async function waitForSignatureSweep(id) {
 // With a scope ("approved", "open") the run audits only that group of contracts
 async function requestAuditRun({ scope } = {}) {
   const response = await fetch(
-    "http://localhost:3000/api/v1/audit-runs",
+    `${origin}/api/v1/audit-runs`,
     await asAdministrator({
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -320,7 +333,7 @@ async function waitForAuditRun(id) {
 
   async function fetchRun() {
     const response = await fetch(
-      `http://localhost:3000/api/v1/audit-runs/${id}`,
+      `${origin}/api/v1/audit-runs/${id}`,
       await asAdministrator(),
     );
     const run = await response.json();
@@ -335,7 +348,7 @@ async function waitForAuditRun(id) {
 
 async function requestContractRefresh(sourceCode) {
   const response = await fetch(
-    "http://localhost:3000/api/v1/contract-refreshes",
+    `${origin}/api/v1/contract-refreshes`,
     await asOperator({
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -360,7 +373,7 @@ async function waitForContractRefresh(id) {
 
   async function fetchRefresh() {
     const response = await fetch(
-      `http://localhost:3000/api/v1/contract-refreshes/${id}`,
+      `${origin}/api/v1/contract-refreshes/${id}`,
       await asOperator(),
     );
     const refresh = await response.json();
@@ -375,7 +388,7 @@ async function waitForContractRefresh(id) {
 
 async function requestContractAction(sourceCode, action, statusSeen) {
   const response = await fetch(
-    "http://localhost:3000/api/v1/contract-actions",
+    `${origin}/api/v1/contract-actions`,
     await asApprover({
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -406,7 +419,7 @@ async function waitForContractAction(id) {
 
   async function fetchAction() {
     const response = await fetch(
-      `http://localhost:3000/api/v1/contract-actions/${id}`,
+      `${origin}/api/v1/contract-actions/${id}`,
       await asApprover(),
     );
     const action = await response.json();
@@ -439,11 +452,15 @@ async function compose(...args) {
 // The job pg-boss sends on its own when the cron comes, since a test cannot wait for 3:00. pg-boss
 // loads only as an ES module, which Jest does not, so a node of its own sends it.
 async function sendNightlyJob() {
-  await execFileAsync(process.execPath, [
-    "--input-type=module",
-    "--eval",
-    'const { default: queue } = await import("#infra/queue.js"); await queue.send(queue.names.nightlyRefresh, null);',
-  ]);
+  await execFileAsync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "--eval",
+      'const { default: queue } = await import("#infra/queue.js"); await queue.send(queue.names.nightlyRefresh, null);',
+    ],
+    inLane(),
+  );
 }
 
 // `env` replaces settings for this worker only: an empty value stands for a setting left out
@@ -489,6 +506,7 @@ async function stopWorker(worker) {
 }
 
 const orchestrator = {
+  origin,
   waitForAllServices,
   clearDatabase,
   runPendingMigrations,

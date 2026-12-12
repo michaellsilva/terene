@@ -1,8 +1,10 @@
 import Head from "next/head";
 import Link from "next/link";
-import { useState } from "react";
-import { flushSync } from "react-dom";
 import AccountBar from "#components/account-bar.js";
+import BrokerSheets, {
+  PrintBrokerButton,
+  usePrintBroker,
+} from "#components/broker-sheets.js";
 import ForbiddenPage from "#components/forbidden-page.js";
 import {
   countOf,
@@ -10,6 +12,7 @@ import {
   formatDate,
   formatInteger,
   formatMoment,
+  formatName,
   formatShare,
 } from "#components/format.js";
 import NoCities from "#components/no-cities.js";
@@ -26,7 +29,6 @@ import {
 import controller from "#infra/controller.js";
 import { ServiceError } from "#infra/errors.js";
 import authorization from "#models/authorization.js";
-import contractStatus from "#models/contract-status.js";
 import pendencyKind from "#models/pendency-kind.js";
 import report from "#models/report.js";
 import layout from "../styles/layout.module.css";
@@ -76,29 +78,17 @@ export default function Pendencies({ user, forbidden, ...props }) {
 function PendenciesContent({ user, pendencies, databaseError }) {
   const seesNoCity = authorization.visibleCities(user)?.length === 0;
   const hasData = pendencies?.reading && pendencies.total > 0 && !seesNoCity;
-  // The broker whose sheet alone is being printed
-  const [printing, setPrinting] = useState(null);
-
-  // The print dialog with only the broker's sheet, the PDF named after them; once the dialog closes,
-  // "Baixar PDF" prints every sheet again. The sheet is on the page and the name on the tab before
-  // the dialog opens.
-  function printBroker(broker) {
-    window.addEventListener("afterprint", () => setPrinting(null), {
-      once: true,
-    });
-    flushSync(() => setPrinting(broker));
-    document.title = documentTitle(pendencies, broker);
-    window.print();
-  }
+  // "Baixar PDF do corretor"
+  const { printing, printBroker, className } = usePrintBroker((broker) =>
+    documentTitle(pendencies, broker),
+  );
 
   return (
     <>
       <Head>
         <title>{documentTitle(pendencies, printing)}</title>
       </Head>
-      <main
-        className={`${layout.page} ${layout.wide} ${printing ? styles.printingOne : ""}`}
-      >
+      <main className={`${layout.page} ${layout.wide} ${className}`}>
         <AccountBar user={user} />
         <header className={layout.header}>
           <div>
@@ -165,7 +155,7 @@ function PendenciesContent({ user, pendencies, databaseError }) {
               {`"Aberta há" conta os dias desde o pedido mais antigo ainda aberto no chat; os da conferência automática contam da última mensagem dela. Entram Com pendência e Aprovado com pendência. Fonte: leitura de ${formatMoment(pendencies.reading.finished_at)}.`}
             </p>
 
-            <PrintedContracts pendencies={pendencies} only={printing} />
+            <PrintedSheets pendencies={pendencies} only={printing} />
           </>
         )}
       </main>
@@ -201,14 +191,14 @@ function Brokers({ pendencies, onPrint }) {
             <details className={styles.broker}>
               <summary className={styles.brokerRow}>
                 <span className={styles.brokerName}>
-                  {broker.name ?? "Sem corretor"}
+                  {formatName(broker.name) ?? "Sem corretor"}
                 </span>
                 <span className={styles.brokerTotal}>
                   {formatInteger(broker.total)}
                 </span>
                 <span>
                   <StackedBar
-                    label={broker.name ?? "Sem corretor"}
+                    label={formatName(broker.name) ?? "Sem corretor"}
                     max={largest}
                     segments={kinds.map((kind) => ({
                       key: kind.id,
@@ -225,15 +215,7 @@ function Brokers({ pendencies, onPrint }) {
                 </span>
               </summary>
               <div className={`${styles.brokerContracts} ${styles.noPrint}`}>
-                <div className={styles.brokerActions}>
-                  <button
-                    type="button"
-                    className={layout.secondaryButton}
-                    onClick={() => onPrint(broker)}
-                  >
-                    Baixar PDF do corretor
-                  </button>
-                </div>
+                <PrintBrokerButton onClick={() => onPrint(broker)} />
                 <BrokerContracts broker={broker} columns={columns} />
               </div>
             </details>
@@ -254,57 +236,25 @@ function Brokers({ pendencies, onPrint }) {
   );
 }
 
-// Development and status get a column only when there is more than one
+// Development gets a column only when there is more than one. The status does not: Com pendência
+// and Aprovado com pendência are the same to whoever chases the pendência.
 function columnsOf(pendencies) {
   return {
     development:
       pendencies.development === null && pendencies.developments.length > 1,
-    status: pendencies.statuses.length > 1,
   };
 }
 
-// A broker's contracts, from the one open the longest. On a sheet, the table has a heading, which the
-// browser repeats on every sheet the table takes, the same column widths for every broker and the
-// items that "ver itens" opens on the screen.
-function BrokerContracts({ broker, columns, heading = null }) {
-  const onSheet = heading !== null;
-
+// A broker's contracts, from the one open the longest
+function BrokerContracts({ broker, columns }) {
   return (
     <div className={styles.tableScroll}>
-      <table
-        className={`${styles.table} ${styles.contracts} ${onSheet ? styles.sheetTable : ""}`}
-      >
-        {onSheet && (
-          <colgroup>
-            <col className={styles.codeColumn} />
-            {columns.development && (
-              <col className={styles.developmentColumn} />
-            )}
-            <col className={styles.identifierColumn} />
-            {columns.status && <col className={styles.statusColumn} />}
-            <col className={styles.reviewerColumn} />
-            <col className={styles.ageColumn} />
-            <col />
-          </colgroup>
-        )}
+      <table className={`${styles.table} ${styles.contracts}`}>
         <thead>
-          {onSheet && (
-            <tr>
-              <th
-                colSpan={
-                  5 + Number(columns.development) + Number(columns.status)
-                }
-                className={styles.sheetHeading}
-              >
-                {heading}
-              </th>
-            </tr>
-          )}
           <tr>
             <th scope="col">Código</th>
             {columns.development && <th scope="col">Empreendimento</th>}
             <th scope="col">Identificador</th>
-            {columns.status && <th scope="col">Status</th>}
             <th scope="col">Atendente</th>
             <th scope="col">Aberta há</th>
             <th scope="col">Pendência</th>
@@ -316,15 +266,10 @@ function BrokerContracts({ broker, columns, heading = null }) {
               <td>{row.source_code}</td>
               {columns.development && <td>{row.development}</td>}
               <td className={styles.age}>{row.identifier}</td>
-              {columns.status && (
-                <td>{contractStatus.find(row.status).short}</td>
-              )}
-              <td>{row.reviewer ?? "–"}</td>
-              <td className={styles.age}>
-                {row.open_days === null ? "–" : formatAge(row.open_days)}
-              </td>
+              <td>{formatName(row.reviewer) ?? "–"}</td>
+              <td className={styles.age}>{ageOf(row.open_days)}</td>
               <td>
-                <PendencyCell pendency={row.pendency} expanded={onSheet} />
+                <PendencyCell pendency={row.pendency} />
               </td>
             </tr>
           ))}
@@ -334,45 +279,54 @@ function BrokerContracts({ broker, columns, heading = null }) {
   );
 }
 
-// Only in the PDF, after the overview: each broker on a sheet of their own, which says what report it
-// comes from, so it makes sense printed alone. With only, just that broker's sheet.
-function PrintedContracts({ pendencies, only = null }) {
-  const columns = columnsOf(pendencies);
-  const report = [
-    "Pendências por corretor",
-    placeOf(pendencies),
-    `posição de ${formatMoment(pendencies.reading.finished_at)}`,
-  ].join(" · ");
+// The PDF's sheet per broker, with the items that "ver itens" opens on the screen
+function PrintedSheets({ pendencies, only }) {
+  const kinds = pendencyKind.list.filter(
+    (kind) => pendencies.kinds[kind.id] > 0,
+  );
 
   return (
-    <section className={styles.printOnly} aria-hidden="true">
-      {pendencies.brokers
-        .filter((broker) => only === null || broker.name === only.name)
-        .map((broker) => (
-          <div key={broker.name ?? "nobody"} className={styles.sheet}>
-            <BrokerContracts
-              broker={broker}
-              columns={columns}
-              heading={
-                <>
-                  <span className={styles.sheetReport}>{report}</span>
-                  <span className={styles.brokerTitle}>
-                    {broker.name ?? "Sem corretor"}{" "}
-                    <span>
-                      {`· ${countOf(broker.total, "contrato", "contratos")}${
-                        broker.oldest_days === null
-                          ? ""
-                          : ` · mais antiga ${broker.oldest_days === 0 ? "de hoje" : `há ${formatAge(broker.oldest_days)}`}`
-                      }`}
-                    </span>
-                  </span>
-                </>
-              }
-            />
-          </div>
-        ))}
-    </section>
+    <BrokerSheets
+      report={[
+        "Pendências por corretor",
+        placeOf(pendencies),
+        `posição de ${formatMoment(pendencies.reading.finished_at)}`,
+      ].join(" · ")}
+      brokers={pendencies.brokers}
+      only={only}
+      factsOf={(broker) => [
+        countOf(broker.total, "contrato", "contratos"),
+        broker.oldest_days !== null &&
+          `mais antiga ${broker.oldest_days === 0 ? "de hoje" : `há ${formatAge(broker.oldest_days)}`}`,
+      ]}
+      tallyOf={(broker) =>
+        kinds.map((kind) => ({
+          key: kind.id,
+          label: kind.label,
+          color: kind.color,
+          count: broker.kinds[kind.id],
+        }))
+      }
+      columns={[
+        {
+          key: "age",
+          label: "Aberta há",
+          width: "9%",
+          nowrap: true,
+          cell: (row) => ageOf(row.open_days),
+        },
+        {
+          key: "pendency",
+          label: "Pendência",
+          cell: (row) => <PendencyCell pendency={row.pendency} expanded />,
+        },
+      ]}
+    />
   );
+}
+
+function ageOf(days) {
+  return days === null ? "–" : formatAge(days);
 }
 
 // "Cidade Alfa · 137 contratos de 41 corretores · posição de 06/12 às 14h22"
@@ -400,7 +354,7 @@ function placeOf(pendencies) {
 function documentTitle(pendencies, broker = null) {
   return [
     "Pendências por corretor",
-    broker && (broker.name ?? "Sem corretor"),
+    broker && (formatName(broker.name) ?? "Sem corretor"),
     pendencies?.development ?? pendencies?.city,
     pendencies?.reading &&
       formatDate(pendencies.reading.finished_at).replaceAll("/", "-"),

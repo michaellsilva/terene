@@ -1,7 +1,10 @@
 import database from "#infra/database.js";
 import orchestrator from "#tests/orchestrator.js";
 
-const RESET_LINK = /^http:\/\/localhost:3000\/recuperar-senha\/([\w-]{64})$/m;
+const RESET_LINK = new RegExp(
+  `^${RegExp.escape(orchestrator.origin)}/recuperar-senha/([\\w-]{64})$`,
+  "m",
+);
 
 beforeAll(async () => {
   await orchestrator.waitForAllServices();
@@ -15,7 +18,7 @@ beforeEach(async () => {
 
 // The address is the one Vercel would put in x-forwarded-for
 async function post(body, { address, headers } = {}) {
-  return fetch("http://localhost:3000/api/v1/password-resets", {
+  return fetch(`${orchestrator.origin}/api/v1/password-resets`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -126,7 +129,7 @@ describe("POST /api/v1/password-resets", () => {
           "Recebemos um pedido para trocar a senha do Terene com este email, mas não há conta com ele.",
         );
         expect(email.text).toContain(
-          "Para criar uma conta, acesse http://localhost:3000/cadastro",
+          `Para criar uma conta, acesse ${orchestrator.origin}/cadastro`,
         );
         expect(email.text).not.toMatch(RESET_LINK);
 

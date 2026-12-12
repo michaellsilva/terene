@@ -9,7 +9,7 @@ beforeAll(async () => {
 
 async function get(query = {}) {
   return fetch(
-    `http://localhost:3000/api/v1/contracts?${new URLSearchParams(query)}`,
+    `${orchestrator.origin}/api/v1/contracts?${new URLSearchParams(query)}`,
     await orchestrator.asOperator(),
   );
 }
@@ -53,7 +53,7 @@ const PENDENCY = {
 describe("GET /api/v1/contracts", () => {
   describe("Anonymous user", () => {
     test("Is refused without the feature", async () => {
-      const response = await fetch("http://localhost:3000/api/v1/contracts");
+      const response = await fetch(`${orchestrator.origin}/api/v1/contracts`);
       expect(response.status).toBe(403);
       expect(await response.json()).toEqual(
         orchestrator.forbidden("read:contract"),
@@ -458,7 +458,7 @@ describe("GET /api/v1/contracts", () => {
 
         // A city it does not see is like one the reading does not have
         const response = await fetch(
-          "http://localhost:3000/api/v1/contracts?city=Cidade+Alfa",
+          `${orchestrator.origin}/api/v1/contracts?city=Cidade+Alfa`,
           { headers: { cookie } },
         );
         expect(response.status).toBe(200);
@@ -476,9 +476,12 @@ describe("GET /api/v1/contracts", () => {
           cities: [],
         });
 
-        const response = await fetch("http://localhost:3000/api/v1/contracts", {
-          headers: { cookie },
-        });
+        const response = await fetch(
+          `${orchestrator.origin}/api/v1/contracts`,
+          {
+            headers: { cookie },
+          },
+        );
         expect(response.status).toBe(200);
 
         const body = await response.json();
@@ -507,9 +510,12 @@ describe("GET /api/v1/contracts", () => {
           cities: ["20"],
         });
 
-        const response = await fetch("http://localhost:3000/api/v1/contracts", {
-          headers: { cookie },
-        });
+        const response = await fetch(
+          `${orchestrator.origin}/api/v1/contracts`,
+          {
+            headers: { cookie },
+          },
+        );
         expect(response.status).toBe(200);
         expect((await response.json()).latestReading).toEqual({
           id: readingId,

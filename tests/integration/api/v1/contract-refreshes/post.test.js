@@ -10,7 +10,7 @@ beforeAll(async () => {
 
 async function post(body) {
   return fetch(
-    "http://localhost:3000/api/v1/contract-refreshes",
+    `${orchestrator.origin}/api/v1/contract-refreshes`,
     await orchestrator.asOperator({
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -23,7 +23,7 @@ describe("POST /api/v1/contract-refreshes", () => {
   describe("Anonymous user", () => {
     test("Is refused without the feature", async () => {
       const response = await fetch(
-        "http://localhost:3000/api/v1/contract-refreshes",
+        `${orchestrator.origin}/api/v1/contract-refreshes`,
         { method: "POST" },
       );
       expect(response.status).toBe(403);
@@ -122,7 +122,7 @@ describe("POST /api/v1/contract-refreshes", () => {
       const { cookie } = await orchestrator.createAuthenticatedUser();
 
       const response = await fetch(
-        "http://localhost:3000/api/v1/contract-refreshes",
+        `${orchestrator.origin}/api/v1/contract-refreshes`,
         {
           method: "POST",
           headers: { "content-type": "application/json", cookie },
@@ -144,7 +144,7 @@ describe("POST /api/v1/contract-refreshes", () => {
       });
 
       const response = await fetch(
-        "http://localhost:3000/api/v1/contract-refreshes",
+        `${orchestrator.origin}/api/v1/contract-refreshes`,
         {
           method: "POST",
           headers: { "content-type": "application/json", cookie },

@@ -55,7 +55,7 @@ async function read(contracts) {
 
 async function pendencies(status = "pending") {
   const response = await fetch(
-    `http://localhost:3000/api/v1/contracts?status=${status}&signature=all`,
+    `${orchestrator.origin}/api/v1/contracts?status=${status}&signature=all`,
     await orchestrator.asOperator(),
   );
   expect(response.status).toBe(200);
@@ -263,7 +263,7 @@ describe("Worker process", () => {
       });
 
       const approved = await fetch(
-        "http://localhost:3000/api/v1/contracts?status=approved&signature=all",
+        `${orchestrator.origin}/api/v1/contracts?status=approved&signature=all`,
         await orchestrator.asOperator(),
       ).then((response) => response.json());
 
@@ -437,7 +437,7 @@ describe("Worker process", () => {
       await retry(
         async () => {
           const response = await fetch(
-            `http://localhost:3000/api/v1/readings/${id}`,
+            `${orchestrator.origin}/api/v1/readings/${id}`,
             await orchestrator.asOperator(),
           );
           const current = await response.json();

@@ -7,7 +7,7 @@ beforeAll(async () => {
 });
 
 async function remove(cookie) {
-  return fetch("http://localhost:3000/api/v1/sessions", {
+  return fetch(`${orchestrator.origin}/api/v1/sessions`, {
     method: "DELETE",
     headers: cookie ? { cookie } : {},
   });
@@ -64,7 +64,7 @@ describe("DELETE /api/v1/sessions", () => {
       );
 
       // The same cookie no longer works
-      const userResponse = await fetch("http://localhost:3000/api/v1/user", {
+      const userResponse = await fetch(`${orchestrator.origin}/api/v1/user`, {
         headers: { cookie },
       });
       expect(userResponse.status).toBe(401);

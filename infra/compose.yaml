@@ -21,7 +21,7 @@ services:
       - database:/var/lib/postgresql
 
   # Catches every email the app sends in development and in the tests, with an API to read them
-  email:
+  email: &email
     image: axllent/mailpit:v1.34.1
     ports:
       - "127.0.0.1:1025:1025"
@@ -31,6 +31,21 @@ services:
       interval: 1s
       timeout: 5s
       retries: 60
+
+  # The email servers of the second and third lanes of `npm test` (tests/lanes.js), which starts them
+  email-lane-2:
+    <<: *email
+    profiles: [test-lanes]
+    ports:
+      - "127.0.0.1:1026:1025"
+      - "127.0.0.1:8026:8025"
+
+  email-lane-3:
+    <<: *email
+    profiles: [test-lanes]
+    ports:
+      - "127.0.0.1:1027:1025"
+      - "127.0.0.1:8027:8025"
 
 volumes:
   database:

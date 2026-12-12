@@ -10,7 +10,7 @@ describe("GET /api/v1/status", () => {
   describe("Anonymous user", () => {
     describe("Retrieving current system status", () => {
       test("With the database available, without its version", async () => {
-        const response = await fetch("http://localhost:3000/api/v1/status");
+        const response = await fetch(`${orchestrator.origin}/api/v1/status`);
         expect(response.status).toBe(200);
 
         const responseBody = await response.json();
@@ -35,7 +35,7 @@ describe("GET /api/v1/status", () => {
       });
 
       test("Returns ServiceError", async () => {
-        const response = await fetch("http://localhost:3000/api/v1/status");
+        const response = await fetch(`${orchestrator.origin}/api/v1/status`);
         expect(response.status).toBe(503);
 
         const responseBody = await response.json();
@@ -53,7 +53,7 @@ describe("GET /api/v1/status", () => {
   describe("Default user", () => {
     test("Sees the same as an anonymous user", async () => {
       const response = await fetch(
-        "http://localhost:3000/api/v1/status",
+        `${orchestrator.origin}/api/v1/status`,
         await orchestrator.asOperator(),
       );
       expect(response.status).toBe(200);
@@ -70,7 +70,7 @@ describe("GET /api/v1/status", () => {
   describe("Admin user", () => {
     test("Sees the database version too", async () => {
       const response = await fetch(
-        "http://localhost:3000/api/v1/status",
+        `${orchestrator.origin}/api/v1/status`,
         await orchestrator.asAdministrator(),
       );
       expect(response.status).toBe(200);

@@ -8,7 +8,7 @@ beforeAll(async () => {
 });
 
 async function get(cookie) {
-  return fetch("http://localhost:3000/api/v1/user", {
+  return fetch(`${orchestrator.origin}/api/v1/user`, {
     headers: cookie ? { cookie } : {},
   });
 }

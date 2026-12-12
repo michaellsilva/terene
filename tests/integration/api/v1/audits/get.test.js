@@ -163,7 +163,7 @@ beforeAll(async () => {
 
 async function get(query = "", options) {
   return fetch(
-    `http://localhost:3000/api/v1/audits${query}`,
+    `${orchestrator.origin}/api/v1/audits${query}`,
     options ?? (await orchestrator.asAdministrator()),
   );
 }

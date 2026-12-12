@@ -1,8 +1,10 @@
 import database from "#infra/database.js";
 import orchestrator from "#tests/orchestrator.js";
 
-const ACTIVATION_LINK =
-  /^http:\/\/localhost:3000\/cadastro\/ativar\/[0-9a-f-]{36}$/m;
+const ACTIVATION_LINK = new RegExp(
+  `^${RegExp.escape(orchestrator.origin)}/cadastro/ativar/[0-9a-f-]{36}$`,
+  "m",
+);
 
 beforeAll(async () => {
   await orchestrator.waitForAllServices();
@@ -15,7 +17,7 @@ beforeEach(async () => {
 });
 
 async function post(body, options = {}) {
-  return fetch("http://localhost:3000/api/v1/users", {
+  return fetch(`${orchestrator.origin}/api/v1/users`, {
     ...options,
     method: "POST",
     headers: { "content-type": "application/json", ...options.headers },

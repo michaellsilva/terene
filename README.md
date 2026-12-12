@@ -180,7 +180,8 @@ A página inicial tem os links das três telas de relatório. As três usam a ú
 
 Cada tela tem dois botões:
 
-- **Baixar PDF**: abre a impressão do navegador, já em A4 e sem os filtros e botões; é só escolher "Salvar como PDF". O PDF de pendências traz o resumo e, depois, os contratos de cada corretor numa folha só dele, com o nome no alto de cada folha: dá para imprimir uma folha por corretor, e o "Baixar PDF do corretor", dentro de cada corretor, imprime só a folha dele, com o nome dele no arquivo.
+- **Baixar PDF**: abre a impressão do navegador, já em A4 e sem os filtros e botões; é só escolher "Salvar como PDF". O PDF de pendências e o de aprovados sem assinatura trazem o resumo e, depois, os contratos de cada corretor numa folha só dele. No alto da folha vão o nome, quantos contratos, o empreendimento (quando ele tem um só) e quantos de cada tipo; a tabela começa pelas colunas da lista de contratos (Código, Identificador, Atendente) e termina nas do relatório. Dá para imprimir uma folha por corretor, e o "Baixar PDF do corretor", dentro de cada corretor, imprime só a folha dele, com o nome dele no arquivo.
+- Nos relatórios, na tela, no PDF e na imagem, os nomes de corretores e atendentes saem como "Nome Sobrenome", mesmo quando o sistema de origem os escreve em maiúsculas. O empreendimento sai como está lá.
 - **Baixar imagem**: baixa um PNG de 1080x1350, no formato dos posts que eram feitos à mão. A imagem vem de `/api/v1/report-images/summary`, `/api/v1/report-images/pendencies` e `/api/v1/report-images/signatures` (`city`, `development` e, no resumo, `day`). Ela é desenhada no servidor com o `next/og` e a fonte Inter (`@fontsource/inter`), que o `next.config.js` leva junto para a função na Vercel.
 
 ## Auditoria dos cadastros
@@ -304,11 +305,14 @@ npm run users:grant:production -- <usuario>     # administrador em produção
 Só testes de integração: Postgres de verdade em Docker, Next rodando e chamadas HTTP reais.
 
 ```bash
-npm test                                                 # todas as suítes
+npm test                                                 # todas as suítes, em três faixas
 npm test -- tests/integration/api/v1/status/get.test.js  # uma suíte
+TEST_LANES=1 npm test                                    # todas, uma de cada vez
 ```
 
-Os testes usam um banco próprio (`local_test_db`) e o `.env.test`, nunca o `.env.local`. O sistema de origem é um servidor falso (`tests/fake-source.js`) que escuta onde o `SOURCE_URL` aponta: `127.0.0.1:4010` no `.env.test`, ou outra porta pelo ambiente (`SOURCE_URL=http://127.0.0.1:4011 npm test`). Os emails vão para o Mailpit, e os testes os leem pela API dele. Pare o `npm run dev` antes do `npm test`: os dois usam a porta 3000.
+Os testes usam um banco próprio (`local_test_db`) e o `.env.test`, nunca o `.env.local`. O sistema de origem é um servidor falso (`tests/fake-source.js`) que escuta onde o `SOURCE_URL` aponta: `127.0.0.1:4010` no `.env.test`, ou outra porta pelo ambiente (`SOURCE_URL=http://127.0.0.1:4020 npm test`; as outras faixas usam as portas seguintes).
+
+Sem arquivo, o `npm test` roda as suítes em três faixas ao mesmo tempo (`infra/scripts/run-tests.js` e `tests/lanes.js`), e cada worker do Jest fica com uma faixa. Cada faixa tem o seu banco (`local_test_db`, `local_test_db_2` e `local_test_db_3`), o seu `next dev` (portas 3000, 3001 e 3002), o seu sistema falso e o seu Mailpit (o do `infra/compose.yaml` e os `email-lane-2` e `email-lane-3`, que o `npm test` sobe). Assim um arquivo nunca limpa o banco de outro. Os arquivos que desligam o Postgres, que as faixas dividem, rodam depois, sozinhos. Com um arquivo ou uma pasta, roda uma faixa só, um arquivo de cada vez. Num teste, o endereço do app é `orchestrator.origin`, nunca `localhost:3000`. Os emails vão para o Mailpit, e os testes os leem pela API dele. Pare o `npm run dev` antes do `npm test`: os dois usam a porta 3000.
 
 ### O bot
 

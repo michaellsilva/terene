@@ -82,7 +82,7 @@ async function audit(options) {
 
 async function list(query = {}) {
   const response = await fetch(
-    `http://localhost:3000/api/v1/audits?${new URLSearchParams({ verdict: "all", ...query })}`,
+    `${orchestrator.origin}/api/v1/audits?${new URLSearchParams({ verdict: "all", ...query })}`,
     await orchestrator.asAdministrator(),
   );
   expect(response.status).toBe(200);

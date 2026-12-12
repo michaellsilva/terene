@@ -9,6 +9,7 @@ import {
   formatDayKey,
   formatInteger,
   formatMoment,
+  formatName,
   formatShare,
   weekdayOf,
 } from "#components/format.js";
@@ -295,7 +296,7 @@ function People({ title, column, note, rows, statuses, nobody }) {
             {rows.map((row) => (
               <tr key={row.name ?? "nobody"}>
                 <td className={row.name === null ? styles.muted : undefined}>
-                  {row.name ?? nobody}
+                  {formatName(row.name) ?? nobody}
                 </td>
                 {statuses.map((status) => (
                   <td
@@ -312,7 +313,7 @@ function People({ title, column, note, rows, statuses, nobody }) {
                 </td>
                 <td className={styles.barCell}>
                   <StackedBar
-                    label={row.name ?? nobody}
+                    label={formatName(row.name) ?? nobody}
                     max={largest}
                     segments={segmentsOf(row.counts)}
                   />

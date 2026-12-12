@@ -54,7 +54,7 @@ async function sweep() {
 
 async function list(query = {}) {
   const response = await fetch(
-    `http://localhost:3000/api/v1/contracts?${new URLSearchParams({ status: "approved", signature: "all", ...query })}`,
+    `${orchestrator.origin}/api/v1/contracts?${new URLSearchParams({ status: "approved", signature: "all", ...query })}`,
     await orchestrator.asOperator(),
   );
   expect(response.status).toBe(200);
@@ -504,7 +504,7 @@ describe("Worker process", () => {
       await retry(
         async () => {
           const response = await fetch(
-            `http://localhost:3000/api/v1/signature-sweeps/${id}`,
+            `${orchestrator.origin}/api/v1/signature-sweeps/${id}`,
             await orchestrator.asOperator(),
           );
           const current = await response.json();

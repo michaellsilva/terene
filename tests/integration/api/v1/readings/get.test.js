@@ -10,7 +10,7 @@ beforeAll(async () => {
 describe("GET /api/v1/readings", () => {
   describe("Anonymous user", () => {
     test("Is refused without the feature", async () => {
-      const response = await fetch("http://localhost:3000/api/v1/readings");
+      const response = await fetch(`${orchestrator.origin}/api/v1/readings`);
       expect(response.status).toBe(403);
       expect(await response.json()).toEqual(
         orchestrator.forbidden("read:reading"),
@@ -22,7 +22,7 @@ describe("GET /api/v1/readings", () => {
     describe("Listing readings", () => {
       test("With no readings yet", async () => {
         const response = await fetch(
-          "http://localhost:3000/api/v1/readings",
+          `${orchestrator.origin}/api/v1/readings`,
           await orchestrator.asOperator(),
         );
         expect(response.status).toBe(200);
@@ -37,7 +37,7 @@ describe("GET /api/v1/readings", () => {
         const second = await orchestrator.requestReading();
 
         const response = await fetch(
-          "http://localhost:3000/api/v1/readings",
+          `${orchestrator.origin}/api/v1/readings`,
           await orchestrator.asOperator(),
         );
         expect(response.status).toBe(200);
@@ -80,7 +80,7 @@ describe("GET /api/v1/readings", () => {
         cities: ["20"],
       });
 
-      const response = await fetch("http://localhost:3000/api/v1/readings", {
+      const response = await fetch(`${orchestrator.origin}/api/v1/readings`, {
         headers: { cookie },
       });
       expect(response.status).toBe(200);
@@ -128,7 +128,7 @@ describe("GET /api/v1/readings", () => {
       });
 
       const single = await fetch(
-        `http://localhost:3000/api/v1/readings/${readingId}`,
+        `${orchestrator.origin}/api/v1/readings/${readingId}`,
         { headers: { cookie } },
       );
       expect(single.status).toBe(200);
@@ -147,7 +147,7 @@ describe("GET /api/v1/readings", () => {
       });
 
       const response = await fetch(
-        `http://localhost:3000/api/v1/readings/${readingId}`,
+        `${orchestrator.origin}/api/v1/readings/${readingId}`,
         { headers: { cookie } },
       );
       expect(response.status).toBe(200);
@@ -182,7 +182,7 @@ describe("GET /api/v1/readings", () => {
       });
 
       const response = await fetch(
-        `http://localhost:3000/api/v1/readings/${readingId}`,
+        `${orchestrator.origin}/api/v1/readings/${readingId}`,
         { headers: { cookie } },
       );
       expect(response.status).toBe(200);
@@ -213,7 +213,7 @@ describe("GET /api/v1/readings", () => {
       ]);
 
       const everyCity = await fetch(
-        `http://localhost:3000/api/v1/readings/${readingId}`,
+        `${orchestrator.origin}/api/v1/readings/${readingId}`,
         await orchestrator.asOperator(),
       );
       expect(everyCity.status).toBe(200);
@@ -234,7 +234,7 @@ describe("GET /api/v1/readings", () => {
       });
 
       const response = await fetch(
-        `http://localhost:3000/api/v1/readings/${readingId}`,
+        `${orchestrator.origin}/api/v1/readings/${readingId}`,
         { headers: { cookie } },
       );
       expect(response.status).toBe(200);
@@ -265,7 +265,7 @@ describe("GET /api/v1/readings", () => {
       });
 
       const response = await fetch(
-        `http://localhost:3000/api/v1/readings/${readingId}`,
+        `${orchestrator.origin}/api/v1/readings/${readingId}`,
         { headers: { cookie } },
       );
       expect(response.status).toBe(200);

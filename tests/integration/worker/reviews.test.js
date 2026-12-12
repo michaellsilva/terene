@@ -415,7 +415,7 @@ describe("Worker process", () => {
       await read([contractIn(STATUS.pending, 2), sourceContract(3)]);
 
       const response = await fetch(
-        "http://localhost:3000/api/v1/reviews?verdict=all",
+        `${orchestrator.origin}/api/v1/reviews?verdict=all`,
         await orchestrator.asAdministrator(),
       );
       const responseBody = await response.json();
