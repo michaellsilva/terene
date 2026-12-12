@@ -179,42 +179,56 @@ async function findAll() {
 }
 
 // What an administrator changes on the users page: the cities the account sees (null for every city,
-// the ones read now and the ones that come later) and whether it may read the source system again
-// ("Pode buscar": Ler agora, Atualizar and Verificar assinaturas). What is left out stays as it was.
+// the ones read now and the ones that come later), whether it may read the source system again
+// ("Pode buscar": Ler agora, Atualizar and Verificar assinaturas) and whether it sees the attendant of
+// each contract ("Vê atendentes"). What is left out stays as it was.
 async function updatePermissions(username, input) {
   const current = await findOneByUsername(username);
   const changesCities = input?.cities !== undefined;
   const changesSearch = input?.search !== undefined;
+  const changesReviewers = input?.reviewers !== undefined;
 
-  if (!changesCities && !changesSearch) {
+  if (!changesCities && !changesSearch && !changesReviewers) {
     throw new ValidationError({
       message: "Nada para atualizar.",
-      action: "Envie cities, search ou os dois.",
+      action: "Envie cities, search, reviewers ou mais de um.",
     });
   }
 
   const cities = changesCities ? validCities(input.cities) : null;
-  const search = changesSearch ? validSearch(input.search) : null;
+  const toggles = [
+    changesSearch && {
+      on: validSearch(input.search),
+      features: authorization.features.search,
+    },
+    changesReviewers && {
+      on: validReviewers(input.reviewers, current),
+      features: authorization.features.reviewer,
+    },
+  ].filter(Boolean);
+  const added = toggles
+    .filter(({ on }) => on)
+    .flatMap(({ features }) => features);
+  const removed = toggles
+    .filter(({ on }) => !on)
+    .flatMap(({ features }) => features);
 
   const result = await database.query({
     text: `
       UPDATE users SET
         cities = CASE WHEN $2::boolean THEN $3::varchar[] ELSE cities END,
         features = CASE
-          WHEN $4::boolean IS NULL THEN features
-          WHEN $4::boolean THEN ARRAY(SELECT DISTINCT unnest(features || $5::varchar[]) ORDER BY 1)
-          ELSE ARRAY(SELECT unnest(features) EXCEPT SELECT unnest($5::varchar[]) ORDER BY 1)
+          WHEN cardinality($4::varchar[]) = 0 AND cardinality($5::varchar[]) = 0 THEN features
+          ELSE ARRAY(
+            SELECT DISTINCT feature FROM unnest(features || $4::varchar[]) AS feature
+            WHERE feature <> ALL($5::varchar[])
+            ORDER BY 1
+          )
         END,
         updated_at = now()
       WHERE id = $1
       RETURNING ${PUBLIC_COLUMNS};`,
-    values: [
-      current.id,
-      changesCities,
-      cities,
-      search,
-      authorization.features.search,
-    ],
+    values: [current.id, changesCities, cities, added, removed],
   });
 
   return result.rows[0];
@@ -290,6 +304,27 @@ function validSearch(value) {
       message: "Informe search como true ou false.",
       action:
         "true deixa a conta pedir leituras ao sistema de origem; false tira essa permissão.",
+    });
+  }
+
+  return value;
+}
+
+// An administrator always sees the attendants: taking it away would hide them from who gives it
+function validReviewers(value, account) {
+  if (typeof value !== "boolean") {
+    throw new ValidationError({
+      message: "Informe reviewers como true ou false.",
+      action:
+        "true deixa a conta ver o atendente de cada contrato; false tira essa permissão.",
+    });
+  }
+
+  if (!value && authorization.isAdministrator(account)) {
+    throw new ValidationError({
+      message: "Um administrador sempre vê os atendentes.",
+      action:
+        "Para tirar essa permissão, tire antes as de administrador da conta com npm run users:grant -- <usuario> --revoke.",
     });
   }
 

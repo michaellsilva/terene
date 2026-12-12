@@ -68,7 +68,7 @@ describe("GET /usuarios", () => {
       );
     });
 
-    test("Lists the accounts with their cities and whether they may search", async () => {
+    test("Lists the accounts with their cities, whether they may search and whether they see the attendants", async () => {
       await seed.insertDoneReading({
         cities: [seed.CITY, { code: "20", name: "Cidade Beta" }],
       });
@@ -95,6 +95,9 @@ describe("GET /usuarios", () => {
       expect(operator).toMatch(
         checkbox("<span[^>]*>operador pode buscar", { checked: true }),
       );
+      expect(operator).toMatch(
+        checkbox("<span[^>]*>operador vê atendentes", { checked: true }),
+      );
 
       // Some cities, one of them no longer read, and no search
       const limited = rowOf(html, "Bruna");
@@ -103,6 +106,8 @@ describe("GET /usuarios", () => {
       expect(limited).toMatch(checkbox("Cidade Beta", { checked: true }));
       expect(limited).toMatch(checkbox("Cidade 99", { checked: true }));
       expect(limited).toMatch(checkbox("<span[^>]*>Bruna pode buscar"));
+      // A new account starts without the attendants
+      expect(limited).toMatch(checkbox("<span[^>]*>Bruna vê atendentes"));
 
       const pending = rowOf(html, "zeca.pendente");
       expect(pending).toContain(">Esperando ativação<");
@@ -110,6 +115,13 @@ describe("GET /usuarios", () => {
       const administrator = rowOf(html, "administrador");
       expect(administrator).toContain(">Administrador<");
       expect(administrator).toContain("(você)");
+      // An administrator always sees them
+      expect(administrator).toMatch(
+        checkbox("<span[^>]*>administrador vê atendentes", {
+          checked: true,
+          disabled: true,
+        }),
+      );
     });
   });
 });

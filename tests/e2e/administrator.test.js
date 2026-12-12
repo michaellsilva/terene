@@ -114,7 +114,7 @@ test.beforeAll(async () => {
 });
 
 test.describe("An administrator", () => {
-  test("Gives a new colleague a city, lets them search and opens the audit", async ({
+  test("Gives a new colleague a city, lets them search and see the attendants, and opens the audit", async ({
     page: colleaguePage,
     browser,
   }) => {
@@ -180,6 +180,38 @@ test.describe("An administrator", () => {
       await expect(
         colleaguePage.getByRole("button", { name: "Ler agora" }),
       ).toBeVisible();
+    });
+
+    await test.step("The colleague sees the contracts, but not who has each one", async () => {
+      await colleaguePage.goto("/contratos?status=pending");
+
+      await expect(
+        colleaguePage.getByRole("columnheader", { name: "Corretor" }),
+      ).toBeVisible();
+      await expect(
+        colleaguePage.getByRole("columnheader", { name: "Atendente" }),
+      ).toHaveCount(0);
+      await expect(colleaguePage.getByText("Atendente Ana")).toHaveCount(0);
+    });
+
+    await test.step("The administrator lets the colleague see the attendants", async () => {
+      await colleagueRow
+        .getByRole("checkbox", { name: "nova.conferente vê atendentes" })
+        .check();
+      await colleagueRow.getByRole("button", { name: "Salvar" }).click();
+
+      await expect(colleagueRow.getByRole("status")).toHaveText("Salvo.");
+    });
+
+    await test.step("The colleague now sees who has each contract", async () => {
+      await colleaguePage.reload();
+
+      await expect(
+        colleaguePage.getByRole("columnheader", { name: "Atendente" }),
+      ).toBeVisible();
+      await expect(
+        colleaguePage.getByRole("cell", { name: "Atendente Ana" }),
+      ).toHaveCount(2);
     });
 
     await test.step("The administrator opens the audit of the approved ones and sees what is missing in a registration", async () => {

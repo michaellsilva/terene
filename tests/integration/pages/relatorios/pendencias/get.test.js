@@ -19,6 +19,16 @@ async function getPage(path) {
   return response.text();
 }
 
+// The page as an account that may not see the attendants: a new one starts without "Vê atendentes"
+async function getPageWithoutReviewers(path) {
+  const { cookie } = await orchestrator.createAuthenticatedUser();
+  const response = await fetch(`${orchestrator.origin}${path}`, {
+    headers: { cookie },
+  });
+  expect(response.status).toBe(200);
+  return response.text();
+}
+
 // The text a person reads, without tags and the markers React leaves between pieces of text
 function textOf(html) {
   return html
@@ -288,6 +298,19 @@ describe("GET /relatorios/pendencias", () => {
         expect(text).toContain(
           "Pendências por corretor · Todas as cidades · posição de 05/12 às 15h00 Bruno Corretor 1 contrato · Residencial Alfa 1 chat não lido Código",
         );
+      });
+
+      test("Leaves the attendants out for an account that may not see them", async () => {
+        const html = await getPageWithoutReviewers("/relatorios/pendencias");
+        const text = textOf(html);
+
+        expect(text).toContain("1 Residencial Alfa QD 01 LT 01 4 dias");
+        // The broker's sheet in the PDF too
+        expect(text).toContain(
+          "Código Identificador Aberta há Pendência 1 QD 01 LT 01 4 dias",
+        );
+        // Not on the screen nor in the data the page carries
+        expect(html).not.toMatch(/atendente/i);
       });
 
       test("Keeps the contracts of one city", async () => {

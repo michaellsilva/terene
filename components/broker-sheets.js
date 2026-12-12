@@ -16,8 +16,8 @@ const WIDTHS = {
 // comes from, so it makes sense printed alone. The heading, repeated on every sheet a broker takes,
 // has the broker, facts (what each report counts), the development when they have only one, and a
 // count of each kind with its color. The table has the site's columns (Código, Empreendimento when the
-// broker has more than one, Identificador, Atendente) and then the report's own ({ key, label, cell,
-// width, nowrap }). With only, just that broker's sheet.
+// broker has more than one, Identificador, Atendente for who may see the attendants) and then the
+// report's own ({ key, label, cell, width, nowrap }). With only, just that broker's sheet.
 export default function BrokerSheets({
   report,
   brokers,
@@ -26,6 +26,7 @@ export default function BrokerSheets({
   tallyOf,
   columns,
   widths = {},
+  showReviewer = true,
 }) {
   return (
     <section className={styles.sheets} aria-hidden="true">
@@ -40,13 +41,22 @@ export default function BrokerSheets({
             tally={tallyOf(broker).filter(({ count }) => count > 0)}
             columns={columns}
             widths={{ ...WIDTHS, ...widths }}
+            showReviewer={showReviewer}
           />
         ))}
     </section>
   );
 }
 
-function Sheet({ report, broker, facts, tally, columns, widths }) {
+function Sheet({
+  report,
+  broker,
+  facts,
+  tally,
+  columns,
+  widths,
+  showReviewer,
+}) {
   const developments = [
     ...new Set(broker.contracts.map((row) => row.development)),
   ];
@@ -67,7 +77,7 @@ function Sheet({ report, broker, facts, tally, columns, widths }) {
       className: styles.identifier,
       cell: (row) => row.identifier,
     },
-    {
+    showReviewer && {
       key: "reviewer",
       label: "Atendente",
       cell: (row) => formatName(row.reviewer) ?? "–",

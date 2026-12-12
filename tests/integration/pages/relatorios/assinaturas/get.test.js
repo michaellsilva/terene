@@ -19,6 +19,16 @@ async function getPage(path) {
   return response.text();
 }
 
+// The page as an account that may not see the attendants: a new one starts without "Vê atendentes"
+async function getPageWithoutReviewers(path) {
+  const { cookie } = await orchestrator.createAuthenticatedUser();
+  const response = await fetch(`${orchestrator.origin}${path}`, {
+    headers: { cookie },
+  });
+  expect(response.status).toBe(200);
+  return response.text();
+}
+
 // The text a person reads, without tags and the markers React leaves between pieces of text
 function textOf(html) {
   return html
@@ -333,6 +343,21 @@ describe("GET /relatorios/assinaturas", () => {
         expect(text).toContain(
           "Aprovados sem assinatura · Todas as cidades · posição de 05/12 às 15h00 Ana Corretora 3 contratos sem assinatura de 5 aprovados · Residencial Alfa 2 falta o comprador 1 não enviado para assinatura Código Identificador Atendente Status Assinatura 1 QD 1 LT 1 Lia Atendente Aprovado Falta o comprador",
         );
+      });
+
+      test("Leaves the attendants out for an account that may not see them", async () => {
+        const html = await getPageWithoutReviewers("/relatorios/assinaturas");
+        const text = textOf(html);
+
+        expect(text).toContain(
+          "1 Residencial Alfa QD 1 LT 1 Aprovado Falta o comprador",
+        );
+        // The broker's sheet in the PDF too
+        expect(text).toContain(
+          "Código Identificador Status Assinatura 1 QD 1 LT 1 Aprovado Falta o comprador",
+        );
+        // Not on the screen nor in the data the page carries
+        expect(html).not.toMatch(/atendente/i);
       });
 
       test("Keeps the contracts of one city", async () => {

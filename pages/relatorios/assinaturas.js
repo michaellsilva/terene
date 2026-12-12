@@ -80,6 +80,7 @@ export default function Signatures({ user, forbidden, ...props }) {
 
 function SignaturesContent({ user, signatures, databaseError }) {
   const seesNoCity = authorization.visibleCities(user)?.length === 0;
+  const showReviewer = authorization.canSeeReviewers(user);
   const checked =
     signatures !== null && signatures.unchecked < signatures.approved;
   const hasData =
@@ -161,7 +162,11 @@ function SignaturesContent({ user, signatures, databaseError }) {
             />
 
             {signatures.total > 0 && (
-              <Brokers signatures={signatures} onPrint={printBroker} />
+              <Brokers
+                signatures={signatures}
+                showReviewer={showReviewer}
+                onPrint={printBroker}
+              />
             )}
 
             <p className={styles.footnote}>
@@ -176,7 +181,11 @@ function SignaturesContent({ user, signatures, databaseError }) {
             </p>
 
             {signatures.total > 0 && (
-              <PrintedSheets signatures={signatures} only={printing} />
+              <PrintedSheets
+                signatures={signatures}
+                showReviewer={showReviewer}
+                only={printing}
+              />
             )}
           </>
         )}
@@ -185,13 +194,14 @@ function SignaturesContent({ user, signatures, databaseError }) {
   );
 }
 
-function Brokers({ signatures, onPrint }) {
+function Brokers({ signatures, showReviewer, onPrint }) {
   const largest = Math.max(...signatures.brokers.map(({ total }) => total));
   const states = signatures.lacking.filter(({ count }) => count > 0);
   const columns = {
     development:
       signatures.development === null && signatures.developments.length > 1,
     status: withStatus(signatures),
+    reviewer: showReviewer,
   };
 
   return (
@@ -267,7 +277,7 @@ function BrokerContracts({ broker, columns }) {
             <th scope="col">Código</th>
             {columns.development && <th scope="col">Empreendimento</th>}
             <th scope="col">Identificador</th>
-            <th scope="col">Atendente</th>
+            {columns.reviewer && <th scope="col">Atendente</th>}
             {columns.status && <th scope="col">Status</th>}
             <th scope="col">Assinatura</th>
           </tr>
@@ -278,7 +288,7 @@ function BrokerContracts({ broker, columns }) {
               <td>{row.source_code}</td>
               {columns.development && <td>{row.development}</td>}
               <td className={styles.age}>{row.identifier}</td>
-              <td>{formatName(row.reviewer) ?? "–"}</td>
+              {columns.reviewer && <td>{formatName(row.reviewer) ?? "–"}</td>}
               {columns.status && (
                 <td>{contractStatus.find(row.status).label}</td>
               )}
@@ -292,7 +302,7 @@ function BrokerContracts({ broker, columns }) {
 }
 
 // The PDF's sheet per broker, by what their contracts lack
-function PrintedSheets({ signatures, only }) {
+function PrintedSheets({ signatures, showReviewer, only }) {
   const states = signatures.lacking.filter(({ count }) => count > 0);
 
   return (
@@ -304,6 +314,7 @@ function PrintedSheets({ signatures, only }) {
       ].join(" · ")}
       brokers={signatures.brokers}
       only={only}
+      showReviewer={showReviewer}
       factsOf={(broker) => [
         `${countOf(broker.total, "contrato", "contratos")} sem assinatura de ${countOf(broker.approved, "aprovado", "aprovados")}`,
       ]}

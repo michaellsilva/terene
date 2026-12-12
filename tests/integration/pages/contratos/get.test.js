@@ -602,6 +602,35 @@ describe("GET /contratos", () => {
       expect(rowsOf(words)).not.toContain("71 Residencial Alfa");
     });
 
+    test("Finds no attendant for an account that may not see them, and shows none", async () => {
+      // A new account starts without "Vê atendentes"
+      const { cookie } = await orchestrator.createAuthenticatedUser();
+
+      const response = await fetch(
+        `${orchestrator.origin}/contratos?status=pending&busca=LUCIA`,
+        { headers: { cookie } },
+      );
+      expect(response.status).toBe(200);
+
+      const html = await response.text();
+
+      expect(html).toContain("Nenhum contrato da lista tem o que foi buscado.");
+      expect(html).toContain(">0 de 3 contratos<");
+
+      const all = await (
+        await fetch(`${orchestrator.origin}/contratos?status=pending`, {
+          headers: { cookie },
+        })
+      ).text();
+
+      expect(rowsOf(all)).toContain("71 Residencial Alfa QD 069 LT 030");
+      expect(all).not.toContain(">Atendente</th>");
+      expect(all).toContain('placeholder="Buscar: corretor, QD 12, código…"');
+      // Not on the screen nor in the data the page carries
+      expect(all).not.toContain("Lúcia Atendente");
+      expect(all).not.toContain("Bia Atendente");
+    });
+
     test("Finds a block and lot exactly, with or without their zeros", async () => {
       const html = await getPage("/contratos?status=pending&busca=qd69+lt+30");
 

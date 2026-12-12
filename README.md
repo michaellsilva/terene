@@ -23,7 +23,7 @@ Toda tela e toda rota da API pedem login, menos as de criar conta, entrar, ativa
 
 1. Em `/cadastro`, a pessoa escolhe um nome de usuário e informa o email da empresa e uma senha. Só entram emails dos domínios de `AUTH_ALLOWED_EMAIL_DOMAINS`, no `.env.local` e separados por vírgula; sem ele, o cadastro fica fechado. Nem a tela nem as mensagens de erro dizem quais são os domínios, para não contar a quem chega de fora de quem é o app.
 2. O Terene manda um link de ativação, que vale 24 horas e funciona uma vez. A tela do link pede a senha escolhida no cadastro: quem cadastra o email de outra pessoa não consegue que ela ative a conta só clicando no link. Quem tenta entrar antes de ativar recebe um link novo, até 3 por hora. Uma conta que ninguém ativou em 7 dias devolve o email e o nome de usuário para um cadastro novo.
-3. Com a conta ativada, a pessoa entra em `/login`, mas ainda não vê nenhuma cidade: um administrador libera na tela de usuários (`/usuarios`) as cidades que ela confere e diz se ela pode buscar. A sessão fica num cookie HttpOnly e dura 30 dias desde o último uso; o banco guarda só o hash do token.
+3. Com a conta ativada, a pessoa entra em `/login`, mas ainda não vê nenhuma cidade: um administrador libera na tela de usuários (`/usuarios`) as cidades que ela confere e diz se ela pode buscar e se vê os atendentes. A sessão fica num cookie HttpOnly e dura 30 dias desde o último uso; o banco guarda só o hash do token.
 4. Quem esqueceu a senha clica em "Esqueci a senha" no login (`/recuperar-senha`) e recebe um link que vale 1 hora e funciona uma vez. A senha nova encerra todas as sessões da conta e faz os outros links pararem de valer. A resposta é a mesma para um email com ou sem conta; um email da empresa sem conta recebe um aviso de que não há conta, com o link do cadastro. O banco guarda só o hash do token do link.
 5. Para mudar o próprio email ou a própria senha pela API (`PATCH /api/v1/users/<usuario>`), a conta manda também a senha atual, em `current_password`: uma sessão aberta num computador destravado não basta para tomar a conta. A senha atual errada responde 403, sem encerrar a sessão, e conta como login errado do email. Quem administra as contas muda a de outra pessoa sem a senha dela.
 
@@ -31,8 +31,9 @@ Na tela de usuários, o administrador escolhe para cada conta:
 
 - **Cidades**: o que ela vê no resumo, nos contratos e nas leituras. "Todas" inclui as cidades que entrarem depois em `SOURCE_CITIES`; uma lista vale só para aquelas. De uma cidade que não vê, a leitura mostra só que ela existe, sem nome nem números, e o "Atualizar" responde que o contrato não existe. Os contadores do chat e da verificação de assinaturas somam só as cidades dela: cada leitura e cada verificação os guardam cidade por cidade. As leituras e verificações anteriores a essa contagem não mostram contadores a quem vê só algumas cidades.
 - **Pode buscar**: Ler agora, Atualizar e Verificar assinaturas, que consultam o sistema de origem de novo (`create:reading`, `create:contract_refresh` e `create:signature_sweep`). Sem isso, a conta só vê o que as leituras já gravaram, e os botões somem.
+- **Vê atendentes**: o atendente de cada contrato, na lista de contratos (coluna e busca), nos relatórios (o "Por atendente" do resumo e a coluna das listas de cada corretor) e no que se baixa deles, PDF e imagem (`read:reviewer`). Sem isso, o servidor nem manda o nome do atendente, e a imagem do resumo de um dia mostra os corretores no lugar. Serve para um gerente de filial ou supervisor de vendas ver os contratos sem saber quem está com cada um. Conta nova começa sem; administrador sempre vê, e a tela não deixa tirar.
 
-A mudança vale a partir do próximo clique da conta, sem precisar entrar de novo. As contas ativadas antes da tela de usuários continuaram vendo todas as cidades e podendo buscar.
+A mudança vale a partir do próximo clique da conta, sem precisar entrar de novo. As contas ativadas antes da tela de usuários continuaram vendo todas as cidades e podendo buscar, e as ativadas antes do "Vê atendentes" continuaram vendo os atendentes.
 
 O que é de administrador se dá no servidor, a uma conta já ativada:
 
@@ -42,14 +43,14 @@ npm run users:grant -- <usuario> --feature read:migration  # só uma (repita --f
 npm run users:grant -- <usuario> --revoke                      # tira as de administrador
 ```
 
-| Permissão                            | Para quê                                                                                       |
-| ------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| `read:migration`, `create:migration` | Ver e rodar as migrations pela API                                                             |
-| `read:status:all`                    | Ver a versão do banco no status                                                                |
-| `update:user:others`                 | Mudar a conta de outra pessoa, como a senha de quem esqueceu (`PATCH /api/v1/users/<usuario>`) |
-| `read:user:others`                   | Abrir a tela de usuários e listar as contas, com o email (`GET /api/v1/users`)                 |
-| `update:user:permissions`            | Mudar as cidades e o "Pode buscar" de uma conta (`PATCH /api/v1/users/<usuario>/permissions`)  |
-| `read:audit`, `create:audit_run`     | Abrir a página do bot de conferência e pedir uma rodada da auditoria                           |
+| Permissão                            | Para quê                                                                                                         |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `read:migration`, `create:migration` | Ver e rodar as migrations pela API                                                                               |
+| `read:status:all`                    | Ver a versão do banco no status                                                                                  |
+| `update:user:others`                 | Mudar a conta de outra pessoa, como a senha de quem esqueceu (`PATCH /api/v1/users/<usuario>`)                   |
+| `read:user:others`                   | Abrir a tela de usuários e listar as contas, com o email (`GET /api/v1/users`)                                   |
+| `update:user:permissions`            | Mudar as cidades, o "Pode buscar" e o "Vê atendentes" de uma conta (`PATCH /api/v1/users/<usuario>/permissions`) |
+| `read:audit`, `create:audit_run`     | Abrir a página do bot de conferência e pedir uma rodada da auditoria                                             |
 
 Mudar contratos no sistema de origem (`create:contract_action`, veja "Aprovar e mandar para assinatura") não vem com as de administrador: é dado a uma conta de cada vez, pelo nome, com `npm run users:grant -- <usuario> --feature create:contract_action`, e tirado com o mesmo comando e `--revoke`.
 
@@ -366,7 +367,7 @@ O `npm test` roda as suítes em três faixas ao mesmo tempo (`vitest.config.js`,
 O bot usa o app como uma pessoa, num navegador de verdade (Chromium, com o Playwright), no mesmo ambiente dos testes. São quatro jornadas:
 
 - **Pessoa nova** (`tests/e2e/new-account.test.js`): cria a conta, ativa pelo link do email e entra. Também troca a senha esquecida e volta, depois do login, para um link que alguém mandou.
-- **Administrador** (`tests/e2e/administrator.test.js`): libera uma cidade para uma conta nova na tela de usuários e, depois, o "pode buscar". A colega vê só aquela cidade e, depois, o "Ler agora".
+- **Administrador** (`tests/e2e/administrator.test.js`): libera uma cidade para uma conta nova na tela de usuários e, depois, o "pode buscar" e o "vê atendentes". A colega vê só aquela cidade, depois o "Ler agora" e, por fim, a coluna do atendente nos contratos.
 - **Operadora** (`tests/e2e/operator.test.js`):
   - clica em "Ler agora";
   - abre os contratos com pendência, com o que o chat de cada um diz;

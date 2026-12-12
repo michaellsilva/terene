@@ -147,14 +147,17 @@ function ReportContent({ user, summary, databaseError }) {
 
             <Overview summary={summary} />
             {summary.by_day.length > 1 && <ByDay summary={summary} />}
-            <People
-              title="Por atendente"
-              column="Atendente"
-              note="Quem está com o contrato no sistema de origem."
-              rows={summary.by_reviewer}
-              statuses={summary.statuses}
-              nobody="Sem atendente"
-            />
+            {/* Only to who may see the attendants ("Vê atendentes") */}
+            {summary.by_reviewer && (
+              <People
+                title="Por atendente"
+                column="Atendente"
+                note="Quem está com o contrato no sistema de origem."
+                rows={summary.by_reviewer}
+                statuses={summary.statuses}
+                nobody="Sem atendente"
+              />
+            )}
             <People
               title="Por corretor"
               column="Corretor"

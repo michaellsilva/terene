@@ -1,3 +1,4 @@
+import authorization from "#models/authorization.js";
 import contract from "#models/contract.js";
 import contractStatus from "#models/contract-status.js";
 import pendencyKind from "#models/pendency-kind.js";
@@ -74,7 +75,10 @@ async function summarize({
           date,
           ...countGroup(sentOn.get(date)),
         })),
-    by_reviewer: groupByName(scope, (item) => item.reviewer),
+    // Only to who may see the attendants ("Vê atendentes")
+    ...(authorization.canSeeReviewers(user) && {
+      by_reviewer: groupByName(scope, (item) => item.reviewer),
+    }),
     by_broker: groupByName(scope, (item) => item.broker),
   };
 }
@@ -100,7 +104,7 @@ async function pendencies({ user, city = null, development = null } = {}) {
       block: item.block,
       lot: item.lot,
       broker: item.broker,
-      reviewer: item.reviewer,
+      ...reviewerOf(item),
       status: item.status,
       kind: pendencyKind.classify(item.pendency.items),
       open_since: since,
@@ -194,7 +198,7 @@ async function signatures({ user, city = null, development = null } = {}) {
         identifier: item.identifier,
         block: item.block,
         lot: item.lot,
-        reviewer: item.reviewer,
+        ...reviewerOf(item),
         status: item.status,
         state,
       });
@@ -252,6 +256,11 @@ async function signatures({ user, city = null, development = null } = {}) {
 }
 
 // The contracts sent on or after their city's launch date
+// The attendant, when the contract has it: models/contract.js leaves it out for who may not see it
+function reviewerOf(item) {
+  return "reviewer" in item ? { reviewer: item.reviewer } : {};
+}
+
 function sinceLaunch(contracts, reading) {
   const launches = launchDates(reading);
 

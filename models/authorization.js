@@ -37,6 +37,11 @@ const SEARCH_FEATURES = [
   "create:signature_sweep",
 ];
 
+// "Vê atendentes", given by an administrator on the users page: the attendant of each contract, in the
+// list of contracts and in the reports. A new account starts without it, so a branch manager or a sales
+// supervisor does not see who has each contract; the accounts made before it got it with a migration.
+const REVIEWER_FEATURES = ["read:reviewer"];
+
 // Given by an administrator with `npm run users:grant`: the database, other people's accounts and the
 // audit of the clients' registrations, which only administrators see while its rules are being tuned
 const PRIVILEGED_FEATURES = [
@@ -50,6 +55,8 @@ const PRIVILEGED_FEATURES = [
   "create:audit_run",
   "create:bot_review",
   "create:review_feedback",
+  // An administrator always sees the attendants
+  ...REVIEWER_FEATURES,
 ];
 
 // Changing contracts in the source system (approve, send to be signed: models/contract-action.js). No
@@ -61,6 +68,7 @@ const ALL_FEATURES = new Set([
   ...ANONYMOUS_FEATURES,
   ...ACTIVATED_FEATURES,
   ...SEARCH_FEATURES,
+  ...REVIEWER_FEATURES,
   ...PRIVILEGED_FEATURES,
   ...WRITE_FEATURES,
 ]);
@@ -135,6 +143,17 @@ function sumsOverCities(seen, fields) {
 
 function canSearch(user) {
   return SEARCH_FEATURES.every((feature) => user?.features?.includes(feature));
+}
+
+function canSeeReviewers(user) {
+  return REVIEWER_FEATURES.every((feature) =>
+    user?.features?.includes(feature),
+  );
+}
+
+// An administrator, who changes the accounts' permissions on the users page
+function isAdministrator(user) {
+  return Boolean(user?.features?.includes("update:user:permissions"));
 }
 
 // What each kind of answer may show. Anything not listed is left out: password hashes, tokens and,
@@ -319,6 +338,7 @@ const authorization = {
     pendingActivation: PENDING_ACTIVATION_FEATURES,
     activated: ACTIVATED_FEATURES,
     search: SEARCH_FEATURES,
+    reviewer: REVIEWER_FEATURES,
     privileged: PRIVILEGED_FEATURES,
     write: WRITE_FEATURES,
   },
@@ -327,6 +347,8 @@ const authorization = {
   visibleCities,
   canSeeCity,
   canSearch,
+  canSeeReviewers,
+  isAdministrator,
   filterOutput,
 };
 
