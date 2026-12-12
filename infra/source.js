@@ -17,6 +17,9 @@ import { ServiceError, SourceError } from "#infra/errors.js";
 
 const REQUEST_TIMEOUT_MS = 60_000;
 const NETWORK_ATTEMPTS = 3;
+// The source's own screen waits this long for a request to be signed: a write is never cut short
+// before it, since a write cut short may still go through
+const WRITE_TIMEOUT_MS = 180_000;
 const RETRY_DELAY_MS = 1_000;
 const SESSION_LOST = Symbol("session lost");
 const SESSION_STATUSES = [301, 302, 303, 401, 403];
@@ -358,7 +361,67 @@ const profileSchema = z.object({
       }),
     })
     .optional(),
+  // The changes a person asks for on a contract's row (models/contract-action.js), with a list of paths
+  // of their own that only these calls use. Off unless the worker has SOURCE_WRITES=on. "{contract}" is
+  // filled in with the contract's code, "{document}" with the code of the document sent to be signed and
+  // "{signers}" with the order of each signer the source marks.
+  writes: z
+    .object({
+      // Approves the review of one contract. The answer is JSON: "success" is true when it worked;
+      // "message" and "failures" say why it did not.
+      approve: z
+        .object({
+          path: z.string().startsWith("/"),
+          body: z.record(z.string(), z.unknown()),
+          bodyFormat,
+          success: fieldPath,
+          message: fieldPath,
+          failures: fieldPath.optional(),
+        })
+        .optional(),
+      // Sends a contract's document to be signed, in three calls: the documents of the sale, the
+      // signers the source marks for the one to sign, and the request
+      collectSignature: z
+        .object({
+          // A GET with "{contract}" in the path. The answer is JSON, or JSON inside a JSON string.
+          documents: z.object({
+            path: z.string().startsWith("/"),
+            items: fieldPath,
+            fields: z.object({ code: fieldPath, signable: fieldPath }),
+            // The sale's signature requests: with any, it is not sent again
+            requests: fieldPath,
+          }),
+          // The page of the signers: each one's checkbox, with the signer's order in an attribute, and
+          // the e-mail field of each order ("{order}" in the selector)
+          signers: z.object({
+            path: z.string().startsWith("/"),
+            body: z.record(z.string(), z.unknown()),
+            bodyFormat,
+            page: selector,
+            signer: selector,
+            order: z.string().min(1),
+            email: z.string().includes("{order}"),
+          }),
+          // The request; "success" is the whole answer when it worked
+          start: z.object({
+            path: z.string().startsWith("/"),
+            body: z.record(z.string(), z.unknown()),
+            bodyFormat,
+            success: z.string().min(1),
+          }),
+        })
+        .optional(),
+    })
+    .optional(),
 });
+
+// The documents of a sale, once only their code and whether they take a digital signature are left
+const saleDocumentsSchema = z.array(
+  z.object({
+    code: z.union([z.number().int(), z.string().min(1)]),
+    signable: z.boolean(),
+  }),
+);
 
 const pageSchema = z.object({
   items: z.array(z.unknown()),
@@ -1599,6 +1662,297 @@ async function connect() {
     return { person: "found", outsideSeller, ...marks };
   }
 
+  // The write calls. Their paths are a list apart from the reads', and they exist only with
+  // SOURCE_WRITES=on in the worker's environment and a "writes" section in the profile.
+  const writes =
+    process.env.SOURCE_WRITES === "on" ? (profile.writes ?? null) : null;
+  const writePaths = new Set(
+    [
+      writes?.approve?.path,
+      writes?.collectSignature?.documents.path,
+      writes?.collectSignature?.signers.path,
+      writes?.collectSignature?.start.path,
+    ].filter(Boolean),
+  );
+
+  function writeSettings(section) {
+    const settings = writes?.[section];
+
+    if (!settings) {
+      throw new SourceError({
+        message:
+          process.env.SOURCE_WRITES === "on"
+            ? "O perfil do sistema de origem não tem esta ação."
+            : "A escrita no sistema de origem está desligada.",
+        action:
+          "Nada foi mudado no sistema de origem. A escrita só liga com SOURCE_WRITES=on no worker e as chamadas no perfil.",
+      });
+    }
+
+    return settings;
+  }
+
+  // One call, never repeated on a network failure: a write that did not answer may still have gone
+  // through. "{name}" in the path is filled in from values.
+  async function send(template, values, { method = "POST", headers, body }) {
+    if (!writes || !writePaths.has(template)) {
+      throw new SourceError({
+        message: "Chamada de escrita fora da lista permitida.",
+        action: "Nada foi mudado no sistema de origem.",
+      });
+    }
+
+    const path = template.replace(/\{(\w+)\}/g, (_, key) =>
+      encodeURIComponent(String(values[key])),
+    );
+    let response;
+
+    try {
+      response = await fetch(new URL(path, url), {
+        method,
+        redirect: "manual",
+        headers: {
+          ...profile.headers,
+          ...headers,
+          ...(cookies.size > 0 ? { cookie: cookieHeader() } : {}),
+        },
+        body,
+        signal: AbortSignal.timeout(WRITE_TIMEOUT_MS),
+      });
+    } catch (error) {
+      throw new ServiceError({
+        cause: error,
+        message: "O sistema de origem não respondeu.",
+      });
+    }
+
+    rememberCookies(response);
+    return { status: response.status, text: await response.text() };
+  }
+
+  // A read made for a write: with the session gone, it signs in and asks again
+  async function sendRead(template, values, options, what) {
+    let answer = await send(template, values, options);
+
+    if (SESSION_STATUSES.includes(answer.status)) {
+      await renewSession();
+      answer = await send(template, values, options);
+    }
+
+    if (answer.status !== 200) {
+      throw new SourceError({
+        message: `O sistema de origem recusou a consulta ${what} (HTTP ${answer.status}).`,
+      });
+    }
+
+    return answer.text;
+  }
+
+  // The write itself, once. With the session gone it is not asked again: the contract is read again to
+  // see what happened.
+  async function sendWrite(template, values, options, what) {
+    const answer = await send(template, values, options);
+
+    if (SESSION_STATUSES.includes(answer.status)) {
+      throw new SourceError({
+        message: `O sistema de origem pediu login de novo na hora de ${what}.`,
+        action:
+          "Confira o contrato no sistema de origem antes de pedir de novo.",
+      });
+    }
+
+    if (answer.status !== 200) {
+      throw new SourceError({
+        message: `O sistema de origem recusou ${what} (HTTP ${answer.status}).`,
+        action:
+          "Confira o contrato no sistema de origem antes de pedir de novo.",
+      });
+    }
+
+    return answer.text;
+  }
+
+  // Approves the review of one contract. Only the answer's flag and the reason it gives leave it.
+  async function approve(contractCode) {
+    const settings = writeSettings("approve");
+    const text = await sendWrite(
+      settings.path,
+      {},
+      encodeBody(
+        settings.bodyFormat,
+        fillTemplate(settings.body, { contract: Number(contractCode) }),
+      ),
+      "aprovar o contrato",
+    );
+    const answer = parseJson(text);
+
+    if (answer === undefined) {
+      throw unexpectedFields(["(raiz)"]);
+    }
+
+    if (get(answer, settings.success) === true) {
+      return;
+    }
+
+    const failures = settings.failures ? get(answer, settings.failures) : [];
+    const reason = [
+      get(answer, settings.message),
+      ...(Array.isArray(failures) ? failures : []),
+    ]
+      .filter((item) => typeof item === "string" && item.trim() !== "")
+      .join(" ")
+      .slice(0, DESCRIPTION_MAX_LENGTH);
+
+    throw new SourceError({
+      message: reason
+        ? `O sistema de origem não aprovou o contrato: ${reason}`
+        : "O sistema de origem não aprovou o contrato.",
+      action: "Confira o contrato no sistema de origem.",
+    });
+  }
+
+  // What sending a contract to be signed needs, read without changing anything: the one document of
+  // the sale that can be signed and has no request yet, and the signers the source marks for it. Only
+  // codes and orders leave it; the signers' names and e-mails stay behind.
+  async function prepareSignature(contractCode) {
+    const settings = writeSettings("collectSignature");
+    const contract = Number(contractCode);
+    const sale = parseJson(
+      await sendRead(
+        settings.documents.path,
+        { contract },
+        { method: "GET" },
+        "dos documentos da venda",
+      ),
+    );
+    const documents = get(sale, settings.documents.items);
+    const requests = get(sale, settings.documents.requests) ?? [];
+
+    if (!Array.isArray(documents) || !Array.isArray(requests)) {
+      throw unexpectedFields([
+        settings.documents.items,
+        settings.documents.requests,
+      ]);
+    }
+
+    if (requests.length > 0) {
+      return {
+        ready: false,
+        reason: "O contrato já tem pedido de assinatura.",
+      };
+    }
+
+    const { code, signable } = settings.documents.fields;
+    const parsed = saleDocumentsSchema.safeParse(
+      documents.map((document) => ({
+        code: get(document, code),
+        signable: get(document, signable),
+      })),
+    );
+
+    if (!parsed.success) {
+      throw unexpectedFormat(parsed.error);
+    }
+
+    const candidates = parsed.data.filter((document) => document.signable);
+
+    if (candidates.length !== 1) {
+      return {
+        ready: false,
+        reason:
+          candidates.length === 0
+            ? "Nenhum documento da venda aceita assinatura digital."
+            : "A venda tem mais de um documento para assinar: mande pelo sistema de origem.",
+      };
+    }
+
+    const document = candidates[0].code;
+    const page = cheerio.load(
+      await sendRead(
+        settings.signers.path,
+        {},
+        encodeBody(
+          settings.signers.bodyFormat,
+          fillTemplate(settings.signers.body, { contract, document }),
+        ),
+        "dos signatários",
+      ),
+    );
+
+    if (page(settings.signers.page).length === 0) {
+      throw unexpectedFields([settings.signers.page]);
+    }
+
+    const signers = page(settings.signers.signer)
+      .toArray()
+      .filter((input) => page(input).attr("checked") !== undefined)
+      .map((input) => page(input).attr(settings.signers.order));
+
+    if (signers.length === 0) {
+      return {
+        ready: false,
+        reason: "O sistema de origem não marcou nenhum signatário.",
+      };
+    }
+
+    const withoutEmail = signers.filter(
+      (order) =>
+        !EMAIL.test(
+          String(
+            page(settings.signers.email.replaceAll("{order}", order)).val() ??
+              "",
+          ).trim(),
+        ),
+    );
+
+    if (withoutEmail.length > 0) {
+      return {
+        ready: false,
+        reason:
+          "Um signatário marcado está sem e-mail válido no cadastro: corrija no sistema de origem.",
+      };
+    }
+
+    return { ready: true, document, signers: signers.map(Number) };
+  }
+
+  // Sends the document to be signed by the signers prepareSignature found. Once.
+  async function startSignature(contractCode, { document, signers }) {
+    const settings = writeSettings("collectSignature");
+    const text = await sendWrite(
+      settings.start.path,
+      {},
+      encodeBody(
+        settings.start.bodyFormat,
+        fillTemplate(settings.start.body, {
+          contract: Number(contractCode),
+          document,
+          signers,
+        }),
+      ),
+      "mandar o contrato para assinatura",
+    );
+
+    // The answer may come as text or as a JSON string. Anything else is a message for the screen, which
+    // may name a signer: it stays behind.
+    let answer = text.trim();
+
+    try {
+      const parsed = JSON.parse(answer);
+      answer = typeof parsed === "string" ? parsed.trim() : answer;
+    } catch {
+      // Plain text
+    }
+
+    if (answer !== settings.start.success) {
+      throw new SourceError({
+        message: "O sistema de origem não confirmou o pedido de assinatura.",
+        action:
+          "Confira o contrato na tela de propostas do sistema de origem antes de pedir de novo.",
+      });
+    }
+  }
+
   await signIn();
 
   return {
@@ -1618,6 +1972,14 @@ async function connect() {
     readSignatureDetail,
     readChat,
     readRegistration,
+    // Whether this worker may change contracts: SOURCE_WRITES=on and the calls in the profile
+    writes: {
+      approve: Boolean(writes?.approve),
+      collectSignature: Boolean(writes?.collectSignature),
+    },
+    approve,
+    prepareSignature,
+    startSignature,
   };
 }
 
@@ -2045,8 +2407,13 @@ function encodeBody(format, values) {
     headers: {
       "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
     },
+    // A list goes as the same field once for each item, as a browser's form sends it
     body: new URLSearchParams(
-      Object.entries(values).map(([key, value]) => [key, String(value ?? "")]),
+      Object.entries(values).flatMap(([key, value]) =>
+        Array.isArray(value)
+          ? value.map((item) => [key, String(item ?? "")])
+          : [[key, String(value ?? "")]],
+      ),
     ).toString(),
   };
 }
@@ -2067,14 +2434,35 @@ function digestPassword(password, digest) {
     : password;
 }
 
+// "{name}" anywhere in the template, lists and objects inside it included, becomes the value of "name"
 function fillTemplate(template, values) {
+  const fill = (value) => {
+    if (Array.isArray(value)) {
+      return value.map(fill);
+    }
+
+    if (value !== null && typeof value === "object") {
+      return fillTemplate(value, values);
+    }
+
+    const placeholder =
+      typeof value === "string" ? value.match(/^\{(\w+)\}$/) : null;
+    return placeholder ? values[placeholder[1]] : value;
+  };
+
   return Object.fromEntries(
-    Object.entries(template).map(([key, value]) => {
-      const placeholder =
-        typeof value === "string" ? value.match(/^\{(\w+)\}$/) : null;
-      return [key, placeholder ? values[placeholder[1]] : value];
-    }),
+    Object.entries(template).map(([key, value]) => [key, fill(value)]),
   );
+}
+
+// JSON, or JSON inside a JSON string, as some answers come; undefined when it is neither
+function parseJson(text) {
+  try {
+    const parsed = JSON.parse(text);
+    return typeof parsed === "string" ? JSON.parse(parsed) : parsed;
+  } catch {
+    return undefined;
+  }
 }
 
 function get(object, path) {

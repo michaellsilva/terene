@@ -646,4 +646,120 @@ describe("GET /contratos", () => {
       expect(html).not.toContain(firstCheck);
     });
   });
+
+  describe("User who may change contracts in the source system", () => {
+    beforeAll(async () => {
+      const readingId = await seed.insertDoneReading({
+        at: "2026-12-04T18:00:00Z",
+      });
+      await seed.insertContracts(readingId, [
+        [
+          81,
+          "Residencial Alfa",
+          "QD 08 LT 01",
+          "Ana",
+          "Bia",
+          "approved",
+          "not_sent",
+        ],
+        [
+          82,
+          "Residencial Alfa",
+          "QD 08 LT 02",
+          "Ana",
+          "Bia",
+          "approved",
+          "missing_buyer",
+        ],
+        [
+          83,
+          "Residencial Alfa",
+          "QD 08 LT 03",
+          "Ana",
+          "Bia",
+          "approved_with_pending",
+          "not_sent",
+        ],
+        [
+          84,
+          "Residencial Alfa",
+          "QD 08 LT 04",
+          "Ana",
+          "Bia",
+          "approved_with_pending",
+          "missing_both",
+        ],
+        [
+          85,
+          "Residencial Alfa",
+          "QD 08 LT 05",
+          "Ana",
+          "Bia",
+          "pending",
+          "not_sent",
+        ],
+      ]);
+    });
+
+    async function getAsApprover(path) {
+      const response = await fetch(
+        `http://localhost:3000${path}`,
+        await orchestrator.asApprover(),
+      );
+      expect(response.status).toBe(200);
+      return response.text();
+    }
+
+    test("Sends to be signed only the approved ones never sent", async () => {
+      const html = await getAsApprover(
+        "/contratos?status=approved&assinatura=all",
+      );
+
+      expect(html).toContain(">No sistema de origem</th>");
+      expect(html).toContain('aria-label="Coletar assinatura: QD 08 LT 01"');
+      expect(html).not.toContain(
+        'aria-label="Coletar assinatura: QD 08 LT 02"',
+      );
+      expect(html).not.toContain('aria-label="Aprovar: ');
+    });
+
+    test("Approves the ones approved with a pendência, and sends to be signed the ones never sent", async () => {
+      const html = await getAsApprover(
+        "/contratos?status=approved_with_pending&assinatura=all",
+      );
+
+      expect(html).toContain('aria-label="Aprovar: QD 08 LT 03"');
+      expect(html).toContain('aria-label="Aprovar: QD 08 LT 04"');
+      expect(html).toContain('aria-label="Coletar assinatura: QD 08 LT 03"');
+      expect(html).not.toContain(
+        'aria-label="Coletar assinatura: QD 08 LT 04"',
+      );
+    });
+
+    test("Has nothing to change in the other statuses", async () => {
+      const html = await getAsApprover("/contratos?status=pending");
+
+      expect(html).not.toContain("No sistema de origem");
+      expect(html).not.toContain("Coletar assinatura");
+      expect(html).not.toContain("Aprovar");
+    });
+
+    test("Shows none of it to whoever may not, administrators included", async () => {
+      for (const as of [
+        orchestrator.asOperator,
+        orchestrator.asAdministrator,
+      ]) {
+        const response = await fetch(
+          "http://localhost:3000/contratos?status=approved_with_pending&assinatura=all",
+          await as(),
+        );
+        const html = await response.text();
+
+        expect(html).toContain("QD 08 LT 03");
+        expect(html).not.toContain("No sistema de origem");
+        expect(html).not.toContain("Coletar assinatura");
+        expect(html).not.toContain('aria-label="Aprovar: ');
+      }
+    });
+  });
 });

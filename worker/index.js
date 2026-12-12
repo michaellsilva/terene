@@ -4,6 +4,7 @@ import database from "#infra/database.js";
 import documents from "#infra/documents.js";
 import queue from "#infra/queue.js";
 import audit from "#models/audit.js";
+import contractAction from "#models/contract-action.js";
 import contractRefresh from "#models/contract-refresh.js";
 import pendency from "#models/pendency.js";
 import reading from "#models/reading.js";
@@ -25,6 +26,7 @@ await reading.failInterrupted();
 await pendency.failInterrupted();
 await signature.failInterrupted();
 await contractRefresh.failInterrupted();
+await contractAction.failInterrupted();
 await audit.failInterrupted();
 
 await boss.work(
@@ -60,6 +62,17 @@ await boss.work(
   { pollingIntervalSeconds: 1 },
   async ([job]) => {
     await contractRefresh.run(job.data.refreshId);
+  },
+);
+
+// One change in the source system at a time (pg-boss hands one job at a time to each queue's worker)
+await boss.work(
+  queue.names.contractActions,
+  { pollingIntervalSeconds: 1 },
+  async ([job]) => {
+    await contractAction.run(job.data.actionId, {
+      signal: AbortSignal.any([job.signal, shutdown.signal]),
+    });
   },
 );
 

@@ -13,6 +13,7 @@ import controller from "#infra/controller.js";
 import { ServiceError, ValidationError } from "#infra/errors.js";
 import authorization from "#models/authorization.js";
 import contract from "#models/contract.js";
+import contractActionRules from "#models/contract-action-rules.js";
 import contractSearch from "#models/contract-search.js";
 import contractStatus from "#models/contract-status.js";
 import signatureStatus from "#models/signature-status.js";
@@ -27,6 +28,8 @@ const QUEUE_HINT_MS = 10_000;
 // The refresh of one contract takes a few seconds; past this long it is given up on the screen
 const CONTRACT_REFRESH_POLL_MS = 1_000;
 const CONTRACT_REFRESH_LIMIT_MS = 60_000;
+// An approval may wait 10 minutes for the signatures; past this long the screen stops following it
+const CONTRACT_ACTION_LIMIT_MS = 15 * 60_000;
 // The address takes the search this long after the typing stops
 const SEARCH_DELAY_MS = 400;
 
@@ -109,6 +112,12 @@ function ContractsContent({ user, list, databaseError }) {
   // "Pode buscar": the buttons that read the source system again
   const canRefresh = authorization.can(user, "create:contract_refresh");
   const canSweep = authorization.can(user, "create:signature_sweep");
+  // Changing contracts in the source system, given one account at a time (models/contract-action.js)
+  const canAct = authorization.can(user, "create:contract_action");
+  // Contracts with an action on its way, by code: what the row says meanwhile
+  const [actingContracts, setActingContracts] = useState(() => new Map());
+  // The action waiting for the person to confirm it: { item, action }
+  const [confirming, setConfirming] = useState(null);
   const seesNoCity = authorization.visibleCities(user)?.length === 0;
 
   // The address follows the search box without loading the list again, so a reload or a shared link
@@ -296,6 +305,89 @@ function ContractsContent({ user, list, databaseError }) {
     }
   }
 
+  // Asks the worker to change the contract in the source system and follows it to the end
+  async function runAction(item, action) {
+    const unit = describeUnit(item);
+    const notify = (notice) =>
+      setRefreshNotices((previous) => [
+        ...previous.filter((other) => other.code !== item.source_code),
+        { code: item.source_code, ...notice },
+      ]);
+    const mark = (label) =>
+      setActingContracts((previous) => {
+        const next = new Map(previous);
+
+        if (label) {
+          next.set(item.source_code, label);
+        } else {
+          next.delete(item.source_code);
+        }
+
+        return next;
+      });
+
+    setConfirming(null);
+    mark(action.running);
+
+    try {
+      const response = await fetch("/api/v1/contract-actions", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          source_code: item.source_code,
+          action: action.id,
+          status_seen: status.id,
+        }),
+      });
+      let current = await response.json();
+
+      if (!response.ok) {
+        throw current;
+      }
+
+      const giveUpAt = Date.now() + CONTRACT_ACTION_LIMIT_MS;
+
+      while (["queued", "running", "waiting"].includes(current.status)) {
+        if (!mounted.current) {
+          return;
+        }
+
+        if (Date.now() > giveUpAt) {
+          throw {
+            message: "A ação está demorando mais que o normal.",
+            action:
+              "Daqui a pouco, confira o contrato com o botão Atualizar. O worker está ligado?",
+          };
+        }
+
+        mark(
+          current.status === "waiting"
+            ? "Esperando as assinaturas…"
+            : action.running,
+        );
+        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+        const polled = await fetch(`/api/v1/contract-actions/${current.id}`);
+        current = await polled.json();
+
+        if (!polled.ok) {
+          throw current;
+        }
+      }
+
+      await router.replace(router.asPath, undefined, { scroll: false });
+      notify(describeOutcome(unit, current));
+    } catch (error) {
+      notify({
+        tone: "warning",
+        text: `${unit}: ${error?.message ?? "o servidor do Terene não respondeu."} ${error?.action ?? ""}`.trim(),
+      });
+    } finally {
+      if (mounted.current) {
+        mark(null);
+      }
+    }
+  }
+
   async function startSweep() {
     setRequesting(true);
     setRequestError(null);
@@ -390,8 +482,23 @@ function ContractsContent({ user, list, databaseError }) {
               refreshing={refreshingContracts}
               justRefreshed={justRefreshed}
               onRefresh={canRefresh ? refreshContract : null}
+              acting={actingContracts}
+              onAction={
+                canAct
+                  ? (item, action) => setConfirming({ item, action })
+                  : null
+              }
             />
           </>
+        )}
+
+        {confirming && (
+          <ConfirmAction
+            item={confirming.item}
+            action={confirming.action}
+            onConfirm={() => runAction(confirming.item, confirming.action)}
+            onCancel={() => setConfirming(null)}
+          />
         )}
       </main>
     </>
@@ -628,8 +735,9 @@ function ChatProgress({ reading }) {
   return null;
 }
 
-// The refresh button of each row is there for whoever may search (onRefresh). The search box finds a
-// word in any column (models/contract-search.js).
+// The refresh button of each row is there for whoever may search (onRefresh), and the buttons that
+// change the contract in the source system for whoever may (onAction), in the statuses that have them.
+// The search box finds a word in any column (models/contract-search.js).
 function ContractTable({
   list,
   search,
@@ -638,6 +746,8 @@ function ContractTable({
   refreshing,
   justRefreshed,
   onRefresh,
+  acting,
+  onAction,
 }) {
   const searching = contractSearch.isActive(search);
   const contracts = contractSearch.filter(list.contracts, search);
@@ -649,6 +759,11 @@ function ContractTable({
     ? signatureStatus.findFilter(list.signature)
     : null;
   const title = filter && filter.id !== "all" ? filter.label : status.label;
+  const showActions =
+    onAction !== null &&
+    contractActionRules.actions.some((action) =>
+      action.statuses.includes(status.id),
+    );
 
   return (
     <section className={styles.list} aria-labelledby="list-title">
@@ -700,6 +815,7 @@ function ContractTable({
                   </th>
                 )}
                 {showSignature && <th scope="col">Assinatura</th>}
+                {showActions && <th scope="col">No sistema de origem</th>}
                 {onRefresh && (
                   <th scope="col">
                     <span className={styles.visuallyHidden}>Atualizar</span>
@@ -725,6 +841,32 @@ function ContractTable({
                   {showSignature && (
                     <td>
                       <SignatureCell signature={item.signature} />
+                    </td>
+                  )}
+                  {showActions && (
+                    <td className={styles.actionCell}>
+                      {acting.has(item.source_code) ? (
+                        <span className={styles.acting} role="status">
+                          {acting.get(item.source_code)}
+                        </span>
+                      ) : (
+                        contractActionRules
+                          .available({
+                            status: status.id,
+                            signature: item.signature,
+                          })
+                          .map((action) => (
+                            <button
+                              key={action.id}
+                              type="button"
+                              className={styles.actionButton}
+                              onClick={() => onAction(item, action)}
+                              aria-label={`${action.label}: ${describeUnit(item)}`}
+                            >
+                              {action.label}
+                            </button>
+                          ))
+                      )}
                     </td>
                   )}
                   {onRefresh && (
@@ -817,6 +959,77 @@ function RefreshButton({ item, busy, animate, readingAt, onRefresh }) {
       )}
     </button>
   );
+}
+
+// Asked before anything changes in the source system: what happens, to which contract
+function ConfirmAction({ item, action, onConfirm, onCancel }) {
+  const dialog = useRef(null);
+  const unit = describeUnit(item);
+
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
+
+  return (
+    <dialog
+      ref={dialog}
+      className={styles.confirm}
+      aria-labelledby="confirm-title"
+      onCancel={onCancel}
+    >
+      <h2 id="confirm-title" className={styles.confirmTitle}>
+        {action.id === "approve"
+          ? `Aprovar ${unit}?`
+          : `Mandar ${unit} para assinatura?`}
+      </h2>
+      <p>
+        {item.development} · corretor {item.broker ?? "–"} · código{" "}
+        {item.source_code}
+      </p>
+      <p>
+        {action.id === "approve"
+          ? `O contrato é aprovado no sistema de origem, em nome do usuário do Terene. Antes, o Terene lê o contrato de novo e confere a assinatura do corretor e do comprador; faltando alguma, espera até ${contractActionRules.SIGNATURE_WAIT_MINUTES} minutos. Sem as duas, o contrato fica como está.`
+          : "O contrato vai para assinatura no sistema de origem, em nome do usuário do Terene, com os signatários que o sistema marca. Os links vão por e-mail para quem assina."}
+      </p>
+      <div className={styles.confirmActions}>
+        <button
+          type="button"
+          className={layout.secondaryButton}
+          onClick={onCancel}
+        >
+          Cancelar
+        </button>
+        <button type="button" className={layout.button} onClick={onConfirm}>
+          {action.label}
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
+// The notice after an action, by how it ended
+function describeOutcome(unit, action) {
+  if (action.status === "done") {
+    return {
+      approved: {
+        tone: "success",
+        text: `${unit} foi aprovado no sistema de origem.`,
+      },
+      sent: {
+        tone: "success",
+        text: `${unit} foi mandado para assinatura.`,
+      },
+      kept: {
+        tone: "warning",
+        text: `${unit} não foi aprovado: o corretor e o comprador não assinaram em ${contractActionRules.SIGNATURE_WAIT_MINUTES} minutos. O contrato ficou como estava.`,
+      },
+    }[action.result];
+  }
+
+  return {
+    tone: "warning",
+    text: `${unit}: ${action.error?.message ?? "a ação não terminou."} ${action.error?.action ?? ""}`.trim(),
+  };
 }
 
 function SignatureCell({ signature }) {

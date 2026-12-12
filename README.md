@@ -51,6 +51,8 @@ npm run users:grant -- <usuario> --revoke                      # tira as de admi
 | `update:user:permissions`            | Mudar as cidades e o "Pode buscar" de uma conta (`PATCH /api/v1/users/<usuario>/permissions`)  |
 | `read:audit`, `create:audit_run`     | Abrir a auditoria dos cadastros e o parecer do bot, e pedir uma rodada da auditoria            |
 
+Mudar contratos no sistema de origem (`create:contract_action`, veja "Aprovar e mandar para assinatura") não vem com as de administrador: é dado a uma conta de cada vez, pelo nome, com `npm run users:grant -- <usuario> --feature create:contract_action`, e tirado com o mesmo comando e `--revoke`.
+
 As permissões de cada tipo de conta ficam em `models/authorization.js`.
 
 Login, cadastro e troca de senha têm limite de tentativas, contadas por email e pelo endereço de onde vêm (`models/rate-limit.js`):
@@ -105,6 +107,28 @@ Durante o dia, as leituras são pedidas na tela. Às 3h (horário de Brasília) 
 ### Atualizar um contrato
 
 Cada linha de `/contratos` tem o botão "Atualizar", que lê de novo só aquele contrato em poucos segundos: busca o contrato pelo código na lista do sistema de origem e, conforme o status, lê o chat e o pedido de assinatura. Os outros contratos ficam como a última leitura viu. Se o status mudou, a tela avisa ("passou de Com pendência para Aprovado") e a mudança entra no histórico. A busca usa o campo `{search}` do corpo de `contractList` e de `signatureList` no perfil.
+
+### Aprovar e mandar para assinatura
+
+É a única parte do Terene que muda o sistema de origem, e fica **desligada**. Para ligar, são precisas as três coisas:
+
+1. `SOURCE_WRITES=on` no ambiente do worker. Sem isso, a ação termina recusada antes de o worker entrar no sistema de origem.
+2. A seção `writes` no perfil, com as chamadas de cada ação (o formato está em `tests/fake-source.profile.json`). Essas chamadas têm uma lista de caminhos só delas, que as leituras não usam.
+3. A permissão `create:contract_action` na conta de quem clica (veja "Contas e permissões").
+
+Com as três, quem tem a permissão vê na lista de contratos a coluna "No sistema de origem":
+
+- **Coletar assinatura**, nos aprovados e nos aprovados com pendência que nunca foram para assinatura. O worker procura o único documento da venda que aceita assinatura digital, os signatários que o próprio sistema marca, confere que todos têm e-mail e manda o pedido.
+- **Aprovar**, nos aprovados com pendência. O worker confere a assinatura do corretor e do comprador. Faltando alguma, espera até 10 minutos, lendo o pedido de assinatura a cada minuto. Com as duas, aprova. Sem elas, o contrato fica como estava, e nada é escrito.
+
+Cada clique abre uma confirmação. Confirmada, a ação (`contract_actions`) vai para a fila `contract-actions`, uma de cada vez. O worker:
+
+1. lê o contrato de novo, como o "Atualizar";
+2. recusa se o status mudou desde que a tela foi aberta ou se a ação não vale mais;
+3. escreve **uma vez**, nunca repetida, nem depois de um erro de rede: a ação guarda a hora da escrita antes de mandá-la;
+4. lê o contrato outra vez, para dizer se a mudança aparece.
+
+A ação termina feita, recusada (nada mudou) ou com falha, com o motivo na tela. O pedido de assinatura não guarda nome nem e-mail dos signatários, só a ordem de cada um.
 
 ## Contratos por status
 
@@ -288,7 +312,7 @@ Os testes usam um banco próprio (`local_test_db`) e o `.env.test`, nunca o `.en
 
 ### O bot
 
-O bot usa o app como uma pessoa, num navegador de verdade (Chromium, com o Playwright), no mesmo ambiente dos testes. São três jornadas:
+O bot usa o app como uma pessoa, num navegador de verdade (Chromium, com o Playwright), no mesmo ambiente dos testes. São quatro jornadas:
 
 - **Pessoa nova** (`tests/e2e/new-account.test.js`): cria a conta, ativa pelo link do email e entra. Também troca a senha esquecida e volta, depois do login, para um link que alguém mandou.
 - **Administrador** (`tests/e2e/administrator.test.js`): libera uma cidade para uma conta nova na tela de usuários e, depois, o "pode buscar". A colega vê só aquela cidade e, depois, o "Ler agora".
@@ -300,6 +324,7 @@ O bot usa o app como uma pessoa, num navegador de verdade (Chromium, com o Playw
   - atualiza um contrato que mudou no sistema de origem;
   - abre os três relatórios e baixa a imagem do primeiro;
   - confere o worker na tela de status.
+- **Aprovadora** (`tests/e2e/approver.test.js`), com a escrita ligada só contra o sistema falso: abre a confirmação e desiste, aprova um contrato assinado, espera uma assinatura que não vem e manda um aprovado para assinatura.
 
 ```bash
 npx playwright install chromium                  # uma vez: o navegador do bot

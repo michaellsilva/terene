@@ -50,11 +50,17 @@ const PRIVILEGED_FEATURES = [
   "create:audit_run",
 ];
 
+// Changing contracts in the source system (approve, send to be signed: models/contract-action.js). No
+// kind of account has it, administrators included: it is given one account at a time with
+// `npm run users:grant -- <username> --feature create:contract_action`.
+const WRITE_FEATURES = ["create:contract_action"];
+
 const ALL_FEATURES = new Set([
   ...ANONYMOUS_FEATURES,
   ...ACTIVATED_FEATURES,
   ...SEARCH_FEATURES,
   ...PRIVILEGED_FEATURES,
+  ...WRITE_FEATURES,
 ]);
 
 function anonymousUser() {
@@ -312,6 +318,7 @@ const authorization = {
     activated: ACTIVATED_FEATURES,
     search: SEARCH_FEATURES,
     privileged: PRIVILEGED_FEATURES,
+    write: WRITE_FEATURES,
   },
   anonymousUser,
   can,

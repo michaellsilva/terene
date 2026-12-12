@@ -151,6 +151,11 @@ async function asAdministrator(options = {}) {
   );
 }
 
+// An account that may change contracts in the source system, and nothing else beyond reading
+async function asApprover(options = {}) {
+  return withSession("aprovador", authorization.features.write, options);
+}
+
 // What the app answers to a user without the feature
 function forbidden(feature) {
   return {
@@ -368,6 +373,52 @@ async function waitForContractRefresh(id) {
   }
 }
 
+async function requestContractAction(sourceCode, action, statusSeen) {
+  const response = await fetch(
+    "http://localhost:3000/api/v1/contract-actions",
+    await asApprover({
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        source_code: sourceCode,
+        action,
+        status_seen: statusSeen,
+      }),
+    }),
+  );
+
+  if (response.status !== 201) {
+    throw new Error(
+      `Contract action request returned ${response.status}: ${await response.text()}`,
+    );
+  }
+
+  return response.json();
+}
+
+// Waits until the worker finishes the action, however it ends
+async function waitForContractAction(id) {
+  return retry(fetchAction, {
+    retries: 160,
+    minTimeout: 250,
+    factor: 1,
+  });
+
+  async function fetchAction() {
+    const response = await fetch(
+      `http://localhost:3000/api/v1/contract-actions/${id}`,
+      await asApprover(),
+    );
+    const action = await response.json();
+
+    if (["queued", "running", "waiting"].includes(action.status)) {
+      throw new Error(`Contract action is still ${action.status}`);
+    }
+
+    return action;
+  }
+}
+
 async function stopDatabase() {
   await compose("stop", "database");
 }
@@ -449,6 +500,7 @@ const orchestrator = {
   createAuthenticatedUser,
   asOperator,
   asAdministrator,
+  asApprover,
   forbidden,
   deleteAllEmails,
   getLastEmail,
@@ -459,6 +511,8 @@ const orchestrator = {
   waitForSignatureSweep,
   requestContractRefresh,
   waitForContractRefresh,
+  requestContractAction,
+  waitForContractAction,
   requestAuditRun,
   waitForAuditRun,
   sendNightlyJob,

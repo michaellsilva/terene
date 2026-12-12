@@ -69,6 +69,36 @@ describe("npm run users:grant", () => {
       expect(features).not.toContain("create:migration");
     });
 
+    test("Changing contracts in the source system only when asked for by name", async () => {
+      await orchestrator.activateUser(
+        await orchestrator.createUser({ username: "aprova.contratos" }),
+      );
+
+      await grant("aprova.contratos");
+      expect(await featuresOf("aprova.contratos")).not.toContain(
+        "create:contract_action",
+      );
+
+      const result = await grant(
+        "aprova.contratos",
+        "--feature",
+        "create:contract_action",
+      );
+
+      expect(result).toEqual({
+        code: 0,
+        output: "Dadas a aprova.contratos: create:contract_action",
+      });
+      expect(await featuresOf("aprova.contratos")).toContain(
+        "create:contract_action",
+      );
+
+      await grant("aprova.contratos", "--revoke");
+      expect(await featuresOf("aprova.contratos")).toContain(
+        "create:contract_action",
+      );
+    });
+
     test("Taking them back with --revoke", async () => {
       await orchestrator.activateUser(
         await orchestrator.createUser({ username: "deixa.admin" }),
@@ -120,7 +150,7 @@ describe("npm run users:grant", () => {
 
       expect(await grant("quer.demais", "--feature", "create:user")).toEqual({
         code: 1,
-        output: `Permissão desconhecida: create:user. Use uma destas: ${authorization.features.privileged.join(", ")}.`,
+        output: `Permissão desconhecida: create:user. Use uma destas: ${[...authorization.features.privileged, ...authorization.features.write].join(", ")}.`,
       });
     });
   });

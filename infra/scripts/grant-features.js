@@ -9,7 +9,8 @@ import user from "#models/user.js";
 // npm run users:grant -- <username> --revoke    takes them away
 // npm run users:grant -- <username> --feature read:migration [--feature ...]
 //
-// The administrator features are in models/authorization.js (PRIVILEGED_FEATURES).
+// The administrator features are in models/authorization.js (PRIVILEGED_FEATURES). The one that changes
+// contracts in the source system (WRITE_FEATURES) is given only by name, with --feature.
 
 const { values: options, positionals } = parseArgs({
   allowPositionals: true,
@@ -35,14 +36,16 @@ async function grant() {
     );
   }
 
+  const known = [
+    ...authorization.features.privileged,
+    ...authorization.features.write,
+  ];
   const features = options.feature ?? authorization.features.privileged;
-  const unknown = features.filter(
-    (feature) => !authorization.features.privileged.includes(feature),
-  );
+  const unknown = features.filter((feature) => !known.includes(feature));
 
   if (unknown.length > 0) {
     throw new Error(
-      `Permissão desconhecida: ${unknown.join(", ")}. Use uma destas: ${authorization.features.privileged.join(", ")}.`,
+      `Permissão desconhecida: ${unknown.join(", ")}. Use uma destas: ${known.join(", ")}.`,
     );
   }
 

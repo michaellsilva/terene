@@ -163,8 +163,9 @@ async function findById(id, user) {
   return serialize(result.rows[0]);
 }
 
-// Run by the worker for each refresh in the queue
-async function run(refreshId) {
+// Run by the worker for each refresh in the queue. A contract action (models/contract-action.js) passes
+// the connection it already has.
+async function run(refreshId, { connection: given } = {}) {
   const started = await database.query({
     text: "UPDATE contract_refreshes SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING contract_id;",
     values: [refreshId],
@@ -181,7 +182,7 @@ async function run(refreshId) {
     });
     const stored = rows[0];
     const before = contractStatus.find(stored.status);
-    const connection = await source.connect();
+    const connection = given ?? (await source.connect());
     // The two searches by code take a second or more each, so the chat and the signature are read
     // alongside the list, for the status the contract had; again below only if the list changes that
     const readChat = (contract) =>
@@ -290,6 +291,37 @@ async function recordFailure(refreshId, error) {
   });
 }
 
+// Reads one contract again right away, inside the worker, and returns how the refresh ended. A refresh
+// already on its way for the contract (someone's click) is waited for first.
+const ACTIVE_WAIT_MS = 120_000;
+
+async function readNow(contractId, connection) {
+  const giveUpAt = Date.now() + ACTIVE_WAIT_MS;
+
+  while (Date.now() < giveUpAt) {
+    const inserted = await database.query({
+      text: "INSERT INTO contract_refreshes (contract_id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING id;",
+      values: [contractId],
+    });
+
+    if (inserted.rowCount === 1) {
+      const { id } = inserted.rows[0];
+      await run(id, { connection });
+      const { rows } = await database.query({
+        text: "SELECT status, status_before, status_after, error FROM contract_refreshes WHERE id = $1;",
+        values: [id],
+      });
+      return rows[0];
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+  }
+
+  throw new ServiceError({
+    message: "Outra atualização do contrato não terminou a tempo.",
+  });
+}
+
 // A refresh the worker was running when it stopped would stay "running" forever
 async function failInterrupted() {
   await database.query({
@@ -315,6 +347,7 @@ const contractRefresh = {
   request,
   findById,
   run,
+  readNow,
   failInterrupted,
 };
 
