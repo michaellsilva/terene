@@ -629,10 +629,17 @@ async function listLatest({
         return audited;
       })
     : [];
-  const place = contract.narrow(rows, { city, development });
-  const inScope = place.contracts.filter((row) =>
-    selectedScope.statuses.includes(row.status),
+  // The cities and developments count the contracts of the group, like the rest of the answer
+  const place = contract.narrow(
+    rows.filter((row) => selectedScope.statuses.includes(row.status)),
+    { city, development },
   );
+  const inPlace = rows.filter(
+    (row) =>
+      (place.city === null || row.city === place.city) &&
+      (place.development === null || row.development === place.development),
+  );
+  const inScope = place.contracts;
   const shown =
     verdict === ALL_VERDICTS
       ? inScope
@@ -657,7 +664,7 @@ async function listLatest({
     scope_counts: Object.fromEntries(
       SCOPES.map(({ id, statuses }) => [
         id,
-        place.contracts.filter((row) => statuses.includes(row.status)).length,
+        inPlace.filter((row) => statuses.includes(row.status)).length,
       ]),
     ),
     verdict,

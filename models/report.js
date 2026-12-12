@@ -1,3 +1,4 @@
+import authorization from "#models/authorization.js";
 import contract from "#models/contract.js";
 import contractStatus from "#models/contract-status.js";
 import pendencyKind from "#models/pendency-kind.js";
@@ -7,8 +8,8 @@ import signature from "#models/signature.js";
 // The reports the team used to make by hand from the latest reading, in the cities the user sees:
 // - the summary: how many contracts in each status, day by day of sending, and per attendant and broker;
 // - the pendências per broker: what each broker's contracts with a pendência wait for, and for how long;
-// - the approved contracts without signatures: the ones still lacking the broker's or the buyer's
-//   signature, per broker.
+// - the approved contracts without signatures: the ones in Aprovado or Aprovado com pendência never sent
+//   to sign or still lacking the broker's or the buyer's signature, per broker.
 // Only what the lists already show: no client's name nor any other personal field. All three start
 // at the launch of each city (SOURCE_LAUNCH_DATES, kept in the reading's cities): a contract sent before its
 // city's launch date stays out, and a city without one keeps all of its contracts.
@@ -25,8 +26,8 @@ const dayFormat = new Intl.DateTimeFormat("en-CA", {
 const DAYS_SHOWN = 7;
 const MS_PER_DAY = 86_400_000;
 const STATUSES = contractStatus.list.filter((status) => !status.outOfTotals);
-// The approved contracts, as the home page counts the ones lacking a signature
-const APPROVED = "approved";
+// The approved contracts, with a pendência or not: at this stage a missing signature needs attention
+const APPROVED = ["approved", "approved_with_pending"];
 // What an approved contract may still lack, the most common first. "missing_broker" is only in the
 // contracts the sweeps read before the broker counted as signed after the buyer.
 const LACKING = ["missing_buyer", "not_sent", "missing_both", "missing_broker"];
@@ -74,7 +75,10 @@ async function summarize({
           date,
           ...countGroup(sentOn.get(date)),
         })),
-    by_reviewer: groupByName(scope, (item) => item.reviewer),
+    // Only to who may see the attendants ("Vê atendentes")
+    ...(authorization.canSeeReviewers(user) && {
+      by_reviewer: groupByName(scope, (item) => item.reviewer),
+    }),
     by_broker: groupByName(scope, (item) => item.broker),
   };
 }
@@ -100,7 +104,7 @@ async function pendencies({ user, city = null, development = null } = {}) {
       block: item.block,
       lot: item.lot,
       broker: item.broker,
-      reviewer: item.reviewer,
+      ...reviewerOf(item),
       status: item.status,
       kind: pendencyKind.classify(item.pendency.items),
       open_since: since,
@@ -163,7 +167,9 @@ async function signatures({ user, city = null, development = null } = {}) {
     signature.findLatest(),
   ]);
   const place = contract.narrow(
-    sinceLaunch(contracts, reading).filter((item) => item.status === APPROVED),
+    sinceLaunch(contracts, reading).filter((item) =>
+      APPROVED.includes(item.status),
+    ),
     { city, development },
   );
   const counts = new Map();
@@ -192,7 +198,8 @@ async function signatures({ user, city = null, development = null } = {}) {
         identifier: item.identifier,
         block: item.block,
         lot: item.lot,
-        reviewer: item.reviewer,
+        ...reviewerOf(item),
+        status: item.status,
         state,
       });
     }
@@ -249,6 +256,11 @@ async function signatures({ user, city = null, development = null } = {}) {
 }
 
 // The contracts sent on or after their city's launch date
+// The attendant, when the contract has it: models/contract.js leaves it out for who may not see it
+function reviewerOf(item) {
+  return "reviewer" in item ? { reviewer: item.reviewer } : {};
+}
+
 function sinceLaunch(contracts, reading) {
   const launches = launchDates(reading);
 

@@ -471,6 +471,28 @@ describe("GET /api/v1/contracts", () => {
         expect(codes(body)).toEqual([23, 21, 22]);
       });
 
+      test("Leaves the attendants out for an account that may not see them", async () => {
+        const withReviewers = await getList({ city: "Cidade Beta" });
+        expect(withReviewers.contracts.map(({ reviewer }) => reviewer)).toEqual(
+          ["Edu Atendente", "Edu Atendente", "Edu Atendente"],
+        );
+
+        // A new account starts without "Vê atendentes"
+        const { cookie } = await orchestrator.createAuthenticatedUser();
+
+        const response = await fetch(
+          `${orchestrator.origin}/api/v1/contracts?city=Cidade+Beta`,
+          { headers: { cookie } },
+        );
+        expect(response.status).toBe(200);
+
+        const body = await response.json();
+
+        expect(codes(body)).toEqual([23, 21, 22]);
+        expect(body.contracts.some((item) => "reviewer" in item)).toBe(false);
+        expect(JSON.stringify(body)).not.toContain("Atendente");
+      });
+
       test("Lists nothing for an account that sees no city", async () => {
         const { cookie } = await orchestrator.createAuthenticatedUser({
           cities: [],

@@ -150,16 +150,19 @@ async function listLatest({
 }
 
 // The latest finished reading and its contracts in the cities the user sees: { reading, contracts }, with
-// reading null before the first one
+// reading null before the first one. The attendant of each contract only to who may see the attendants
+// ("Vê atendentes"): for anyone else the field is not there at all, so neither the screens, the reports,
+// the API nor the search box have it.
 async function findLatest(user) {
   const reading = await findLatestReading();
+  const seesReviewers = authorization.canSeeReviewers(user);
   const contracts = reading
     ? (
         await database.query({
           text: LATEST_CONTRACTS,
           values: [reading.id, authorization.visibleCities(user)],
         })
-      ).rows.map(toContract)
+      ).rows.map((row) => toContract(row, { seesReviewers }))
     : [];
 
   return { reading, contracts };
@@ -213,7 +216,7 @@ function unitOf(identifier) {
   return { block: unit?.[1] ?? null, lot: unit?.[2] ?? null };
 }
 
-function toContract(row) {
+function toContract(row, { seesReviewers }) {
   const withSignatures = SIGNED_STATUSES.has(row.status);
 
   return {
@@ -224,7 +227,7 @@ function toContract(row) {
     identifier: row.identifier,
     ...unitOf(row.identifier),
     broker: row.broker,
-    reviewer: row.reviewer,
+    ...(seesReviewers && { reviewer: row.reviewer }),
     status: row.status,
     sent_at: row.sent_at.toISOString(),
     // Set when the row came from the refresh button after the reading

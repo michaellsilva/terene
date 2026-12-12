@@ -140,13 +140,10 @@ describe("GET /", () => {
         expect(html.indexOf(">Residencial Alfa</h2>")).toBeLessThan(
           html.indexOf(">Jardim Beta</h2>"),
         );
-        expect(html).toContain('<a href="/relatorio">Relatório</a>');
-        expect(html).toContain(
-          '<a href="/pendencias">Pendências por corretor</a>',
-        );
-        expect(html).toContain(
-          '<a href="/assinaturas">Aprovados sem assinatura</a>',
-        );
+        // One link for the reports, which are tabs of one page
+        expect(html).toContain('<a href="/relatorios">Relatórios</a>');
+        expect(html).not.toContain('href="/pendencias"');
+        expect(html).not.toContain('href="/assinaturas"');
       });
 
       test("With a reading that failed after the finished one", async () => {
@@ -304,13 +301,7 @@ describe("GET /", () => {
         expect(filtered).not.toContain(">Residencial Alfa</h2>");
         // The reports of the city chosen here
         expect(filtered).toContain(
-          '<a href="/relatorio?cidade=Cidade+Beta">Relatório</a>',
-        );
-        expect(filtered).toContain(
-          'href="/pendencias?cidade=Cidade+Beta">Pendências por corretor</a>',
-        );
-        expect(filtered).toContain(
-          'href="/assinaturas?cidade=Cidade+Beta">Aprovados sem assinatura</a>',
+          '<a href="/relatorios?cidade=Cidade+Beta">Relatórios</a>',
         );
 
         // A city the reading does not have shows all of them

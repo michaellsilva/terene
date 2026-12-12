@@ -43,6 +43,20 @@ async function citiesSeenWith(cookie) {
   return (await response.json()).cities.map((city) => city.name);
 }
 
+// Whether the account gets the attendant of each contract
+async function seesReviewersWith(cookie) {
+  const response = await fetch(
+    `${orchestrator.origin}/api/v1/contracts?status=pending`,
+    { headers: { cookie } },
+  );
+  expect(response.status).toBe(200);
+
+  const { contracts } = await response.json();
+  expect(contracts.length).toBeGreaterThan(0);
+
+  return contracts.every((item) => "reviewer" in item);
+}
+
 async function requestReadingWith(cookie) {
   const response = await fetch(`${orchestrator.origin}/api/v1/readings`, {
     method: "POST",
@@ -170,6 +184,31 @@ describe("PATCH /api/v1/users/[username]/permissions", () => {
         expect(response.status).toBe(200);
         expect((await response.json()).cities).toEqual(["10"]);
       });
+
+      test("Lets it see the attendants from its next request, and takes them away", async () => {
+        expect(await seesReviewersWith(account.cookie)).toBe(false);
+
+        const given = await patch("conferente", { reviewers: true });
+        expect(given.status).toBe(200);
+        expect(await given.json()).toMatchObject({
+          features: [
+            ...withSearch,
+            ...authorization.features.reviewer,
+          ].toSorted(),
+          cities: ["10"],
+        });
+        expect(await seesReviewersWith(account.cookie)).toBe(true);
+
+        const taken = await patch("conferente", {
+          search: false,
+          reviewers: false,
+        });
+        expect(taken.status).toBe(200);
+        expect((await taken.json()).features).toEqual(
+          authorization.features.activated.toSorted(),
+        );
+        expect(await seesReviewersWith(account.cookie)).toBe(false);
+      });
     });
 
     describe("Sending something wrong", () => {
@@ -179,7 +218,7 @@ describe("PATCH /api/v1/users/[username]/permissions", () => {
         expect(await response.json()).toEqual(
           validationError(
             "Nada para atualizar.",
-            "Envie cities, search ou os dois.",
+            "Envie cities, search, reviewers ou mais de um.",
           ),
         );
       });
@@ -205,6 +244,28 @@ describe("PATCH /api/v1/users/[username]/permissions", () => {
           validationError(
             "Informe search como true ou false.",
             "true deixa a conta pedir leituras ao sistema de origem; false tira essa permissão.",
+          ),
+        );
+      });
+
+      test("With the attendants as a word", async () => {
+        const response = await patch("operador", { reviewers: "sim" });
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual(
+          validationError(
+            "Informe reviewers como true ou false.",
+            "true deixa a conta ver o atendente de cada contrato; false tira essa permissão.",
+          ),
+        );
+      });
+
+      test("Taking the attendants away from an administrator", async () => {
+        const response = await patch("administrador", { reviewers: false });
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual(
+          validationError(
+            "Um administrador sempre vê os atendentes.",
+            "Para tirar essa permissão, tire antes as de administrador da conta com npm run users:grant -- <usuario> --revoke.",
           ),
         );
       });

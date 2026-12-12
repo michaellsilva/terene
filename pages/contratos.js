@@ -476,6 +476,7 @@ function ContractsContent({ user, list, databaseError }) {
 
             <ContractTable
               list={list}
+              showReviewer={authorization.canSeeReviewers(user)}
               search={search}
               onSearch={setSearch}
               status={status}
@@ -740,6 +741,7 @@ function ChatProgress({ reading }) {
 // The search box finds a word in any column (models/contract-search.js).
 function ContractTable({
   list,
+  showReviewer,
   search,
   onSearch,
   status,
@@ -781,7 +783,11 @@ function ContractTable({
           className={styles.search}
           value={search}
           onChange={(event) => onSearch(event.target.value)}
-          placeholder="Buscar: corretor, atendente, QD 12, código…"
+          placeholder={
+            showReviewer
+              ? "Buscar: corretor, atendente, QD 12, código…"
+              : "Buscar: corretor, QD 12, código…"
+          }
           aria-label="Buscar na lista"
           autoComplete="off"
           spellCheck={false}
@@ -808,7 +814,7 @@ function ContractTable({
                   Identificador
                 </th>
                 <th scope="col">Corretor</th>
-                <th scope="col">Atendente</th>
+                {showReviewer && <th scope="col">Atendente</th>}
                 {showPendency && (
                   <th scope="col" className={styles.pendencyColumn}>
                     Pendência
@@ -832,7 +838,7 @@ function ContractTable({
                   {showDevelopment && <td>{item.development}</td>}
                   <td className={styles.unit}>{describeUnit(item)}</td>
                   <td>{item.broker ?? "–"}</td>
-                  <td>{item.reviewer ?? "–"}</td>
+                  {showReviewer && <td>{item.reviewer ?? "–"}</td>}
                   {showPendency && (
                     <td>
                       <PendencyCell pendency={item.pendency} />

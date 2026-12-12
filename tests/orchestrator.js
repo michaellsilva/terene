@@ -123,7 +123,8 @@ async function createAuthenticatedUser({
 }
 
 // The accounts the tests use to call the protected routes, made once per file: an activated reviewer
-// who sees every city and may search the source system, and an administrator
+// who sees every city, may search the source system and sees the attendants, as the accounts made
+// before "Vê atendentes" do, and an administrator
 let accounts = {};
 
 async function withSession(username, features, options) {
@@ -136,7 +137,11 @@ async function withSession(username, features, options) {
 }
 
 async function asOperator(options = {}) {
-  return withSession("operador", authorization.features.search, options);
+  return withSession(
+    "operador",
+    [...authorization.features.search, ...authorization.features.reviewer],
+    options,
+  );
 }
 
 async function asAdministrator(options = {}) {

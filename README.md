@@ -23,7 +23,7 @@ Toda tela e toda rota da API pedem login, menos as de criar conta, entrar, ativa
 
 1. Em `/cadastro`, a pessoa escolhe um nome de usuário e informa o email da empresa e uma senha. Só entram emails dos domínios de `AUTH_ALLOWED_EMAIL_DOMAINS`, no `.env.local` e separados por vírgula; sem ele, o cadastro fica fechado. Nem a tela nem as mensagens de erro dizem quais são os domínios, para não contar a quem chega de fora de quem é o app.
 2. O Terene manda um link de ativação, que vale 24 horas e funciona uma vez. A tela do link pede a senha escolhida no cadastro: quem cadastra o email de outra pessoa não consegue que ela ative a conta só clicando no link. Quem tenta entrar antes de ativar recebe um link novo, até 3 por hora. Uma conta que ninguém ativou em 7 dias devolve o email e o nome de usuário para um cadastro novo.
-3. Com a conta ativada, a pessoa entra em `/login`, mas ainda não vê nenhuma cidade: um administrador libera na tela de usuários (`/usuarios`) as cidades que ela confere e diz se ela pode buscar. A sessão fica num cookie HttpOnly e dura 30 dias desde o último uso; o banco guarda só o hash do token.
+3. Com a conta ativada, a pessoa entra em `/login`, mas ainda não vê nenhuma cidade: um administrador libera na tela de usuários (`/usuarios`) as cidades que ela confere e diz se ela pode buscar e se vê os atendentes. A sessão fica num cookie HttpOnly e dura 30 dias desde o último uso; o banco guarda só o hash do token.
 4. Quem esqueceu a senha clica em "Esqueci a senha" no login (`/recuperar-senha`) e recebe um link que vale 1 hora e funciona uma vez. A senha nova encerra todas as sessões da conta e faz os outros links pararem de valer. A resposta é a mesma para um email com ou sem conta; um email da empresa sem conta recebe um aviso de que não há conta, com o link do cadastro. O banco guarda só o hash do token do link.
 5. Para mudar o próprio email ou a própria senha pela API (`PATCH /api/v1/users/<usuario>`), a conta manda também a senha atual, em `current_password`: uma sessão aberta num computador destravado não basta para tomar a conta. A senha atual errada responde 403, sem encerrar a sessão, e conta como login errado do email. Quem administra as contas muda a de outra pessoa sem a senha dela.
 
@@ -31,8 +31,9 @@ Na tela de usuários, o administrador escolhe para cada conta:
 
 - **Cidades**: o que ela vê no resumo, nos contratos e nas leituras. "Todas" inclui as cidades que entrarem depois em `SOURCE_CITIES`; uma lista vale só para aquelas. De uma cidade que não vê, a leitura mostra só que ela existe, sem nome nem números, e o "Atualizar" responde que o contrato não existe. Os contadores do chat e da verificação de assinaturas somam só as cidades dela: cada leitura e cada verificação os guardam cidade por cidade. As leituras e verificações anteriores a essa contagem não mostram contadores a quem vê só algumas cidades.
 - **Pode buscar**: Ler agora, Atualizar e Verificar assinaturas, que consultam o sistema de origem de novo (`create:reading`, `create:contract_refresh` e `create:signature_sweep`). Sem isso, a conta só vê o que as leituras já gravaram, e os botões somem.
+- **Vê atendentes**: o atendente de cada contrato, na lista de contratos (coluna e busca), nos relatórios (o "Por atendente" do resumo e a coluna das listas de cada corretor) e no que se baixa deles, PDF e imagem (`read:reviewer`). Sem isso, o servidor nem manda o nome do atendente, e a imagem do resumo de um dia mostra os corretores no lugar. Serve para um gerente de filial ou supervisor de vendas ver os contratos sem saber quem está com cada um. Conta nova começa sem; administrador sempre vê, e a tela não deixa tirar.
 
-A mudança vale a partir do próximo clique da conta, sem precisar entrar de novo. As contas ativadas antes da tela de usuários continuaram vendo todas as cidades e podendo buscar.
+A mudança vale a partir do próximo clique da conta, sem precisar entrar de novo. As contas ativadas antes da tela de usuários continuaram vendo todas as cidades e podendo buscar, e as ativadas antes do "Vê atendentes" continuaram vendo os atendentes.
 
 O que é de administrador se dá no servidor, a uma conta já ativada:
 
@@ -42,14 +43,14 @@ npm run users:grant -- <usuario> --feature read:migration  # só uma (repita --f
 npm run users:grant -- <usuario> --revoke                      # tira as de administrador
 ```
 
-| Permissão                            | Para quê                                                                                       |
-| ------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| `read:migration`, `create:migration` | Ver e rodar as migrations pela API                                                             |
-| `read:status:all`                    | Ver a versão do banco no status                                                                |
-| `update:user:others`                 | Mudar a conta de outra pessoa, como a senha de quem esqueceu (`PATCH /api/v1/users/<usuario>`) |
-| `read:user:others`                   | Abrir a tela de usuários e listar as contas, com o email (`GET /api/v1/users`)                 |
-| `update:user:permissions`            | Mudar as cidades e o "Pode buscar" de uma conta (`PATCH /api/v1/users/<usuario>/permissions`)  |
-| `read:audit`, `create:audit_run`     | Abrir a auditoria dos cadastros e o parecer do bot, e pedir uma rodada da auditoria            |
+| Permissão                            | Para quê                                                                                                         |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `read:migration`, `create:migration` | Ver e rodar as migrations pela API                                                                               |
+| `read:status:all`                    | Ver a versão do banco no status                                                                                  |
+| `update:user:others`                 | Mudar a conta de outra pessoa, como a senha de quem esqueceu (`PATCH /api/v1/users/<usuario>`)                   |
+| `read:user:others`                   | Abrir a tela de usuários e listar as contas, com o email (`GET /api/v1/users`)                                   |
+| `update:user:permissions`            | Mudar as cidades, o "Pode buscar" e o "Vê atendentes" de uma conta (`PATCH /api/v1/users/<usuario>/permissions`) |
+| `read:audit`, `create:audit_run`     | Abrir a página do bot de conferência e pedir uma rodada da auditoria                                             |
 
 Mudar contratos no sistema de origem (`create:contract_action`, veja "Aprovar e mandar para assinatura") não vem com as de administrador: é dado a uma conta de cada vez, pelo nome, com `npm run users:grant -- <usuario> --feature create:contract_action`, e tirado com o mesmo comando e `--revoke`.
 
@@ -166,16 +167,16 @@ A consulta fica no perfil, em `chatHistory`, com os campos da solicitação em `
 
 ## Relatórios
 
-A página inicial tem os links das três telas de relatório. As três usam a última leitura, só das cidades que a conta vê, e têm os filtros de cidade e empreendimento. Cada cidade começa no dia do seu lançamento (`SOURCE_LAUNCH_DATES`): os contratos enviados antes ficam de fora.
+A página inicial tem o link dos relatórios (`/relatorios`), uma página com três abas, uma para cada relatório. As três usam a última leitura, só das cidades que a conta vê, e têm os filtros de cidade e empreendimento. Cada cidade começa no dia do seu lançamento (`SOURCE_LAUNCH_DATES`): os contratos enviados antes ficam de fora. A cidade e o empreendimento escolhidos passam de uma aba para a outra. No PDF, as abas ficam de fora e o título é o do relatório. Os endereços antigos (`/relatorio`, `/pendencias` e `/assinaturas`) levam à aba.
 
-- **Relatório** (`/relatorio`): os contratos por status, os envios dos últimos dias, e as tabelas por atendente e por corretor, com uma coluna para cada status. O filtro "Envio" (`?envio=2026-12-01`) deixa só os contratos enviados naquele dia (dia de Brasília).
-- **Pendências por corretor** (`/pendencias`): os contratos em Com pendência e Aprovado com pendência, divididos pelo que o chat diz que falta.
+- **Resumo** (`/relatorios`): os contratos por status, os envios dos últimos dias, e as tabelas por atendente e por corretor, com uma coluna para cada status. O filtro "Envio" (`?envio=2026-12-01`) deixa só os contratos enviados naquele dia (dia de Brasília).
+- **Pendências por corretor** (`/relatorios/pendencias`): os contratos em Com pendência e Aprovado com pendência, divididos pelo que o chat diz que falta.
   - Os grupos são cadastro ou documento, só assinatura e nada em aberto no chat; se o chat ainda não foi lido, o contrato aparece como "Chat não lido".
   - A lista mostra cada corretor, do que tem mais contratos para o que tem menos, com a pendência mais antiga. Clicar no corretor mostra os contratos dele.
   - "Aberta há" conta os dias desde o pedido mais antigo ainda aberto no chat; os da conferência automática contam da última mensagem dela.
-- **Aprovados sem assinatura** (`/assinaturas`): os contratos em Aprovado que ainda esperam a assinatura do corretor ou do comprador, pela última verificação de assinaturas.
+- **Aprovados sem assinatura** (`/relatorios/assinaturas`): os contratos em Aprovado e em Aprovado com pendência que ainda esperam a assinatura do corretor ou do comprador, pela última verificação de assinaturas. Só conta como pendência o contrato não enviado para assinatura ou em que o corretor ou o comprador não assinou; o que espera só a empresa já está assinado pelos dois.
   - Os cards dizem quantos faltam: o comprador (o corretor já assinou), os dois, ou o pedido de assinatura que nem foi enviado. Ao lado, os já assinados pelos dois, que esperam só a empresa ou estão finalizados.
-  - A lista mostra cada corretor, do que tem mais contratos sem assinatura para o que tem menos, com quantos aprovados ele tem. Clicar no corretor mostra os contratos dele.
+  - A lista mostra cada corretor, do que tem mais contratos sem assinatura para o que tem menos, com quantos aprovados ele tem. Clicar no corretor mostra os contratos dele, com o status de cada um quando algum é Aprovado com pendência.
   - Os aprovados que a verificação ainda não leu, ou cujo pedido o sistema de origem recusou, ficam contados à parte.
 
 Cada tela tem dois botões:
@@ -186,9 +187,9 @@ Cada tela tem dois botões:
 
 ## Auditoria dos cadastros
 
-A página inicial tem, para administradores, o link da auditoria (`/auditoria`): o Terene lê o cadastro do cliente de cada contrato e diz o que falta nele. Ela serve primeiro para olhar os contratos já aprovados; o grupo "Em andamento" mostra os que ainda estão a caminho.
+A página inicial tem, para administradores, o link do bot de conferência (`/bot`), que tem três abas: "Conferir", "Parecer" e "Auditoria dos aprovados" (`/bot/auditoria`). O Terene lê o cadastro do cliente de cada contrato e diz o que falta nele. A aba da auditoria mostra só os aprovados: é o controle de qualidade da conferência, porque um achado num aprovado é algo que passou. Os achados dos contratos em andamento aparecem no parecer de cada um, na aba "Parecer".
 
-"Auditar cadastros" põe uma rodada na fila. Para cada contrato da última leitura, um de cada vez e com a pausa de `SOURCE_PAUSE_MS`, o worker:
+"Auditar cadastros" põe na fila uma rodada dos aprovados; a rodada da madrugada audita também os em andamento. Para cada contrato da última leitura, um de cada vez e com a pausa de `SOURCE_PAUSE_MS`, o worker:
 
 1. Procura a pessoa pelo nome do cliente, exatamente como está no contrato, entre os clientes do vendedor do contrato; se não achar, entre os de todos. O contrato não traz o código do cliente. Sem ninguém com o nome ou com duas pessoas com o mesmo nome, o resultado é "Não deu para dizer", com o motivo.
 2. Lê o cadastro e a lista de anexos da pessoa e, quando ela é casada ou tem união estável, os do cônjuge vinculado. Quando o cliente é uma empresa, lê os do representante legal vinculado.
@@ -276,7 +277,7 @@ A tela mostra os contratos por resultado (com achados, sem achados, não deu par
 
 ## Parecer do bot
 
-A página inicial tem, para administradores, o link do parecer (`/parecer`): o que o bot de conferência diz de cada contrato que ainda não foi aprovado, olhando o que um conferente olha. Ele junta o que o Terene já guarda, sem ler nada de novo do sistema de origem: os achados da auditoria do cadastro, o que o chat diz que está aberto e as assinaturas. O bot só diz: não aprova contrato e não escreve no sistema de origem.
+A aba "Parecer" da página do bot (`/bot/parecer`) mostra o que o bot de conferência diz de cada contrato que ainda não foi aprovado, olhando o que um conferente olha. Ele junta o que o Terene já guarda, sem ler nada de novo do sistema de origem: os achados da auditoria do cadastro, o que o chat diz que está aberto e as assinaturas. O bot só diz: não aprova contrato e não escreve no sistema de origem.
 
 | Parecer             | Quando                                                                                                                    |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------- |
@@ -303,12 +304,12 @@ A rota é `GET /api/v1/reviews` (`city`, `development` e `verdict`).
 
 ### Bot de conferência
 
-A página `/bot`, também só de administradores (link na página inicial), manda contratos para o bot conferir agora, em vez de esperar a rodada das 3h:
+A aba "Conferir" da página do bot (`/bot`) manda contratos para o bot conferir agora, em vez de esperar a rodada das 3h:
 
 - **Escolher contratos**: os em andamento da última leitura, com os filtros de cidade, empreendimento, status e último parecer, a busca da lista e uma caixa em cada linha. "Conferir agora" manda os marcados, até 50 de cada vez.
 - **Fila do bot**: os que esperam, o que está sendo conferido e os conferidos nos últimos 7 dias, cada um com o parecer e os motivos. A fila se atualiza sozinha enquanto houver contrato esperando.
 - **Concordo / Discordo**: o que a pessoa acha do parecer, com uma nota opcional de até 300 caracteres sobre o que o bot errou. Uma resposta por pessoa para cada parecer, que ela pode trocar. Não muda nada no contrato nem no sistema de origem: fica guardado ao lado do parecer (`review_feedback`), para medir o bot.
-- **Números**: quantos esperam, quantos o bot conferiu hoje (a pedido e nas rodadas da auditoria), o horário da rodada da madrugada e o modelo com visão do mês, com o custo (`models/vision-cost.js`, que tem o preço de cada modelo; um modelo nesta máquina não custa nada).
+- **Números**: em cima das três abas, quantos esperam, quantos o bot conferiu hoje (a pedido e nas rodadas da auditoria), o horário da rodada da madrugada e o modelo com visão do mês, com o custo (`models/vision-cost.js`, que tem o preço de cada modelo; um modelo nesta máquina não custa nada).
 
 O worker confere um contrato de cada vez (`models/bot-review.js`), com um só login no sistema de origem para a fila toda: lê o contrato de novo (a linha da lista, o chat e as assinaturas, qualquer que seja o status, como a rodada da madrugada), audita o cadastro do cliente (com os anexos e o modelo com visão, se estiver ligado) e guarda o parecer. Um contrato aprovado enquanto esperava não ganha parecer. A fila guarda no máximo 100 contratos, e um contrato não entra duas vezes enquanto espera. Se o worker parar no meio, o que estava sendo conferido fica como falha e o resto continua quando ele voltar. Se o login do robô for recusado, ou se 5 contratos seguidos não puderem ser conferidos, a fila para e os que esperavam terminam com o motivo: o bot não insiste com o sistema de origem.
 
@@ -366,7 +367,7 @@ O `npm test` roda as suítes em três faixas ao mesmo tempo (`vitest.config.js`,
 O bot usa o app como uma pessoa, num navegador de verdade (Chromium, com o Playwright), no mesmo ambiente dos testes. São quatro jornadas:
 
 - **Pessoa nova** (`tests/e2e/new-account.test.js`): cria a conta, ativa pelo link do email e entra. Também troca a senha esquecida e volta, depois do login, para um link que alguém mandou.
-- **Administrador** (`tests/e2e/administrator.test.js`): libera uma cidade para uma conta nova na tela de usuários e, depois, o "pode buscar". A colega vê só aquela cidade e, depois, o "Ler agora".
+- **Administrador** (`tests/e2e/administrator.test.js`): libera uma cidade para uma conta nova na tela de usuários e, depois, o "pode buscar" e o "vê atendentes". A colega vê só aquela cidade, depois o "Ler agora" e, por fim, a coluna do atendente nos contratos.
 - **Operadora** (`tests/e2e/operator.test.js`):
   - clica em "Ler agora";
   - abre os contratos com pendência, com o que o chat de cada um diz;

@@ -1,5 +1,4 @@
 import Head from "next/head";
-import Link from "next/link";
 import AccountBar from "#components/account-bar.js";
 import BrokerSheets, {
   PrintBrokerButton,
@@ -22,6 +21,7 @@ import {
   imageHrefFor,
   Legend,
   PlaceFilters,
+  ReportTabs,
   StackedBar,
 } from "#components/report-parts.js";
 import controller from "#infra/controller.js";
@@ -30,16 +30,18 @@ import authorization from "#models/authorization.js";
 import contractStatus from "#models/contract-status.js";
 import report from "#models/report.js";
 import signatureStatus from "#models/signature-status.js";
-import layout from "../styles/layout.module.css";
-import styles from "../styles/report.module.css";
+import layout from "../../styles/layout.module.css";
+import styles from "../../styles/report.module.css";
 
 const ORANGE = contractStatus.find("pending").color;
 const SIGNED = signatureStatus.find("signed").color;
 
-// The approved contracts still lacking the broker's or the buyer's signature, per broker, so the team
-// knows whom to ask for which signature. Each broker opens to their contracts. It prints as an A4 PDF,
-// the overview first and then each broker's contracts on a sheet of their own; "Baixar PDF do
-// corretor", inside each broker, prints only their sheet. It also downloads as an image.
+// The "Aprovados sem assinatura" tab of the reports (ReportTabs, components/report-parts.js): the
+// contracts in Aprovado or Aprovado com pendência never sent to sign or still lacking the broker's
+// or the buyer's signature, per broker, so the team knows whom to ask for which signature. Each
+// broker opens to their contracts. It prints as an A4 PDF, the overview first and then each
+// broker's contracts on a sheet of their own; "Baixar PDF do corretor", inside each broker, prints
+// only their sheet. It also downloads as an image.
 export const getServerSideProps = controller.guardPage(
   "read:contract",
   loadProps,
@@ -70,7 +72,7 @@ async function loadProps({ query }, user) {
 
 export default function Signatures({ user, forbidden, ...props }) {
   if (forbidden) {
-    return <ForbiddenPage user={user} title="Aprovados sem assinatura" />;
+    return <ForbiddenPage user={user} title="Relatórios" />;
   }
 
   return <SignaturesContent user={user} {...props} />;
@@ -78,6 +80,7 @@ export default function Signatures({ user, forbidden, ...props }) {
 
 function SignaturesContent({ user, signatures, databaseError }) {
   const seesNoCity = authorization.visibleCities(user)?.length === 0;
+  const showReviewer = authorization.canSeeReviewers(user);
   const checked =
     signatures !== null && signatures.unchecked < signatures.approved;
   const hasData =
@@ -94,25 +97,21 @@ function SignaturesContent({ user, signatures, databaseError }) {
       </Head>
       <main className={`${layout.page} ${layout.wide} ${className}`}>
         <AccountBar user={user} />
-        <header className={layout.header}>
-          <div>
-            <p className={layout.back}>
-              <Link href="/">Conferência de contratos</Link>
-            </p>
-            <h1 className={layout.title}>Aprovados sem assinatura</h1>
-            {signatures && !seesNoCity && (
-              <p className={layout.position}>{describe(signatures)}</p>
-            )}
-          </div>
-          {hasData && (
-            <ExportButtons
-              imageHref={imageHrefFor("signatures", {
-                city: signatures.city,
-                development: signatures.development,
-              })}
-            />
-          )}
-        </header>
+        <ReportTabs
+          current="signatures"
+          place={signatures}
+          line={signatures && !seesNoCity ? describe(signatures) : null}
+          action={
+            hasData && (
+              <ExportButtons
+                imageHref={imageHrefFor("signatures", {
+                  city: signatures.city,
+                  development: signatures.development,
+                })}
+              />
+            )
+          }
+        />
 
         {databaseError && (
           <Notice tone="critical">
@@ -163,12 +162,16 @@ function SignaturesContent({ user, signatures, databaseError }) {
             />
 
             {signatures.total > 0 && (
-              <Brokers signatures={signatures} onPrint={printBroker} />
+              <Brokers
+                signatures={signatures}
+                showReviewer={showReviewer}
+                onPrint={printBroker}
+              />
             )}
 
             <p className={styles.footnote}>
               {[
-                "Entram os contratos em Aprovado. O corretor assina antes do comprador, então, quando um comprador já assinou, o corretor conta como assinado.",
+                "Entram os contratos em Aprovado e em Aprovado com pendência. Falta assinatura quando o contrato não foi enviado para assinatura ou quando o corretor ou o comprador não assinou. A assinatura segue a ordem corretor, compradores e empresa: quando um comprador já assinou, o corretor conta como assinado, e quando alguém da empresa já assinou, o comprador também.",
                 signatures.unchecked > 0 &&
                   `Mais ${countOf(signatures.unchecked, "aprovado", "aprovados")} sem verificação: ainda não lidos, ou o sistema de origem recusou a consulta.`,
                 source(signatures),
@@ -178,7 +181,11 @@ function SignaturesContent({ user, signatures, databaseError }) {
             </p>
 
             {signatures.total > 0 && (
-              <PrintedSheets signatures={signatures} only={printing} />
+              <PrintedSheets
+                signatures={signatures}
+                showReviewer={showReviewer}
+                only={printing}
+              />
             )}
           </>
         )}
@@ -187,12 +194,14 @@ function SignaturesContent({ user, signatures, databaseError }) {
   );
 }
 
-function Brokers({ signatures, onPrint }) {
+function Brokers({ signatures, showReviewer, onPrint }) {
   const largest = Math.max(...signatures.brokers.map(({ total }) => total));
   const states = signatures.lacking.filter(({ count }) => count > 0);
   const columns = {
     development:
       signatures.development === null && signatures.developments.length > 1,
+    status: withStatus(signatures),
+    reviewer: showReviewer,
   };
 
   return (
@@ -268,7 +277,8 @@ function BrokerContracts({ broker, columns }) {
             <th scope="col">Código</th>
             {columns.development && <th scope="col">Empreendimento</th>}
             <th scope="col">Identificador</th>
-            <th scope="col">Atendente</th>
+            {columns.reviewer && <th scope="col">Atendente</th>}
+            {columns.status && <th scope="col">Status</th>}
             <th scope="col">Assinatura</th>
           </tr>
         </thead>
@@ -278,7 +288,10 @@ function BrokerContracts({ broker, columns }) {
               <td>{row.source_code}</td>
               {columns.development && <td>{row.development}</td>}
               <td className={styles.age}>{row.identifier}</td>
-              <td>{formatName(row.reviewer) ?? "–"}</td>
+              {columns.reviewer && <td>{formatName(row.reviewer) ?? "–"}</td>}
+              {columns.status && (
+                <td>{contractStatus.find(row.status).label}</td>
+              )}
               <td>{signatureStatus.find(row.state).label}</td>
             </tr>
           ))}
@@ -289,7 +302,7 @@ function BrokerContracts({ broker, columns }) {
 }
 
 // The PDF's sheet per broker, by what their contracts lack
-function PrintedSheets({ signatures, only }) {
+function PrintedSheets({ signatures, showReviewer, only }) {
   const states = signatures.lacking.filter(({ count }) => count > 0);
 
   return (
@@ -301,6 +314,7 @@ function PrintedSheets({ signatures, only }) {
       ].join(" · ")}
       brokers={signatures.brokers}
       only={only}
+      showReviewer={showReviewer}
       factsOf={(broker) => [
         `${countOf(broker.total, "contrato", "contratos")} sem assinatura de ${countOf(broker.approved, "aprovado", "aprovados")}`,
       ]}
@@ -314,13 +328,26 @@ function PrintedSheets({ signatures, only }) {
       }
       widths={{ reviewer: "24%" }}
       columns={[
+        withStatus(signatures) && {
+          key: "status",
+          label: "Status",
+          width: "22%",
+          cell: (row) => contractStatus.find(row.status).label,
+        },
         {
           key: "signature",
           label: "Assinatura",
           cell: (row) => signatureStatus.find(row.state).label,
         },
-      ]}
+      ].filter(Boolean)}
     />
+  );
+}
+
+// The Status column, only when some contract listed is in Aprovado com pendência
+function withStatus(signatures) {
+  return signatures.brokers.some((broker) =>
+    broker.contracts.some(({ status }) => status !== "approved"),
   );
 }
 
@@ -382,7 +409,7 @@ function hrefFor({ city = null, development = null }) {
     ),
   ).toString();
 
-  return query ? `/assinaturas?${query}` : "/assinaturas";
+  return query ? `/relatorios/assinaturas?${query}` : "/relatorios/assinaturas";
 }
 
 function single(value) {

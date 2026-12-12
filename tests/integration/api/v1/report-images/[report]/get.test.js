@@ -104,6 +104,25 @@ describe("GET /api/v1/report-images/[report]", () => {
         expect(sizeOf(png)).toEqual({ width: 1080, height: 1350 });
       });
 
+      test("Draws the brokers in place of the attendants for an account that may not see them", async () => {
+        // A new account starts without "Vê atendentes"
+        const { cookie } = await orchestrator.createAuthenticatedUser();
+        const path = "summary?day=2026-12-01&city=Cidade+Alfa";
+
+        const withReviewers = await getImage(path);
+        const withoutReviewers = await getImage(path, async () => ({
+          headers: { cookie },
+        }));
+        expect(withReviewers.status).toBe(200);
+        expect(withoutReviewers.status).toBe(200);
+
+        const first = Buffer.from(await withReviewers.arrayBuffer());
+        const second = Buffer.from(await withoutReviewers.arrayBuffer());
+
+        expect(sizeOf(second)).toEqual({ width: 1080, height: 1350 });
+        expect(second.equals(first)).toBe(false);
+      });
+
       test("Names the file after all the cities when none is chosen", async () => {
         const response = await getImage("pendencies");
         expect(response.status).toBe(200);

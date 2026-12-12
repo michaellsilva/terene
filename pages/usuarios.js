@@ -129,6 +129,13 @@ function UsersContent({ viewer, accounts, cities, databaseError }) {
                   foi lido.
                 </dd>
               </div>
+              <div>
+                <dt>Vê atendentes</dt>
+                <dd>
+                  O atendente de cada contrato, na lista de contratos e nos
+                  relatórios. Conta nova começa sem; administrador sempre vê.
+                </dd>
+              </div>
             </dl>
 
             {allCities.length === 0 && (
@@ -146,6 +153,7 @@ function UsersContent({ viewer, accounts, cities, databaseError }) {
                       <th scope="col">Conta</th>
                       <th scope="col">Cidades</th>
                       <th scope="col">Pode buscar</th>
+                      <th scope="col">Vê atendentes</th>
                       <th scope="col">
                         <span className={layout.visuallyHidden}>Salvar</span>
                       </th>
@@ -172,14 +180,17 @@ function UsersContent({ viewer, accounts, cities, databaseError }) {
   );
 }
 
-// One account: its cities and "Pode buscar" change on the screen, and Salvar shows up to send them
+// One account: its cities, "Pode buscar" and "Vê atendentes" change on the screen, and Salvar shows up
+// to send them
 function AccountRow({ account, cities, isSelf, canEdit }) {
   const [saved, setSaved] = useState(() => permissionsOf(account));
   const [draft, setDraft] = useState(saved);
   // null, "saving", "saved" or { message, action }
   const [state, setState] = useState(null);
   const changed =
-    draft.search !== saved.search || !sameCities(draft.cities, saved.cities);
+    draft.search !== saved.search ||
+    draft.reviewers !== saved.reviewers ||
+    !sameCities(draft.cities, saved.cities);
   const disabled = !canEdit || state === "saving";
   const allCodes = cities.map((city) => city.code);
 
@@ -211,7 +222,12 @@ function AccountRow({ account, cities, isSelf, canEdit }) {
         {
           method: "PATCH",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify(draft),
+          // An administrator always sees the attendants: nothing to send about it
+          body: JSON.stringify(
+            authorization.isAdministrator(account)
+              ? { cities: draft.cities, search: draft.search }
+              : draft,
+          ),
         },
       );
       const body = await response.json();
@@ -289,6 +305,19 @@ function AccountRow({ account, cities, isSelf, canEdit }) {
           </span>
         </label>
       </td>
+      <td>
+        <label className={styles.option}>
+          <input
+            type="checkbox"
+            checked={draft.reviewers}
+            disabled={disabled || authorization.isAdministrator(account)}
+            onChange={(event) => change({ reviewers: event.target.checked })}
+          />
+          <span className={layout.visuallyHidden}>
+            {`${account.username} vê atendentes`}
+          </span>
+        </label>
+      </td>
       <td className={styles.actions}>
         {canEdit && (changed || state === "saving") && (
           <button
@@ -317,6 +346,7 @@ function permissionsOf(account) {
   return {
     cities: account.cities,
     search: authorization.canSearch(account),
+    reviewers: authorization.canSeeReviewers(account),
   };
 }
 

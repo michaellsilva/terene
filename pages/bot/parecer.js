@@ -1,6 +1,6 @@
 import Head from "next/head";
-import Link from "next/link";
 import AccountBar from "#components/account-bar.js";
+import BotHeader from "#components/bot-tabs.js";
 import ChipRow from "#components/chip-row.js";
 import ForbiddenPage from "#components/forbidden-page.js";
 import {
@@ -15,16 +15,18 @@ import { Cards, PlaceFilters } from "#components/report-parts.js";
 import controller from "#infra/controller.js";
 import { ServiceError, ValidationError } from "#infra/errors.js";
 import authorization from "#models/authorization.js";
+import botReview from "#models/bot-review.js";
 import contractStatus from "#models/contract-status.js";
 import reviewRules from "#models/review-rules.js";
 import review from "#models/review.js";
-import contracts from "../styles/contracts.module.css";
-import layout from "../styles/layout.module.css";
-import styles from "../styles/report.module.css";
+import contracts from "../../styles/contracts.module.css";
+import layout from "../../styles/layout.module.css";
+import styles from "../../styles/report.module.css";
 
-// The review bot's opinion of each contract still on its way: can be approved, only the signature is
-// left, a request looks answered, something is still to fix, or the bot cannot tell. For administrators
-// while the opinions are measured against what the reviewers do.
+// The "Parecer" tab of the review bot's page (components/bot-tabs.js): the bot's opinion of each
+// contract still on its way: can be approved, only the signature is left, a request looks answered,
+// something is still to fix, or the bot cannot tell. For administrators while the opinions are measured
+// against what the reviewers do.
 export const getServerSideProps = controller.guardPage(
   "read:audit",
   loadProps,
@@ -33,17 +35,24 @@ export const getServerSideProps = controller.guardPage(
 
 async function loadProps({ query }, user) {
   try {
-    const list = await review.listLatest({
+    const place = {
       user,
       city: single(query.cidade),
       development: single(query.empreendimento),
+    };
+    const opinions = review.listLatest({
+      ...place,
       verdict: single(query.parecer),
     });
-    return { props: { list, databaseError: null } };
+    const [list, overview] = await Promise.all([
+      opinions,
+      botReview.overview({ ...place, opinions }),
+    ]);
+    return { props: { list, overview, databaseError: null } };
   } catch (error) {
     // A filter that does not exist goes back to the page without filters
     if (error instanceof ValidationError) {
-      return { redirect: { destination: "/parecer", permanent: false } };
+      return { redirect: { destination: "/bot/parecer", permanent: false } };
     }
 
     if (!(error instanceof ServiceError)) {
@@ -59,9 +68,15 @@ async function loadProps({ query }, user) {
   }
 }
 
-export default function Review({ user, forbidden, list, databaseError }) {
+export default function Review({
+  user,
+  forbidden,
+  list,
+  overview = null,
+  databaseError,
+}) {
   if (forbidden) {
-    return <ForbiddenPage user={user} title="Parecer do bot" />;
+    return <ForbiddenPage user={user} title="Bot de conferência" />;
   }
 
   const seesNoCity = authorization.visibleCities(user)?.length === 0;
@@ -73,17 +88,12 @@ export default function Review({ user, forbidden, list, databaseError }) {
       </Head>
       <main className={`${layout.page} ${layout.wide}`}>
         <AccountBar user={user} />
-        <header className={layout.header}>
-          <div>
-            <p className={layout.back}>
-              <Link href="/">Conferência de contratos</Link>
-            </p>
-            <h1 className={layout.title}>Parecer do bot</h1>
-            {list && !seesNoCity && (
-              <p className={layout.position}>{describe(list)}</p>
-            )}
-          </div>
-        </header>
+        <BotHeader
+          current="opinion"
+          overview={list?.latestReading && !seesNoCity ? overview : null}
+          place={list}
+          line={list?.latestReading && !seesNoCity ? describe(list) : null}
+        />
 
         {databaseError && (
           <Notice tone="critical">
@@ -322,7 +332,7 @@ function hrefFor({ city = null, development = null, verdict = null }) {
     }).filter(([, value]) => value),
   ).toString();
 
-  return query ? `/parecer?${query}` : "/parecer";
+  return query ? `/bot/parecer?${query}` : "/bot/parecer";
 }
 
 function single(value) {

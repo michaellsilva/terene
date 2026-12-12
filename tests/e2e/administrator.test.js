@@ -114,7 +114,7 @@ test.beforeAll(async () => {
 });
 
 test.describe("An administrator", () => {
-  test("Gives a new colleague a city, lets them search and opens the audit", async ({
+  test("Gives a new colleague a city, lets them search and see the attendants, and opens the audit", async ({
     page: colleaguePage,
     browser,
   }) => {
@@ -182,15 +182,51 @@ test.describe("An administrator", () => {
       ).toBeVisible();
     });
 
-    await test.step("The administrator opens the audit and sees what is missing in a registration", async () => {
-      await adminPage.goto("/");
-      await adminPage
-        .getByRole("link", { name: "Auditoria dos cadastros" })
-        .click();
+    await test.step("The colleague sees the contracts, but not who has each one", async () => {
+      await colleaguePage.goto("/contratos?status=pending");
 
       await expect(
-        adminPage.getByRole("heading", { name: "Auditoria dos cadastros" }),
+        colleaguePage.getByRole("columnheader", { name: "Corretor" }),
       ).toBeVisible();
+      await expect(
+        colleaguePage.getByRole("columnheader", { name: "Atendente" }),
+      ).toHaveCount(0);
+      await expect(colleaguePage.getByText("Atendente Ana")).toHaveCount(0);
+    });
+
+    await test.step("The administrator lets the colleague see the attendants", async () => {
+      await colleagueRow
+        .getByRole("checkbox", { name: "nova.conferente vê atendentes" })
+        .check();
+      await colleagueRow.getByRole("button", { name: "Salvar" }).click();
+
+      await expect(colleagueRow.getByRole("status")).toHaveText("Salvo.");
+    });
+
+    await test.step("The colleague now sees who has each contract", async () => {
+      await colleaguePage.reload();
+
+      await expect(
+        colleaguePage.getByRole("columnheader", { name: "Atendente" }),
+      ).toBeVisible();
+      await expect(
+        colleaguePage.getByRole("cell", { name: "Atendente Ana" }),
+      ).toHaveCount(2);
+    });
+
+    await test.step("The administrator opens the audit of the approved ones and sees what is missing in a registration", async () => {
+      await adminPage.goto("/");
+      await adminPage.getByRole("link", { name: "Bot de conferência" }).click();
+
+      await expect(
+        adminPage.getByRole("heading", { name: "Bot de conferência" }),
+      ).toBeVisible();
+
+      await adminPage
+        .getByRole("link", { name: /^Auditoria dos aprovados/ })
+        .click();
+
+      await expect(adminPage).toHaveURL(/\/bot\/auditoria$/);
 
       const found = adminPage
         .getByRole("row")
@@ -207,9 +243,7 @@ test.describe("An administrator", () => {
       ).toContainText("Sem achados");
     });
 
-    await test.step("The administrator asks for an audit of the contracts still on their way", async () => {
-      await adminPage.getByRole("link", { name: /^Em andamento/ }).click();
-      await expect(adminPage).toHaveURL(/grupo=open/);
+    await test.step("The administrator asks for an audit of the approved ones", async () => {
       await adminPage
         .getByRole("button", { name: "Auditar cadastros" })
         .click();
@@ -221,16 +255,13 @@ test.describe("An administrator", () => {
       const runs = await database.query(
         "SELECT scope, status FROM audit_runs;",
       );
-      expect(runs.rows).toEqual([{ scope: "open", status: "queued" }]);
+      expect(runs.rows).toEqual([{ scope: "approved", status: "queued" }]);
     });
 
     await test.step("The administrator opens the bot's opinions and sees which contract can be approved", async () => {
-      await adminPage.goto("/");
-      await adminPage.getByRole("link", { name: "Parecer do bot" }).click();
+      await adminPage.getByRole("link", { name: /^Parecer/ }).click();
 
-      await expect(
-        adminPage.getByRole("heading", { name: "Parecer do bot" }),
-      ).toBeVisible();
+      await expect(adminPage).toHaveURL(/\/bot\/parecer$/);
       await expect(
         adminPage.getByRole("row").filter({ hasText: "QD 02 LT 01" }),
       ).toContainText("Pode aprovar");
@@ -256,10 +287,10 @@ test.describe("An administrator", () => {
         ),
       ).toBeVisible();
       await expect(
-        colleaguePage.getByRole("link", { name: "Auditoria dos cadastros" }),
+        colleaguePage.getByRole("link", { name: "Bot de conferência" }),
       ).toHaveCount(0);
 
-      await colleaguePage.goto("/auditoria");
+      await colleaguePage.goto("/bot/auditoria");
 
       await expect(
         colleaguePage.getByText(

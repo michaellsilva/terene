@@ -18,7 +18,27 @@ export default defineConfig([
     files: ["tests/**/*.js"],
     ignores: ["tests/e2e/**"],
     plugins: { vitest },
-    rules: vitest.configs.recommended.rules,
+    rules: {
+      ...vitest.configs.recommended.rules,
+      // Integration tests only: a real database, a real server and a real fetch, never a mock
+      "vitest/no-restricted-vi-methods": [
+        "error",
+        Object.fromEntries(
+          [
+            "mock",
+            "doMock",
+            "importMock",
+            "mocked",
+            "fn",
+            "spyOn",
+            "stubGlobal",
+          ].map((method) => [
+            method,
+            "No mocks here: write an integration test (CLAUDE.md).",
+          ]),
+        ),
+      ],
+    },
     languageOptions: { globals: vitest.environments.env.globals },
   },
   // The bot's journeys, in a browser with Playwright

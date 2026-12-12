@@ -238,14 +238,15 @@ describe("GET /api/v1/audits", () => {
         },
         latestRun: null,
         latestDoneRun: null,
+        // The places count the approved ones, the group asked for
         cities: [
-          { name: "Cidade Alfa", total: 8 },
+          { name: "Cidade Alfa", total: 6 },
           { name: "Cidade Beta", total: 1 },
         ],
         city: null,
         developments: [
           { name: "Jardim Beta", total: 1 },
-          { name: "Residencial Alfa", total: 8 },
+          { name: "Residencial Alfa", total: 6 },
         ],
         development: null,
         scope: "approved",
@@ -405,6 +406,7 @@ describe("GET /api/v1/audits", () => {
       const responseBody = await (await get("?scope=open")).json();
 
       expect(responseBody).toMatchObject({
+        cities: [{ name: "Cidade Alfa", total: 2 }],
         scope: "open",
         verdict_counts: {
           all: 2,

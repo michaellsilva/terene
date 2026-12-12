@@ -1,0 +1,92 @@
+/* The tabs of a page in tabs, under its title (components/page-tabs.js) */
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 28px;
+  margin: -8px 0 20px;
+  border-bottom: 1px solid var(--gridline);
+}
+
+.tab {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: -1px;
+  padding: 10px 2px 12px;
+  border-bottom: 3px solid transparent;
+  color: var(--ink-secondary);
+  font-size: 15px;
+  text-decoration: none;
+}
+
+.tab:hover {
+  color: var(--ink);
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.tab[aria-current="page"] {
+  border-bottom-color: var(--ink);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.count {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #ececec;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.tab[aria-current="page"] .count {
+  background: var(--ink);
+  color: #ffffff;
+}
+
+/* The line of the tab open, with its action on the right */
+.tabLine {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 0 0 20px;
+}
+
+.line {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: 14px;
+}
+
+@media (max-width: 640px) {
+  .tabs {
+    gap: 0 18px;
+  }
+
+  .tabLine {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+/* The title on the screen and the one on paper */
+.printOnly {
+  display: none;
+}
+
+@media print {
+  .tabs,
+  .screenOnly {
+    display: none;
+  }
+
+  .printOnly {
+    display: inline;
+  }
+}

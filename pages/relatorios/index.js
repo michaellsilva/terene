@@ -1,5 +1,4 @@
 import Head from "next/head";
-import Link from "next/link";
 import AccountBar from "#components/account-bar.js";
 import ChipRow from "#components/chip-row.js";
 import ForbiddenPage from "#components/forbidden-page.js";
@@ -21,6 +20,7 @@ import {
   imageHrefFor,
   Legend,
   PlaceFilters,
+  ReportTabs,
   StackedBar,
 } from "#components/report-parts.js";
 import controller from "#infra/controller.js";
@@ -28,11 +28,12 @@ import { ServiceError } from "#infra/errors.js";
 import authorization from "#models/authorization.js";
 import contractStatus from "#models/contract-status.js";
 import report from "#models/report.js";
-import layout from "../styles/layout.module.css";
-import styles from "../styles/report.module.css";
+import layout from "../../styles/layout.module.css";
+import styles from "../../styles/report.module.css";
 
-// The summary the team used to make by hand: the contracts of the latest reading per status, day by day
-// of sending, and per attendant and broker. It prints as an A4 PDF and downloads as an image.
+// The "Resumo" tab of the reports (ReportTabs, components/report-parts.js), the summary the team used
+// to make by hand: the contracts of the latest reading per status, day by day of sending, and per
+// attendant and broker. It prints as an A4 PDF and downloads as an image.
 export const getServerSideProps = controller.guardPage(
   "read:contract",
   loadProps,
@@ -64,7 +65,7 @@ async function loadProps({ query }, user) {
 
 export default function Report({ user, forbidden, ...props }) {
   if (forbidden) {
-    return <ForbiddenPage user={user} title="Relatório" />;
+    return <ForbiddenPage user={user} title="Relatórios" />;
   }
 
   return <ReportContent user={user} {...props} />;
@@ -79,28 +80,24 @@ function ReportContent({ user, summary, databaseError }) {
       <Head>
         <title>{documentTitle(summary)}</title>
       </Head>
-      <main className={layout.page}>
+      <main className={`${layout.page} ${layout.wide}`}>
         <AccountBar user={user} />
-        <header className={layout.header}>
-          <div>
-            <p className={layout.back}>
-              <Link href="/">Conferência de contratos</Link>
-            </p>
-            <h1 className={layout.title}>Relatório da conferência</h1>
-            {summary && !seesNoCity && (
-              <p className={layout.position}>{describe(summary)}</p>
-            )}
-          </div>
-          {hasData && (
-            <ExportButtons
-              imageHref={imageHrefFor("summary", {
-                city: summary.city,
-                development: summary.development,
-                day: summary.day,
-              })}
-            />
-          )}
-        </header>
+        <ReportTabs
+          current="summary"
+          place={summary}
+          line={summary && !seesNoCity ? describe(summary) : null}
+          action={
+            hasData && (
+              <ExportButtons
+                imageHref={imageHrefFor("summary", {
+                  city: summary.city,
+                  development: summary.development,
+                  day: summary.day,
+                })}
+              />
+            )
+          }
+        />
 
         {databaseError && (
           <Notice tone="critical">
@@ -150,14 +147,17 @@ function ReportContent({ user, summary, databaseError }) {
 
             <Overview summary={summary} />
             {summary.by_day.length > 1 && <ByDay summary={summary} />}
-            <People
-              title="Por atendente"
-              column="Atendente"
-              note="Quem está com o contrato no sistema de origem."
-              rows={summary.by_reviewer}
-              statuses={summary.statuses}
-              nobody="Sem atendente"
-            />
+            {/* Only to who may see the attendants ("Vê atendentes") */}
+            {summary.by_reviewer && (
+              <People
+                title="Por atendente"
+                column="Atendente"
+                note="Quem está com o contrato no sistema de origem."
+                rows={summary.by_reviewer}
+                statuses={summary.statuses}
+                nobody="Sem atendente"
+              />
+            )}
             <People
               title="Por corretor"
               column="Corretor"
@@ -394,7 +394,7 @@ function hrefFor({ city = null, development = null, day = null }) {
     }).filter(([, value]) => value),
   ).toString();
 
-  return query ? `/relatorio?${query}` : "/relatorio";
+  return query ? `/relatorios?${query}` : "/relatorios";
 }
 
 function single(value) {

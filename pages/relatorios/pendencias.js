@@ -1,5 +1,4 @@
 import Head from "next/head";
-import Link from "next/link";
 import AccountBar from "#components/account-bar.js";
 import BrokerSheets, {
   PrintBrokerButton,
@@ -24,6 +23,7 @@ import {
   imageHrefFor,
   Legend,
   PlaceFilters,
+  ReportTabs,
   StackedBar,
 } from "#components/report-parts.js";
 import controller from "#infra/controller.js";
@@ -31,10 +31,11 @@ import { ServiceError } from "#infra/errors.js";
 import authorization from "#models/authorization.js";
 import pendencyKind from "#models/pendency-kind.js";
 import report from "#models/report.js";
-import layout from "../styles/layout.module.css";
-import styles from "../styles/report.module.css";
+import layout from "../../styles/layout.module.css";
+import styles from "../../styles/report.module.css";
 
-// The contracts with a pendência per broker: what each one waits for (a fix in the registration or a
+// The "Pendências por corretor" tab of the reports (ReportTabs, components/report-parts.js): the
+// contracts with a pendência per broker: what each one waits for (a fix in the registration or a
 // document, or only signatures) and how long it is open, so the team knows whom to chase first. Each
 // broker opens to their contracts. It prints as an A4 PDF, the overview first and then each broker's
 // contracts on a sheet of their own, so a supervisor prints one sheet per broker; "Baixar PDF do
@@ -69,7 +70,7 @@ async function loadProps({ query }, user) {
 
 export default function Pendencies({ user, forbidden, ...props }) {
   if (forbidden) {
-    return <ForbiddenPage user={user} title="Pendências por corretor" />;
+    return <ForbiddenPage user={user} title="Relatórios" />;
   }
 
   return <PendenciesContent user={user} {...props} />;
@@ -77,6 +78,7 @@ export default function Pendencies({ user, forbidden, ...props }) {
 
 function PendenciesContent({ user, pendencies, databaseError }) {
   const seesNoCity = authorization.visibleCities(user)?.length === 0;
+  const showReviewer = authorization.canSeeReviewers(user);
   const hasData = pendencies?.reading && pendencies.total > 0 && !seesNoCity;
   // "Baixar PDF do corretor"
   const { printing, printBroker, className } = usePrintBroker((broker) =>
@@ -90,25 +92,21 @@ function PendenciesContent({ user, pendencies, databaseError }) {
       </Head>
       <main className={`${layout.page} ${layout.wide} ${className}`}>
         <AccountBar user={user} />
-        <header className={layout.header}>
-          <div>
-            <p className={layout.back}>
-              <Link href="/">Conferência de contratos</Link>
-            </p>
-            <h1 className={layout.title}>Pendências por corretor</h1>
-            {pendencies && !seesNoCity && (
-              <p className={layout.position}>{describe(pendencies)}</p>
-            )}
-          </div>
-          {hasData && (
-            <ExportButtons
-              imageHref={imageHrefFor("pendencies", {
-                city: pendencies.city,
-                development: pendencies.development,
-              })}
-            />
-          )}
-        </header>
+        <ReportTabs
+          current="pendencies"
+          place={pendencies}
+          line={pendencies && !seesNoCity ? describe(pendencies) : null}
+          action={
+            hasData && (
+              <ExportButtons
+                imageHref={imageHrefFor("pendencies", {
+                  city: pendencies.city,
+                  development: pendencies.development,
+                })}
+              />
+            )
+          }
+        />
 
         {databaseError && (
           <Notice tone="critical">
@@ -149,13 +147,21 @@ function PendenciesContent({ user, pendencies, databaseError }) {
                 }))}
             />
 
-            <Brokers pendencies={pendencies} onPrint={printBroker} />
+            <Brokers
+              pendencies={pendencies}
+              showReviewer={showReviewer}
+              onPrint={printBroker}
+            />
 
             <p className={styles.footnote}>
               {`"Aberta há" conta os dias desde o pedido mais antigo ainda aberto no chat; os da conferência automática contam da última mensagem dela. Entram Com pendência e Aprovado com pendência. Fonte: leitura de ${formatMoment(pendencies.reading.finished_at)}.`}
             </p>
 
-            <PrintedSheets pendencies={pendencies} only={printing} />
+            <PrintedSheets
+              pendencies={pendencies}
+              showReviewer={showReviewer}
+              only={printing}
+            />
           </>
         )}
       </main>
@@ -163,12 +169,12 @@ function PendenciesContent({ user, pendencies, databaseError }) {
   );
 }
 
-function Brokers({ pendencies, onPrint }) {
+function Brokers({ pendencies, showReviewer, onPrint }) {
   const largest = Math.max(...pendencies.brokers.map(({ total }) => total));
   const kinds = pendencyKind.list.filter(
     (kind) => pendencies.kinds[kind.id] > 0,
   );
-  const columns = columnsOf(pendencies);
+  const columns = { ...columnsOf(pendencies), reviewer: showReviewer };
 
   return (
     <section className={styles.section} aria-labelledby="brokers-title">
@@ -255,7 +261,7 @@ function BrokerContracts({ broker, columns }) {
             <th scope="col">Código</th>
             {columns.development && <th scope="col">Empreendimento</th>}
             <th scope="col">Identificador</th>
-            <th scope="col">Atendente</th>
+            {columns.reviewer && <th scope="col">Atendente</th>}
             <th scope="col">Aberta há</th>
             <th scope="col">Pendência</th>
           </tr>
@@ -266,7 +272,7 @@ function BrokerContracts({ broker, columns }) {
               <td>{row.source_code}</td>
               {columns.development && <td>{row.development}</td>}
               <td className={styles.age}>{row.identifier}</td>
-              <td>{formatName(row.reviewer) ?? "–"}</td>
+              {columns.reviewer && <td>{formatName(row.reviewer) ?? "–"}</td>}
               <td className={styles.age}>{ageOf(row.open_days)}</td>
               <td>
                 <PendencyCell pendency={row.pendency} />
@@ -280,7 +286,7 @@ function BrokerContracts({ broker, columns }) {
 }
 
 // The PDF's sheet per broker, with the items that "ver itens" opens on the screen
-function PrintedSheets({ pendencies, only }) {
+function PrintedSheets({ pendencies, showReviewer, only }) {
   const kinds = pendencyKind.list.filter(
     (kind) => pendencies.kinds[kind.id] > 0,
   );
@@ -294,6 +300,7 @@ function PrintedSheets({ pendencies, only }) {
       ].join(" · ")}
       brokers={pendencies.brokers}
       only={only}
+      showReviewer={showReviewer}
       factsOf={(broker) => [
         countOf(broker.total, "contrato", "contratos"),
         broker.oldest_days !== null &&
@@ -370,7 +377,7 @@ function hrefFor({ city = null, development = null }) {
     ),
   ).toString();
 
-  return query ? `/pendencias?${query}` : "/pendencias";
+  return query ? `/relatorios/pendencias?${query}` : "/relatorios/pendencias";
 }
 
 function single(value) {

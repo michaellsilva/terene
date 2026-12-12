@@ -21,6 +21,26 @@ const nextConfig = {
   async headers() {
     return [{ source: "/(.*)", headers: SECURITY_HEADERS }];
   },
+  // The opinion and the audit became tabs of the bot's page: the old addresses, with their filters, go to
+  // the tab
+  async redirects() {
+    return [
+      { source: "/parecer", destination: "/bot/parecer", permanent: false },
+      { source: "/auditoria", destination: "/bot/auditoria", permanent: false },
+      // The same with the reports, tabs of one page
+      { source: "/relatorio", destination: "/relatorios", permanent: false },
+      {
+        source: "/pendencias",
+        destination: "/relatorios/pendencias",
+        permanent: false,
+      },
+      {
+        source: "/assinaturas",
+        destination: "/relatorios/assinaturas",
+        permanent: false,
+      },
+    ];
+  },
   // The report images read the Inter font files at runtime (components/report-images.js)
   outputFileTracingIncludes: {
     "/api/v1/report-images/*": [

@@ -113,6 +113,13 @@ describe("GET /bot", () => {
         const html = await getPage("/bot");
         const text = textOf(html);
 
+        // The tabs of the bot's page, this one open
+        expect(text).toContain(
+          "Conferir 1 na fila Parecer 0 podem aprovar Auditoria dos aprovados 0 com achados",
+        );
+        expect(html).toMatch(
+          /<a (?=[^>]*aria-current="page")[^>]*href="\/bot">Conferir</,
+        );
         expect(text).toContain("Escolher contratos 2 contratos");
         expect(text).toContain("QD 01 LT 01");
         expect(text).toContain("QD 01 LT 02");
@@ -157,7 +164,12 @@ describe("GET /bot", () => {
       });
 
       test("Is linked from the home page, for administrators only", async () => {
-        expect(await getPage("/")).toContain('href="/bot"');
+        const home = await getPage("/");
+
+        // One link for the bot: the opinion and the audit are tabs of it
+        expect(home).toContain('href="/bot"');
+        expect(home).not.toContain('href="/parecer"');
+        expect(home).not.toContain('href="/auditoria"');
         expect(
           await getPage("/", await orchestrator.asOperator()),
         ).not.toContain('href="/bot"');

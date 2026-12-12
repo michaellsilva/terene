@@ -66,7 +66,8 @@ async function render(element) {
   return Buffer.from(await image.arrayBuffer());
 }
 
-// The summary of models/report.js: the statuses, then the sending days (or, for one day, the attendants)
+// The summary of models/report.js: the statuses, then the sending days (or, for one day, the attendants,
+// or the brokers for who may not see the attendants)
 async function renderSummary(summary) {
   const main = summary.statuses.filter(
     (status) => contractStatus.find(status.id).main,
@@ -127,21 +128,39 @@ async function renderSummary(summary) {
             />
           ))}
         </Section>
+      ) : summary.by_reviewer ? (
+        <People
+          title="Por atendente"
+          rows={summary.by_reviewer}
+          nobody="Sem atendente"
+        />
       ) : (
-        <Section title="Por atendente" note="os que estão com mais contratos">
-          {summary.by_reviewer.slice(0, MAX_DAYS).map((row) => (
-            <Row
-              key={row.name ?? "nobody"}
-              label={shorten(formatName(row.name) ?? "Sem atendente")}
-              labelWidth={330}
-              total={row.total}
-              max={summary.by_reviewer[0]?.total ?? 0}
-              segments={segmentsOf(row.counts)}
-            />
-          ))}
-        </Section>
+        // For who may not see the attendants ("Vê atendentes"), the brokers in their place
+        <People
+          title="Por corretor"
+          rows={summary.by_broker}
+          nobody="Sem corretor"
+        />
       )}
     </Frame>,
+  );
+}
+
+// The people with the most contracts, each one's bar by status
+function People({ title, rows, nobody }) {
+  return (
+    <Section title={title} note="os que estão com mais contratos">
+      {rows.slice(0, MAX_DAYS).map((row) => (
+        <Row
+          key={row.name ?? "nobody"}
+          label={shorten(formatName(row.name) ?? nobody)}
+          labelWidth={330}
+          total={row.total}
+          max={rows[0]?.total ?? 0}
+          segments={segmentsOf(row.counts)}
+        />
+      ))}
+    </Section>
   );
 }
 

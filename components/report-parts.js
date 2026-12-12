@@ -1,11 +1,57 @@
 import ChipRow from "#components/chip-row.js";
 import { inkOn } from "#components/colors.js";
 import { formatInteger, formatShare } from "#components/format.js";
+import PageTabs from "#components/page-tabs.js";
 import layout from "../styles/layout.module.css";
 import styles from "../styles/report.module.css";
 
-// What the two report pages (Relatório and Pendências por corretor) share: the city and development
-// filters, the cards, the stacked bars and the buttons that export the page as a PDF or an image.
+// What the report pages share: the tabs, the city and development filters, the cards, the stacked bars
+// and the buttons that export the page as a PDF or an image.
+
+// The reports in three tabs, each its own address (pages/relatorios/): the summary, the pendências per
+// broker and the approved contracts still lacking the broker's or the buyer's signature. On paper the
+// title is the report's own, as each PDF always had.
+const REPORT_TABS = [
+  {
+    id: "summary",
+    label: "Resumo",
+    path: "/relatorios",
+    printTitle: "Relatório da conferência",
+  },
+  {
+    id: "pendencies",
+    label: "Pendências por corretor",
+    path: "/relatorios/pendencias",
+    printTitle: "Pendências por corretor",
+  },
+  {
+    id: "signatures",
+    label: "Aprovados sem assinatura",
+    path: "/relatorios/assinaturas",
+    printTitle: "Aprovados sem assinatura",
+  },
+];
+
+// The title, the tabs and the line of the report open, with its buttons
+export function ReportTabs({
+  current,
+  place = null,
+  line = null,
+  action = null,
+}) {
+  return (
+    <PageTabs
+      title="Relatórios"
+      printTitle={REPORT_TABS.find(({ id }) => id === current).printTitle}
+      label="Relatórios"
+      tabs={REPORT_TABS}
+      current={current}
+      place={place}
+      line={line}
+      action={action}
+    />
+  );
+}
 
 // City and development, as on the contracts page: hrefFor({ city, development }) builds each link
 export function PlaceFilters({ data, hrefFor }) {
