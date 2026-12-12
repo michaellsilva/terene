@@ -372,5 +372,51 @@
         }
       ]
     }
+  },
+  "writes": {
+    "approve": {
+      "path": "/approve",
+      "body": {
+        "codes": ["{contract}"],
+        "byAdmin": true
+      },
+      "bodyFormat": "json",
+      "success": "ok",
+      "message": "message",
+      "failures": "data.failures"
+    },
+    "collectSignature": {
+      "documents": {
+        "path": "/sales/{contract}",
+        "items": "0.documents",
+        "fields": {
+          "code": "id",
+          "signable": "digitalSignature"
+        },
+        "requests": "0.signing.requests"
+      },
+      "signers": {
+        "path": "/signers",
+        "body": {
+          "sale": "{contract}",
+          "document": "{document}"
+        },
+        "bodyFormat": "form",
+        "page": ".signers-form-table",
+        "signer": ".signers-form-table input[type=checkbox]",
+        "order": "data-order",
+        "email": "input.email_{order}"
+      },
+      "start": {
+        "path": "/start-signing",
+        "body": {
+          "sale": "{contract}",
+          "document": "{document}",
+          "signers[]": "{signers}"
+        },
+        "bodyFormat": "form",
+        "success": "OK"
+      }
+    }
   }
 }

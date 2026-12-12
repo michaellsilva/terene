@@ -325,6 +325,24 @@ async function start() {
       failingPeople: new Map(),
       // Milliseconds each registration takes, to stop the worker in the middle
       personDelay: 0,
+      // Every write call received, in order: { kind, contract, ... }
+      writes: [],
+      // The answer of the approval: null approves (the contract becomes approved), { message } refuses
+      approveAnswer: null,
+      // Whether an accepted approval changes the contract's status in the list
+      approveChangesStatus: true,
+      // A write that is carried out but never answered, as when the connection drops
+      dropWriteAnswer: false,
+      // Contract code to the documents of its sale: [{ id, digitalSignature }]
+      documents: new Map(),
+      // Contract code to the signers its document's page marks: [{ order, checked, email }]
+      signers: new Map(),
+      // The answer of the request to sign, when it is not "OK"
+      startAnswer: null,
+      // An "OK" sent as a JSON string, as a JSON answer would bring it
+      startAnswerAsJson: false,
+      // The reads made to send a contract to be signed
+      signingReads: [],
     });
   }
 
@@ -384,6 +402,22 @@ async function start() {
 
     if (request.method === "POST" && request.url === "/person-files") {
       return personFiles(request, body, response);
+    }
+
+    if (request.method === "POST" && request.url === "/approve") {
+      return approve(request, body, response);
+    }
+
+    if (request.method === "GET" && request.url.startsWith("/sales/")) {
+      return sale(request, response);
+    }
+
+    if (request.method === "POST" && request.url === "/signers") {
+      return signingPage(request, body, response);
+    }
+
+    if (request.method === "POST" && request.url === "/start-signing") {
+      return startSigning(request, body, response);
     }
 
     return send(response, 404, "text/plain", "Not found");
@@ -765,6 +799,169 @@ async function start() {
     );
   }
 
+  // The write calls, which the app sends only with SOURCE_WRITES=on. Each one is kept in state.writes.
+  function approve(request, body, response) {
+    if (!hasSession(request)) {
+      return redirectToSignIn(response);
+    }
+
+    const { codes, byAdmin } = JSON.parse(body);
+    state.writes.push({ kind: "approve", codes, byAdmin });
+
+    if (state.approveAnswer) {
+      return send(
+        response,
+        200,
+        "application/json",
+        JSON.stringify({
+          ok: false,
+          message: state.approveAnswer.message,
+          data: { failures: state.approveAnswer.failures ?? [] },
+        }),
+      );
+    }
+
+    if (state.approveChangesStatus) {
+      for (const contract of state.contracts) {
+        if (codes.includes(contract.id)) {
+          contract.review = { ...contract.review, status: STATUS.approved };
+        }
+      }
+    }
+
+    if (state.dropWriteAnswer) {
+      request.socket.destroy();
+      return;
+    }
+
+    return send(
+      response,
+      200,
+      "application/json",
+      JSON.stringify({ ok: true, message: null, data: { failures: [] } }),
+    );
+  }
+
+  // The sale with its documents and its signature requests, as JSON inside a JSON string like the real
+  // one, and the attendant's record with its password hash around them
+  function sale(request, response) {
+    if (!hasSession(request)) {
+      return redirectToSignIn(response);
+    }
+
+    const code = Number(request.url.slice("/sales/".length));
+    state.signingReads.push(`sale ${code}`);
+    const proposal = state.proposals.find((item) => item.id === code);
+
+    return send(
+      response,
+      200,
+      "application/json",
+      JSON.stringify(
+        JSON.stringify([
+          {
+            id: code,
+            attendant: proposal?.attendant ?? null,
+            documents: state.documents.get(code) ?? [
+              { id: 7000 + code, name: "Contrato", digitalSignature: true },
+              { id: 8000 + code, name: "Ficha", digitalSignature: false },
+            ],
+            signing: {
+              requests: (proposal?.signing.requests ?? []).map((item) => ({
+                ...item,
+                document: 7000 + code,
+              })),
+            },
+          },
+        ]),
+      ),
+    );
+  }
+
+  // The window that lists who signs, with each one's name and e-mail
+  function signingPage(request, body, response) {
+    if (!hasSession(request)) {
+      return redirectToSignIn(response);
+    }
+
+    const form = new URLSearchParams(body);
+    const code = Number(form.get("sale"));
+    state.signingReads.push(`signers ${code} ${form.get("document")}`);
+    const rows = (
+      state.signers.get(code) ?? [
+        { order: 1, checked: true, email: "corretor@example.com" },
+        { order: 2, checked: true, email: "comprador@example.com" },
+        { order: 3, checked: false, email: "testemunha@example.com" },
+      ]
+    )
+      .map(
+        ({ order, checked, email }) => `
+          <tr class="linha_${order}">
+            <td><input type="checkbox" data-order="${order}"${checked ? " checked" : ""}></td>
+            <td>Signatário ${order} da Silva</td>
+            <td><input type="text" class="email_${order}" value="${email}"></td>
+          </tr>`,
+      )
+      .join("");
+
+    return send(
+      response,
+      200,
+      "text/html; charset=utf-8",
+      `<table class="signers-form-table">${rows}</table>`,
+    );
+  }
+
+  // The request to sign: the contract gets an open request, waiting for everyone
+  function startSigning(request, body, response) {
+    if (!hasSession(request)) {
+      return redirectToSignIn(response);
+    }
+
+    const form = new URLSearchParams(body);
+    const code = Number(form.get("sale"));
+    state.writes.push({
+      kind: "start-signing",
+      sale: code,
+      document: Number(form.get("document")),
+      signers: form.getAll("signers[]").map(Number),
+    });
+
+    if (state.startAnswer) {
+      return send(response, 200, "text/plain", state.startAnswer);
+    }
+
+    const number = 9000 + code;
+    const contract = state.contracts.find((item) => item.id === code);
+    let proposal = state.proposals.find((item) => item.id === code);
+
+    if (!proposal) {
+      proposal = sourceProposal(code, [], {
+        city: contract?.city.id ?? CITY.id,
+      });
+      state.proposals.push(proposal);
+    }
+
+    proposal.signing.requests.push({
+      number,
+      state: REQUEST.open,
+      vault: "vault-id",
+    });
+    state.signatures.set(
+      number,
+      signersOf({ broker: SIGNATURE.waiting, buyer: SIGNATURE.waiting }),
+    );
+
+    if (state.dropWriteAnswer) {
+      request.socket.destroy();
+      return;
+    }
+
+    return state.startAnswerAsJson
+      ? send(response, 200, "application/json", JSON.stringify("OK"))
+      : send(response, 200, "text/plain", "OK");
+  }
+
   function send(response, status, contentType, text) {
     response.writeHead(status, { "content-type": contentType });
     response.end(text);
@@ -799,6 +996,12 @@ async function start() {
     },
     failPerson(document, status = 500) {
       state.failingPeople.set(document, status);
+    },
+    setDocuments(code, documents) {
+      state.documents.set(code, documents);
+    },
+    setSigners(code, rows) {
+      state.signers.set(code, rows);
     },
     expireSessions() {
       state.sessions.clear();

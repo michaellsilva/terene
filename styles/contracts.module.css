@@ -226,6 +226,71 @@
   width: 46px;
 }
 
+/* The buttons that change the contract in the source system */
+.actionCell {
+  white-space: nowrap;
+}
+
+.actionButton {
+  padding: 5px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.actionButton + .actionButton {
+  margin-left: 6px;
+}
+
+.actionButton:hover {
+  background: #f3f3f3;
+}
+
+.actionButton:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.acting {
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+
+.confirm {
+  max-width: 460px;
+  padding: 24px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.confirm::backdrop {
+  background: rgb(0 0 0 / 35%);
+}
+
+.confirm p {
+  margin: 0 0 12px;
+  line-height: 1.45;
+}
+
+.confirmTitle {
+  margin: 0 0 12px;
+  font-size: 18px;
+}
+
+.confirmActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+
 .refreshButton {
   display: inline-flex;
   align-items: center;
