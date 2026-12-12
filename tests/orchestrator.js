@@ -15,6 +15,14 @@ const execFileAsync = promisify(execFile);
 
 // The address of the app's server, in the lane of this test file (tests/lanes.js)
 const origin = process.env.APP_ORIGIN;
+// How often a test asks whether the worker finished a job, and for how long it waits: the options of
+// async-retry, for the waits here and in the tests
+const ASK_EVERY_MS = 100;
+const waitingFor = (seconds) => ({
+  retries: Math.ceil((seconds * 1000) / ASK_EVERY_MS),
+  minTimeout: ASK_EVERY_MS,
+  factor: 1,
+});
 // Mailpit, from infra/compose.yaml, keeps the emails the app sends
 const EMAIL_API = process.env.EMAIL_API_URL;
 
@@ -231,11 +239,7 @@ async function requestReading() {
 
 // Waits until the worker finishes the reading, however it ends, and the chats it reads after the list
 async function waitForReading(id) {
-  return retry(fetchReading, {
-    retries: 120,
-    minTimeout: 250,
-    factor: 1,
-  });
+  return retry(fetchReading, waitingFor(30));
 
   async function fetchReading() {
     const response = await fetch(
@@ -271,11 +275,7 @@ async function requestSignatureSweep() {
 
 // Waits until the worker finishes the sweep over the signatures, however it ends
 async function waitForSignatureSweep(id) {
-  return retry(fetchSweep, {
-    retries: 120,
-    minTimeout: 250,
-    factor: 1,
-  });
+  return retry(fetchSweep, waitingFor(30));
 
   async function fetchSweep() {
     const response = await fetch(
@@ -314,11 +314,7 @@ async function requestAuditRun({ scope } = {}) {
 // Waits until the worker finishes the audit run, however it ends, and the bot's opinions it keeps after
 // the run ends (worker/index.js): a test that cleans the tables next would meet them half written
 async function waitForAuditRun(id) {
-  return retry(fetchRun, {
-    retries: 120,
-    minTimeout: 250,
-    factor: 1,
-  });
+  return retry(fetchRun, waitingFor(30));
 
   async function fetchRun() {
     const response = await fetch(
@@ -363,11 +359,7 @@ async function requestContractRefresh(sourceCode) {
 
 // Waits until the worker finishes reading the contract again, however it ends
 async function waitForContractRefresh(id) {
-  return retry(fetchRefresh, {
-    retries: 120,
-    minTimeout: 250,
-    factor: 1,
-  });
+  return retry(fetchRefresh, waitingFor(30));
 
   async function fetchRefresh() {
     const response = await fetch(
@@ -409,11 +401,7 @@ async function requestContractAction(sourceCode, action, statusSeen) {
 
 // Waits until the worker finishes the action, however it ends
 async function waitForContractAction(id) {
-  return retry(fetchAction, {
-    retries: 160,
-    minTimeout: 250,
-    factor: 1,
-  });
+  return retry(fetchAction, waitingFor(40));
 
   async function fetchAction() {
     const response = await fetch(
@@ -497,6 +485,7 @@ async function stopWorker(worker) {
 const orchestrator = {
   origin,
   waitForAllServices,
+  waitingFor,
   clearDatabase,
   runPendingMigrations,
   rollbackLastMigration,

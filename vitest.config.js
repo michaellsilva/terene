@@ -21,7 +21,7 @@ export default defineConfig({
     hookTimeout: 60_000,
     // A test that checks nothing fails, instead of passing without saying anything
     expect: { requireAssertions: true },
-    // Each worker is a lane: up to three test files at a time, each with its own database, web server,
+    // Each worker is a lane: up to four test files at a time, each with its own database, web server,
     // fake source system and email server (tests/lanes.js)
     maxWorkers: lanes(),
     globalSetup: ["tests/global-setup.js"],

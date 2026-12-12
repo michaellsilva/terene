@@ -70,14 +70,11 @@ async function nightlyRound() {
 }
 
 async function waitForOpinions(keptBefore) {
-  await retry(
-    () => {
-      if (timesKept() === keptBefore) {
-        throw new Error("The opinions were not kept yet");
-      }
-    },
-    { retries: 120, minTimeout: 250, factor: 1 },
-  );
+  await retry(() => {
+    if (timesKept() === keptBefore) {
+      throw new Error("The opinions were not kept yet");
+    }
+  }, orchestrator.waitingFor(30));
 }
 
 function timesKept() {

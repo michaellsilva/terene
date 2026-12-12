@@ -1,11 +1,12 @@
-// The lanes of `npm test`: the test files run up to three at a time, each in a lane of its own, with its
+// The lanes of `npm test`: the test files run up to four at a time, each in a lane of its own, with its
 // own database, web server, fake source system and email server, so a file never cleans another one's
 // data. Lane 1 is .env.test as it is, the lane of `npm run test:e2e`; lane n gives the database a suffix
 // and moves every port up by n - 1. Each Vitest worker is the lane of its number (tests/lane-env.js), and
 // tests/global-setup.js starts the lanes' servers.
 
-// As many as infra/compose.yaml has email servers: email, email-lane-2 and email-lane-3
-export const MAX_LANES = 3;
+// As many as infra/compose.yaml has email servers: email and email-lane-2 to email-lane-4. Most of a
+// worker test is waiting for the worker, so a fourth lane still shortens the run.
+export const MAX_LANES = 4;
 
 // How many lanes run: TEST_LANES, or as many as there are
 export function lanes() {
@@ -29,7 +30,7 @@ export function laneEnv(lane, env = process.env) {
     SOURCE_URL: shifted(env.SOURCE_URL, shift),
     EMAIL_SMTP_PORT: String(Number(env.EMAIL_SMTP_PORT) + shift),
     EMAIL_API_URL: shifted(env.EMAIL_API_URL, shift),
-    // `next dev` keeps a lock in its build folder: one folder per lane, so three run side by side
+    // `next dev` keeps a lock in its build folder: one folder per lane, so they run side by side
     NEXT_DIST_DIR: `.next/lane-${lane}`,
   };
 }

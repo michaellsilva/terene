@@ -352,7 +352,7 @@ npm run users:grant:production -- <usuario>     # administrador em produção
 Só testes de integração, com o Vitest: Postgres de verdade em Docker, Next rodando e chamadas HTTP reais.
 
 ```bash
-npm test                  # todas as suítes, em três faixas
+npm test                  # todas as suítes, em quatro faixas
 npm test -- status/get    # só os arquivos com esse pedaço no caminho
 npm run test:watch        # roda de novo os testes do que mudar
 TEST_LANES=1 npm test     # todas, uma de cada vez
@@ -360,7 +360,9 @@ TEST_LANES=1 npm test     # todas, uma de cada vez
 
 Os testes usam um banco próprio (`local_test_db`) e o `.env.test`, nunca o `.env.local`. O sistema de origem é um servidor falso (`tests/fake-source.js`) que escuta onde o `SOURCE_URL` aponta: `127.0.0.1:4010` no `.env.test`, ou outra porta pelo ambiente (`SOURCE_URL=http://127.0.0.1:4020 npm test`; as outras faixas usam as portas seguintes).
 
-O `npm test` roda as suítes em três faixas ao mesmo tempo (`vitest.config.js`, `tests/lanes.js`), e cada worker do Vitest fica com uma faixa. Antes dos testes, o `tests/global-setup.js` sobe o Postgres e, para cada faixa, o banco (`local_test_db`, `local_test_db_2` e `local_test_db_3`), o `next dev` (portas 3000, 3001 e 3002) e o Mailpit (o do `infra/compose.yaml` e os `email-lane-2` e `email-lane-3`); cada arquivo sobe o seu sistema falso. Assim um arquivo nunca limpa o banco de outro. Os arquivos que desligam o Postgres, que as faixas dividem, rodam depois, sozinhos. Num teste, o endereço do app é `orchestrator.origin`, nunca `localhost:3000`, e todo processo que o teste abre já recebe o ambiente da faixa. Os emails vão para o Mailpit, e os testes os leem pela API dele. Pare o `npm run dev` antes do `npm test`: os dois usam a porta 3000.
+O `npm test` roda as suítes em quatro faixas ao mesmo tempo (`vitest.config.js`, `tests/lanes.js`), e cada worker do Vitest fica com uma faixa. Antes dos testes, o `tests/global-setup.js` sobe o Postgres e, para cada faixa, o banco (`local_test_db` e `local_test_db_2` a `local_test_db_4`), o `next dev` (portas 3000 a 3003) e o Mailpit (o do `infra/compose.yaml` e os `email-lane-2` a `email-lane-4`); cada arquivo sobe o seu sistema falso. Assim um arquivo nunca limpa o banco de outro. Os arquivos que desligam o Postgres, que as faixas dividem, rodam depois, sozinhos. Num teste, o endereço do app é `orchestrator.origin`, nunca `localhost:3000`, e todo processo que o teste abre já recebe o ambiente da faixa. Os emails vão para o Mailpit, e os testes os leem pela API dele. Pare o `npm run dev` antes do `npm test`: os dois usam a porta 3000.
+
+Nos testes, o worker procura trabalho novo na fila a cada meio segundo (`QUEUE_POLLING_SECONDS=0.5` no `.env.test`, o mínimo do pg-boss), e o teste pergunta pelo resultado a cada 100 ms. Em produção, o worker procura a cada segundo.
 
 ### O bot
 
