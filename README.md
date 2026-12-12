@@ -300,6 +300,19 @@ O parecer está em sombra: só administradores veem. Toda vez que uma rodada da 
 
 A rota é `GET /api/v1/reviews` (`city`, `development` e `verdict`).
 
+### Bot de conferência
+
+A página `/bot`, também só de administradores (link na página inicial), manda contratos para o bot conferir agora, em vez de esperar a rodada das 3h:
+
+- **Escolher contratos**: os em andamento da última leitura, com os filtros de cidade, empreendimento, status e último parecer, a busca da lista e uma caixa em cada linha. "Conferir agora" manda os marcados, até 50 de cada vez.
+- **Fila do bot**: os que esperam, o que está sendo conferido e os conferidos nos últimos 7 dias, cada um com o parecer e os motivos. A fila se atualiza sozinha enquanto houver contrato esperando.
+- **Concordo / Discordo**: o que a pessoa acha do parecer, com uma nota opcional de até 300 caracteres sobre o que o bot errou. Uma resposta por pessoa para cada parecer, que ela pode trocar. Não muda nada no contrato nem no sistema de origem: fica guardado ao lado do parecer (`review_feedback`), para medir o bot.
+- **Números**: quantos esperam, quantos o bot conferiu hoje (a pedido e nas rodadas da auditoria), o horário da rodada da madrugada e o modelo com visão do mês, com o custo (`models/vision-cost.js`, que tem o preço de cada modelo; um modelo nesta máquina não custa nada).
+
+O worker confere um contrato de cada vez (`models/bot-review.js`), com um só login no sistema de origem para a fila toda: lê o contrato de novo (a linha da lista, o chat e as assinaturas, qualquer que seja o status, como a rodada da madrugada), audita o cadastro do cliente (com os anexos e o modelo com visão, se estiver ligado) e guarda o parecer. Um contrato aprovado enquanto esperava não ganha parecer. A fila guarda no máximo 100 contratos, e um contrato não entra duas vezes enquanto espera. Se o worker parar no meio, o que estava sendo conferido fica como falha e o resto continua quando ele voltar. Se o login do robô for recusado, ou se 5 contratos seguidos não puderem ser conferidos, a fila para e os que esperavam terminam com o motivo: o bot não insiste com o sistema de origem.
+
+As rotas são `GET` e `POST /api/v1/bot-reviews` (`{ "source_codes": [1234, 1235] }`) e `PUT /api/v1/reviews/<id>/feedback` (`{ "agrees": false, "note": "..." }`), com as permissões `create:bot_review` e `create:review_feedback` dos administradores.
+
 ## Status
 
 A barra da conta tem o link da tela de status (`/status`), que se atualiza sozinha a cada 10 segundos:

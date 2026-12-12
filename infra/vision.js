@@ -99,7 +99,8 @@ const KEEP = `
 // A looker for one run, or null when the worker was not told to use one. look(bytes) gives
 // { kinds, settled }: the kinds of document the file shows and whether the model could tell what all
 // of it is; or null when the file is not a picture or a PDF, or the model did not answer. close()
-// gives the count of the run: files asked about, files answered from the record, failures and tokens.
+// gives the count so far: the model, files asked about, files answered from the record, failures and
+// tokens; it can be read in the middle of a run too.
 function open() {
   if (process.env.DOCUMENT_VISION !== "on") {
     return null;
@@ -143,6 +144,7 @@ function open() {
   }
 
   const totals = {
+    model: MODEL,
     asked: 0,
     kept: 0,
     failed: 0,
@@ -290,6 +292,7 @@ function openOllama() {
   }
 
   const totals = {
+    model: reader,
     asked: 0,
     kept: 0,
     failed: 0,

@@ -196,6 +196,9 @@ function HomeContent({ user, summary, pendingSignatures, databaseError }) {
                     Parecer do bot
                   </Link>
                 )}
+                {authorization.can(user, "read:audit") && (
+                  <Link href="/bot">Bot de conferência</Link>
+                )}
               </nav>
             )}
           </div>

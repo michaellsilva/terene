@@ -304,6 +304,7 @@ async function run(runId, { signal, documents = null, vision = null } = {}) {
         console.log(
           `[worker] audit run ${runId}: document vision asked about ${looked.asked} files (${looked.input_tokens} tokens in, ${looked.output_tokens} out), ${looked.kept} answered from the record, ${looked.failed} not answered`,
         );
+        await keepVision(runId, looked);
       }
     }
 
@@ -413,15 +414,10 @@ async function auditTargets({
     let registration;
 
     try {
-      registration = await connection.readRegistration({
-        clientName: target.client_name,
-        seller: target.seller,
+      registration = await readRegistrationOf(target, {
+        connection,
         reader,
-        vision: looker,
-        // Where the chat is read and a reviewer asked for something: was a file sent since?
-        since: pendency.statusesOf({ onTheirWay: true }).includes(target.status)
-          ? pendencyKind.lastAskedAt(target.pendency_items)
-          : null,
+        looker,
         signal,
       });
     } catch (error) {
@@ -476,6 +472,104 @@ async function auditTargets({
   }
 
   return outcome;
+}
+
+// The registration of the client of one contract, through the connector
+function readRegistrationOf(target, { connection, reader, looker, signal }) {
+  return connection.readRegistration({
+    clientName: target.client_name,
+    seller: target.seller,
+    reader,
+    vision: looker,
+    // Where the chat is read and a reviewer asked for something: was a file sent since?
+    since: pendency.statusesOf({ onTheirWay: true }).includes(target.status)
+      ? pendencyKind.lastAskedAt(target.pendency_items)
+      : null,
+    signal,
+  });
+}
+
+// One contract audited on its own, outside a run: the review bot's queue (models/bot-review.js) reads
+// the contracts someone sent it. The same reading and the same verdict as in a run. A refused
+// registration keeps the verdict it had, with the reason next to it, and the bot goes on with it.
+// Gives the verdict, the error of a refusal, or null for a contract the audit does not cover.
+async function auditContract(
+  contractId,
+  { connection, reader = null, looker = null, signal } = {},
+) {
+  if (!connection.readsRegistration) {
+    return null;
+  }
+
+  const { rows } = await database.query({
+    text: `
+      SELECT
+        contracts.id, contracts.source_code, contracts.client_name, contracts.seller,
+        contracts.status, contract_pendencies.items AS pendency_items
+      FROM contracts
+      LEFT JOIN contract_pendencies ON contract_pendencies.contract_id = contracts.id
+      WHERE contracts.id = $1;
+    `,
+    values: [contractId],
+  });
+  const [target] = rows;
+
+  if (!target || !AUDITED_STATUSES.includes(target.status)) {
+    return null;
+  }
+
+  let registration;
+
+  try {
+    registration = await readRegistrationOf(target, {
+      connection,
+      reader,
+      looker,
+      signal,
+    });
+  } catch (error) {
+    if (!(error instanceof SourceError || error instanceof ServiceError)) {
+      throw error;
+    }
+
+    await database.query({
+      text: `${SAVE_REFUSAL};`,
+      values: [null, target.id, error.message],
+    });
+    return { error: error.message };
+  }
+
+  const { verdict, findings, facts } = auditRules.evaluate(registration);
+
+  await database.query({
+    text: `${SAVE_AUDIT};`,
+    values: [
+      null,
+      target.id,
+      verdict,
+      JSON.stringify(findings),
+      JSON.stringify(facts),
+      target.status,
+      `${auditRules.version}.${connection.registrationVersion}`,
+    ],
+  });
+
+  return { verdict };
+}
+
+// What the model with vision was asked in a run, kept next to it for the cost of the bot. A failure
+// here does not fail the run.
+async function keepVision(runId, looked) {
+  try {
+    await database.query({
+      text: "UPDATE audit_runs SET vision = $2 WHERE id = $1;",
+      values: [runId, JSON.stringify(looked)],
+    });
+  } catch (error) {
+    console.error(
+      `[worker] audit run ${runId}: the use of the model with vision was not kept: ${error.message}`,
+    );
+  }
 }
 
 // The contracts of the latest reading with what the audit found, of one city and development or of all
@@ -788,6 +882,7 @@ function serialize(row) {
 const audit = {
   request,
   requestAfterSweep,
+  auditContract,
   findRecent,
   findById,
   findLatest,

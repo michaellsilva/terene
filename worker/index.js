@@ -5,6 +5,7 @@ import documents from "#infra/documents.js";
 import queue from "#infra/queue.js";
 import vision from "#infra/vision.js";
 import audit from "#models/audit.js";
+import botReview from "#models/bot-review.js";
 import contractAction from "#models/contract-action.js";
 import contractRefresh from "#models/contract-refresh.js";
 import pendency from "#models/pendency.js";
@@ -29,6 +30,7 @@ await signature.failInterrupted();
 await contractRefresh.failInterrupted();
 await contractAction.failInterrupted();
 await audit.failInterrupted();
+await botReview.failInterrupted();
 
 await boss.work(
   queue.names.readings,
@@ -91,6 +93,24 @@ await boss.work(
     }
   },
 );
+
+// The contracts sent to the review bot from its page, one at a time; the attachments are read here too
+await boss.work(
+  queue.names.botReviews,
+  { pollingIntervalSeconds: 1 },
+  async ([job]) => {
+    await botReview.drain({
+      signal: AbortSignal.any([job.signal, shutdown.signal]),
+      documents,
+      vision,
+    });
+  },
+);
+
+// The ones left waiting when the worker stopped go on now
+if (await botReview.hasQueued()) {
+  await boss.send(queue.names.botReviews, {});
+}
 
 // Once a night: a reading, the chats of the contracts with a pendência and of the ones on their way, a
 // signature sweep of the same contracts, then the audit of the registrations and the bot's opinions

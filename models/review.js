@@ -27,7 +27,7 @@ const FRESH_MS = 26 * 60 * 60 * 1000;
 const LATEST_READING =
   "SELECT id, finished_at FROM readings WHERE status = 'done' ORDER BY finished_at DESC LIMIT 1;";
 
-// $1 is the reading, $2 the statuses and $3 the cities, or null for all of them
+// $1 is the reading, $2 the statuses, $3 the cities and $4 the contracts, each null for all of them
 const OPEN_CONTRACTS = `
   SELECT
     contracts.id, contracts.source_code, contracts.city_name, contracts.development,
@@ -43,7 +43,8 @@ const OPEN_CONTRACTS = `
   LEFT JOIN contract_signatures ON contract_signatures.contract_id = contracts.id
   LEFT JOIN contract_pendencies ON contract_pendencies.contract_id = contracts.id
   WHERE contracts.last_reading_id = $1 AND contracts.status = ANY($2::text[])
-    AND ($3::text[] IS NULL OR contracts.city_code = ANY($3::text[]));
+    AND ($3::text[] IS NULL OR contracts.city_code = ANY($3::text[]))
+    AND ($4::uuid[] IS NULL OR contracts.id = ANY($4::uuid[]));
 `;
 
 // Keeps an opinion only when it is not the one the bot gave of the contract the last time: the same
@@ -124,7 +125,7 @@ async function listLatest({
     ? await Promise.all([
         database.query({
           text: OPEN_CONTRACTS,
-          values: [reading.id, OPEN_STATUSES, cities],
+          values: [reading.id, OPEN_STATUSES, cities, null],
         }),
         database.query({ text: HISTORY, values: [reading.id, cities] }),
       ])
@@ -184,7 +185,9 @@ async function recordAfterAudit() {
   }
 }
 
-async function record() {
+// The opinion of every contract on its way, or only of contractIds: the review bot's queue
+// (models/bot-review.js) keeps the opinion of each contract someone sent it as soon as it is read
+async function record({ contractIds = null } = {}) {
   const reading = await findLatestReading();
 
   if (!reading) {
@@ -193,7 +196,7 @@ async function record() {
 
   const { rows } = await database.query({
     text: OPEN_CONTRACTS,
-    values: [reading.id, OPEN_STATUSES, null],
+    values: [reading.id, OPEN_STATUSES, null, contractIds],
   });
 
   if (rows.length === 0) {

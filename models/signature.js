@@ -661,8 +661,15 @@ function serialize(row) {
   );
 }
 
+// The statuses whose signatures are checked: "withSignature", or every contract the bot gives an
+// opinion of when onTheirWay
+function statusesOf({ onTheirWay = false } = {}) {
+  return onTheirWay ? NIGHTLY_STATUSES : CHECKED_STATUSES;
+}
+
 const signature = {
   checkedStatuses: CHECKED_STATUSES,
+  statusesOf,
   checkContract,
   request,
   findRecent,
