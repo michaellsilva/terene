@@ -137,14 +137,20 @@ describe("Worker process", () => {
         104,
         signersOf({ broker: SIGNATURE.signed, buyer: SIGNATURE.signed }),
       );
-      // The buyer signed, the buyer's spouse was not found by the signing service
+      // A couple who both buy: one of them was not found by the source, since the team fixed the
+      // contact straight in the signing service. The witness and the seller signed after them, so the
+      // signing service went on: the buyers are done.
       source.setSignatures(
         117,
         signers(
           ["AGENT", SIGNATURE.signed],
+          ["BUYER", SIGNATURE.notFound],
+          ["SPOUSE OF BUYER", SIGNATURE.signed],
           ["BUYER", SIGNATURE.signed],
           ["SPOUSE OF BUYER", SIGNATURE.notFound],
           ["ALFA - WITNESS", SIGNATURE.signed],
+          ["ALFA - SELLER", SIGNATURE.signed],
+          ["ALFA - ANNEX", SIGNATURE.waiting],
         ),
       );
       // One buyer signed, so the broker did before; the spouse still has to
@@ -157,9 +163,10 @@ describe("Worker process", () => {
           ["ALFA - WITNESS", SIGNATURE.waiting],
         ),
       );
+      // A buyer not found, and nobody of the company signed yet: the buyer may still be missing
       source.setSignatures(
         109,
-        signersOf({ broker: SIGNATURE.signed, buyer: SIGNATURE.waiting }),
+        signersOf({ broker: SIGNATURE.signed, buyer: SIGNATURE.notFound }),
       );
       source.failDetail(110);
       // No broker in the contract, so none in the request
@@ -215,16 +222,16 @@ describe("Worker process", () => {
         4: "company_only",
         5: "signed",
         6: "not_sent",
-        7: "missing_buyer",
+        7: "company_only",
         10: "unavailable",
         11: "unchecked",
         12: "company_only",
       });
       expect(approved.signature_counts).toEqual({
-        pending: 4,
+        pending: 3,
         broker: 2,
-        buyer: 4,
-        company: 3,
+        buyer: 3,
+        company: 4,
         signed: 1,
         unchecked: 2,
         all: 10,
