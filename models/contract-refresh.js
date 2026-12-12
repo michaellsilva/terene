@@ -9,7 +9,6 @@ import {
 import queue from "#infra/queue.js";
 import source from "#infra/source.js";
 import authorization from "#models/authorization.js";
-import contractStatus from "#models/contract-status.js";
 import pendency from "#models/pendency.js";
 import signature from "#models/signature.js";
 
@@ -164,8 +163,9 @@ async function findById(id, user) {
 }
 
 // Run by the worker for each refresh in the queue. A contract action (models/contract-action.js) passes
-// the connection it already has.
-async function run(refreshId, { connection: given } = {}) {
+// the connection it already has. With onTheirWay (the review bot, models/bot-review.js) the chat and the
+// signatures of a contract on its way are read whatever its status, as the nightly round does.
+async function run(refreshId, { connection: given, onTheirWay = false } = {}) {
   const started = await database.query({
     text: "UPDATE contract_refreshes SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING contract_id;",
     values: [refreshId],
@@ -181,7 +181,10 @@ async function run(refreshId, { connection: given } = {}) {
       values: [started.rows[0].contract_id],
     });
     const stored = rows[0];
-    const before = contractStatus.find(stored.status);
+    const withChat = (status) =>
+      pendency.statusesOf({ onTheirWay }).includes(status);
+    const withSignature = (status) =>
+      signature.statusesOf({ onTheirWay }).includes(status);
     const connection = given ?? (await source.connect());
     // The two searches by code take a second or more each, so the chat and the signature are read
     // alongside the list, for the status the contract had; again below only if the list changes that
@@ -192,8 +195,10 @@ async function run(refreshId, { connection: given } = {}) {
     // What one of them gets is saved even when another is refused
     const [found, ...others] = await Promise.allSettled([
       connection.findContract(stored.source_code, stored.city_code),
-      before.withChat ? readChat(stored) : null,
-      before.withSignature ? signature.checkContract(connection, stored) : null,
+      withChat(stored.status) ? readChat(stored) : null,
+      withSignature(stored.status)
+        ? signature.checkContract(connection, stored)
+        : null,
     ]);
 
     if (found.status === "rejected") {
@@ -217,9 +222,7 @@ async function run(refreshId, { connection: given } = {}) {
       listed,
       connection.timeZone,
     );
-    const after = contractStatus.find(contract.status);
-
-    if (after.withChat && !before.withChat) {
+    if (withChat(contract.status) && !withChat(stored.status)) {
       await readChat(contract);
     }
 
@@ -227,7 +230,10 @@ async function run(refreshId, { connection: given } = {}) {
     const brokerChanged =
       (stored.broker === null) !== (contract.broker === null);
 
-    if (after.withSignature && (!before.withSignature || brokerChanged)) {
+    if (
+      withSignature(contract.status) &&
+      (!withSignature(stored.status) || brokerChanged)
+    ) {
       await signature.checkContract(connection, contract);
     }
 
@@ -295,7 +301,7 @@ async function recordFailure(refreshId, error) {
 // already on its way for the contract (someone's click) is waited for first.
 const ACTIVE_WAIT_MS = 120_000;
 
-async function readNow(contractId, connection) {
+async function readNow(contractId, connection, { onTheirWay = false } = {}) {
   const giveUpAt = Date.now() + ACTIVE_WAIT_MS;
 
   while (Date.now() < giveUpAt) {
@@ -306,7 +312,7 @@ async function readNow(contractId, connection) {
 
     if (inserted.rowCount === 1) {
       const { id } = inserted.rows[0];
-      await run(id, { connection });
+      await run(id, { connection, onTheirWay });
       const { rows } = await database.query({
         text: "SELECT status, status_before, status_after, error FROM contract_refreshes WHERE id = $1;",
         values: [id],

@@ -48,6 +48,8 @@ const PRIVILEGED_FEATURES = [
   "update:user:permissions",
   "read:audit",
   "create:audit_run",
+  "create:bot_review",
+  "create:review_feedback",
 ];
 
 // Changing contracts in the source system (approve, send to be signed: models/contract-action.js). No

@@ -18,6 +18,9 @@ const QUEUES = {
   // The audit reads the registration of one client at a time, up to its limit of contracts; it saves as
   // it goes, and a new run goes on with the contracts left
   "audit-runs": { retryLimit: 0, expireInSeconds: 10_800 },
+  // The contracts sent to the review bot from its page (models/bot-review.js): a job wakes the worker,
+  // which checks every contract waiting, at most 100, one at a time
+  "bot-reviews": { retryLimit: 0, expireInSeconds: 3_600 },
   // Once a night the worker asks for a reading, and a signature sweep after it
   "nightly-refresh": { retryLimit: 0, expireInSeconds: 300 },
 };
@@ -90,6 +93,7 @@ const queue = {
     contractRefreshes: "contract-refreshes",
     contractActions: "contract-actions",
     auditRuns: "audit-runs",
+    botReviews: "bot-reviews",
     nightlyRefresh: "nightly-refresh",
   },
   createQueues,

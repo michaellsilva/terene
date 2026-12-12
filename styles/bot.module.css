@@ -1,0 +1,215 @@
+/* The review bot's page (pages/bot.js): the contracts to choose on one side, the bot's queue on the other */
+.columns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 24px;
+  margin-top: 24px;
+}
+
+.picker {
+  flex: 999 1 560px;
+  min-width: 0;
+}
+
+.queue {
+  flex: 1 1 340px;
+  min-width: 0;
+  padding: 16px 20px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.queueHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.queueTitle {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.queueCount,
+.muted {
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin: 8px 0;
+}
+
+.selectionCount {
+  color: var(--ink-secondary);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.hint {
+  margin: 0 0 8px;
+  color: var(--ink-secondary);
+  font-size: 13px;
+  text-align: right;
+}
+
+.checkCell {
+  width: 44px;
+  padding-right: 4px !important;
+}
+
+/* The whole cell answers the tap, not only the small box */
+.checkLabel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin: -8px 0;
+  cursor: pointer;
+}
+
+.checkLabel input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  cursor: pointer;
+}
+
+/* The city and development of a contract, under its block and lot, when the filters leave them open */
+.place {
+  display: block;
+  max-width: 260px;
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+
+.verdict {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 0;
+  border-top: 1px solid var(--gridline);
+}
+
+.itemHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.unit {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.reasons {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+}
+
+.feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.feedbackButton {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.feedbackButton:hover:not(:disabled) {
+  background: #f3f3f3;
+}
+
+.feedbackButton:focus-visible,
+.noteInput:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.feedbackButton:disabled {
+  color: var(--ink-secondary);
+  cursor: progress;
+}
+
+.noteForm {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.noteInput {
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.error {
+  color: var(--critical);
+  font-size: 13px;
+}
+
+.empty {
+  margin: 0;
+  padding: 12px 0;
+  border-top: 1px solid var(--gridline);
+  color: var(--ink-secondary);
+  font-size: 14px;
+}

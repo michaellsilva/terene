@@ -107,7 +107,9 @@ export function Cards({ cards }) {
             )}
             {card.label}
           </span>
-          <span className={styles.cardValue}>{formatInteger(card.value)}</span>
+          <span className={styles.cardValue}>
+            {card.display ?? formatInteger(card.value)}
+          </span>
           {card.note && <span className={styles.cardNote}>{card.note}</span>}
         </li>
       ))}

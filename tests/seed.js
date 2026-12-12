@@ -202,11 +202,54 @@ async function insertReviews(code, opinions) {
   }
 }
 
+// What the review bot's queue holds of one contract (models/bot-review.js), oldest first: [{ status,
+// at, verdict, reasons, error, vision }]. at is when it was asked for and, unless it is still waiting,
+// when it ended. A row with a verdict points at the contract's latest opinion (insertReviews first).
+async function insertBotReviews(code, rows) {
+  for (const {
+    status = "done",
+    at = new Date().toISOString(),
+    verdict = null,
+    reasons = null,
+    error = null,
+    vision = null,
+  } of rows) {
+    await database.query({
+      text: `
+        INSERT INTO bot_reviews (
+          contract_id, status, status_before, status_after, review_id, verdict, reasons, error,
+          vision, created_at, started_at, finished_at
+        )
+        SELECT
+          contracts.id, $2::text, contracts.status, contracts.status,
+          CASE WHEN $3::text IS NOT NULL THEN (
+            SELECT id FROM contract_reviews WHERE contract_id = contracts.id
+            ORDER BY created_at DESC LIMIT 1
+          ) END,
+          $3, $4, $5, $6, $7,
+          CASE WHEN $2::text <> 'queued' THEN $7::timestamptz END,
+          CASE WHEN $2::text IN ('done', 'failed') THEN $7::timestamptz END
+        FROM contracts WHERE source_code = $1;
+      `,
+      values: [
+        code,
+        status,
+        verdict,
+        reasons && JSON.stringify(reasons),
+        error && JSON.stringify(error),
+        vision && JSON.stringify(vision),
+        at,
+      ],
+    });
+  }
+}
+
 const seed = {
   CITY,
   insertDoneReading,
   insertContracts,
   insertReviews,
+  insertBotReviews,
 };
 
 export default seed;
