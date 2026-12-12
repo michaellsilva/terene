@@ -149,6 +149,11 @@ function evaluate(registration) {
   if (registration.documentsRead !== undefined) {
     facts.documents_read = registration.documentsRead;
     facts.documents_unread = registration.documentsUnread;
+
+    // Only when a model looked at a file the local reading could not tell
+    if (registration.documentsSeen > 0) {
+      facts.documents_seen = registration.documentsSeen;
+    }
   }
 
   // Only when a reviewer's request was open: how many attachments were sent after the latest one

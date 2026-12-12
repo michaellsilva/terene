@@ -1536,15 +1536,16 @@ async function connect() {
 
   // What is still missing of a person's documents once the attachments are read, one file at a time
   // and only until every missing document is found: settleMissing tells it. The text read stays here:
-  // only the kinds of document recognized leave.
-  async function readDocuments(addresses, missing, reader, signal) {
+  // only the kinds of document recognized leave. With a looker (infra/vision.js), a file read to the
+  // end with a page no word recognizes is shown to a model, which answers with kinds too.
+  async function readDocuments(addresses, missing, reader, vision, signal) {
     const { recognize } = registrationSettings().attachments;
-    // One per file read: { kinds, settled }, or null for a file that could not be read. kinds are the
-    // documents recognized in its pages (a file may hold more than one); settled says every page of
-    // it was read and recognized.
+    // One per file read: { kinds, settled, seen }, or null for a file that could not be read. kinds
+    // are the documents recognized in its pages (a file may hold more than one); settled says every
+    // page of it was read and recognized; seen, that the model looked at it.
     const files = [];
     const settle = (complete) =>
-      settleMissing(missing, { files, complete }, recognize);
+      settleMissing(missing, { files, complete }, recognize, vision?.kinds);
 
     for (const address of addresses.slice(0, MAX_FILES_READ)) {
       signal?.throwIfAborted();
@@ -1565,13 +1566,32 @@ async function connect() {
         recognizePage(page, recognize),
       );
 
-      files.push({
+      const file = {
         kinds: [...new Set(kinds.filter(Boolean))],
         settled: document.complete && kinds.every(Boolean),
-      });
+        seen: false,
+      };
+
+      files.push(file);
 
       if (settle(false).missingAttachments.length === 0) {
         break;
+      }
+
+      // The words left a page untold, and what is missing may be in it: the model looks at the file
+      const seen =
+        vision && document.complete && !file.settled
+          ? await vision.look(bytes, { signal })
+          : null;
+
+      if (seen) {
+        file.kinds = [...new Set([...file.kinds, ...seen.kinds])];
+        file.settled = seen.settled;
+        file.seen = true;
+
+        if (settle(false).missingAttachments.length === 0) {
+          break;
+        }
       }
     }
 
@@ -1589,6 +1609,7 @@ async function connect() {
     clientName,
     seller,
     reader = null,
+    vision = null,
     since = null,
     signal,
   }) {
@@ -1645,6 +1666,7 @@ async function connect() {
           holder.addresses,
           marks.missingAttachments,
           reader,
+          vision,
           signal,
         ),
       );
@@ -2149,9 +2171,17 @@ function registrationVersionOf(registration) {
 // document found in a file, whatever the type of the file, is not missing. One not found is certainly
 // missing when it already was by the types, or when every file was read and recognized as something
 // else; with a file unread or not recognized, it may be there. A rule about a kind no word recognizes
-// (whose document it is, for one) stays as the types left it.
-function settleMissing(missing, { files, complete }, recognize) {
-  const recognizable = new Set(recognize.map(({ kind }) => kind));
+// and the model does not tell (whose document it is, for one) stays as the types left it.
+function settleMissing(
+  missing,
+  { files, complete },
+  recognize,
+  seenKinds = [],
+) {
+  const recognizable = new Set([
+    ...recognize.map(({ kind }) => kind),
+    ...seenKinds,
+  ]);
   const found = new Set(files.flatMap((file) => file?.kinds ?? []));
   const everythingSettled =
     complete && files.every((file) => file?.settled === true);
@@ -2168,6 +2198,7 @@ function settleMissing(missing, { files, complete }, recognize) {
       })),
     documentsRead: files.filter(Boolean).length,
     documentsUnread: files.filter((file) => file === null).length,
+    documentsSeen: files.filter((file) => file?.seen).length,
   };
 }
 

@@ -224,9 +224,30 @@ O que muda no achado:
 - Um arquivo não pôde ser lido (outro formato, mais de 15 MB, fora dos servidores do perfil, mais de 90 segundos), tem mais de 6 páginas, uma página não foi reconhecida ou a pessoa tem mais de 12 anexos: continua "Conferir nos anexos".
 - De quem é um documento de identidade, a leitura não diz: o documento do cônjuge continua como os tipos deixaram.
 
+Com o modelo com visão ligado, o arquivo com uma página não reconhecida ainda passa por ele antes de ficar em "Conferir nos anexos": veja abaixo.
+
 A leitura só responde se o documento está nos anexos. Se ele está vencido, ilegível ou diferente do cadastro, continua com os conferentes. Sem `file` ou sem `recognize` no perfil, nada é lido e a auditoria fica só com os tipos. Mudar essas duas partes do perfil não faz a auditoria recomeçar: os contratos com documento faltando já são lidos a cada rodada.
 
 Durante a leitura o worker usa perto de 1 GB de memória e, por contrato com documento faltando, de alguns segundos a um minuto.
+
+### Modelo com visão
+
+Desligado por padrão. Com `DOCUMENT_VISION=on` no ambiente do worker, um arquivo lido por inteiro em que alguma página ficou sem reconhecimento é mostrado a um modelo com visão (`infra/vision.js`, a API da Anthropic pelo SDK oficial), que responde quais documentos o arquivo mostra. É o único ponto em que um arquivo de cliente sai da máquina, então:
+
+- Vai só o arquivo, sem o nome do cliente nem dado do cadastro, e só enquanto o que falta não foi achado.
+- A resposta é uma lista fechada de tipos de documento (identidade, CPF, comprovante de endereço, certidão de nascimento, certidão de casamento, averbação, pessoa jurídica, outro) e se alguma parte está ilegível. Nada do que está escrito no arquivo volta.
+- Cada arquivo vai uma vez: a tabela `document_kinds` guarda o SHA-256 do arquivo e a resposta, e mais nada dele.
+- Uma foto com mais de 2.576 pontos de lado é reduzida antes de ir. Um PDF vai como está: o leitor local só lê por inteiro os de até 6 páginas e 15 MB, e só esses são mostrados.
+- Nada do arquivo nem da resposta vai para log. A rodada registra quantos arquivos foram mostrados e quantos tokens custaram.
+
+O que muda no achado:
+
+- O modelo viu o documento que faltava: não falta.
+- O modelo disse o que é cada parte de cada arquivo, e o que falta não está lá: "Falta anexar", com certeza.
+- O modelo disse que algo está ilegível, não respondeu ou recusou: continua "Conferir nos anexos".
+- De quem é um documento de identidade, o modelo também não diz.
+
+A credencial vem do ambiente do worker (`ANTHROPIC_API_KEY`), nunca do código; sem ela, a rodada segue como se o modelo estivesse desligado. `DOCUMENT_VISION_MODEL` troca o modelo (padrão: `claude-opus-5-5`). Um pedido que o modelo recusa é tentado no modelo que o serviço indicar. Os arquivos são dados pessoais: antes de ligar, confira a política de retenção de dados da API para a sua organização.
 
 ### Auditoria e conferentes
 
@@ -292,7 +313,7 @@ Na Vercel (Settings › Environment Variables, ambiente Production):
 | `AUTH_ALLOWED_EMAIL_DOMAINS`                                                                                      | Os domínios aceitos no cadastro                                                             |
 | `EMAIL_SMTP_HOST`, `EMAIL_SMTP_PORT`, `EMAIL_SMTP_SECURE`, `EMAIL_SMTP_USER`, `EMAIL_SMTP_PASSWORD`, `EMAIL_FROM` | O serviço de envio (no Resend: `smtp.resend.com`, `465`, `true`, `resend` e a chave de API) |
 
-Deixe as funções na mesma região do banco (Settings › Functions). Na máquina do worker, as duas conexões vão no `.env.production.local`, que só os comandos `*:production` leem; o resto (`SOURCE_*`) continua no `.env.local`:
+Deixe as funções na mesma região do banco (Settings › Functions). Na máquina do worker, as duas conexões vão no `.env.production.local`, que só os comandos `*:production` leem; o resto (`SOURCE_*`) continua no `.env.local`. O modelo com visão, se for usado, também se liga ali (`DOCUMENT_VISION=on` e `ANTHROPIC_API_KEY`), para um worker de desenvolvimento nunca mandar arquivo de cliente para fora:
 
 ```bash
 npm run migrations:up:production                # antes do primeiro uso e a cada migration nova
