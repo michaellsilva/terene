@@ -306,7 +306,8 @@ async function requestAuditRun({ scope } = {}) {
   return response.json();
 }
 
-// Waits until the worker finishes the audit run, however it ends
+// Waits until the worker finishes the audit run, however it ends, and the bot's opinions it keeps after
+// the run ends (worker/index.js): a test that cleans the tables next would meet them half written
 async function waitForAuditRun(id) {
   return retry(fetchRun, {
     retries: 120,
@@ -323,6 +324,15 @@ async function waitForAuditRun(id) {
 
     if (["queued", "running"].includes(run.status)) {
       throw new Error(`Audit run is still ${run.status}`);
+    }
+
+    const job = await database.query({
+      text: "SELECT 1 FROM pgboss.job WHERE name = $1 AND data->>'runId' = $2 AND state IN ('created', 'retry', 'active');",
+      values: [queue.names.auditRuns, String(id)],
+    });
+
+    if (job.rows.length > 0) {
+      throw new Error("The worker is still on the audit run's job");
     }
 
     return run;
