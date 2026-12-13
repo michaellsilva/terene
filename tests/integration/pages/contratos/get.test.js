@@ -739,41 +739,27 @@ describe("GET /contratos", () => {
       return response.text();
     }
 
-    test("Sends to be signed only the approved ones never sent", async () => {
-      const html = await getAsApprover(
-        "/contratos?status=approved&assinatura=all",
-      );
+    test("Has the menu of actions next to each contract, on its way or approved", async () => {
+      for (const [status, units] of [
+        ["approved&assinatura=all", ["QD 08 LT 01", "QD 08 LT 02"]],
+        [
+          "approved_with_pending&assinatura=all",
+          ["QD 08 LT 03", "QD 08 LT 04"],
+        ],
+        ["pending&assinatura=all", ["QD 08 LT 05"]],
+      ]) {
+        const html = await getAsApprover(`/contratos?status=${status}`);
 
-      expect(html).toContain(">No sistema de origem</th>");
-      expect(html).toContain('aria-label="Coletar assinatura: QD 08 LT 01"');
-      expect(html).not.toContain(
-        'aria-label="Coletar assinatura: QD 08 LT 02"',
-      );
-      expect(html).not.toContain('aria-label="Aprovar: ');
+        for (const unit of units) {
+          expect(html).toContain(`aria-label="Ações: ${unit}"`);
+        }
+        // The old column of buttons is gone: the actions are in the menu
+        expect(html).not.toContain("No sistema de origem");
+        expect(html).not.toContain("Coletar assinatura");
+      }
     });
 
-    test("Approves the ones approved with a pendência, and sends to be signed the ones never sent", async () => {
-      const html = await getAsApprover(
-        "/contratos?status=approved_with_pending&assinatura=all",
-      );
-
-      expect(html).toContain('aria-label="Aprovar: QD 08 LT 03"');
-      expect(html).toContain('aria-label="Aprovar: QD 08 LT 04"');
-      expect(html).toContain('aria-label="Coletar assinatura: QD 08 LT 03"');
-      expect(html).not.toContain(
-        'aria-label="Coletar assinatura: QD 08 LT 04"',
-      );
-    });
-
-    test("Has nothing to change in the other statuses", async () => {
-      const html = await getAsApprover("/contratos?status=pending");
-
-      expect(html).not.toContain("No sistema de origem");
-      expect(html).not.toContain("Coletar assinatura");
-      expect(html).not.toContain("Aprovar");
-    });
-
-    test("Shows none of it to whoever may not, administrators included", async () => {
+    test("Shows no menu to whoever may not, administrators included", async () => {
       for (const as of [
         orchestrator.asOperator,
         orchestrator.asAdministrator,
@@ -785,9 +771,7 @@ describe("GET /contratos", () => {
         const html = await response.text();
 
         expect(html).toContain("QD 08 LT 03");
-        expect(html).not.toContain("No sistema de origem");
-        expect(html).not.toContain("Coletar assinatura");
-        expect(html).not.toContain('aria-label="Aprovar: ');
+        expect(html).not.toContain('aria-label="Ações: ');
       }
     });
   });

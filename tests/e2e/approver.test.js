@@ -14,11 +14,13 @@ const {
 } = fakeSource;
 
 // Approved with a pendência: one the broker and the buyer signed, one the buyer did not. Approved: one
-// never sent to be signed.
+// never sent to be signed. Awaiting review: one nobody took. In review: one to approve with its pendência.
 const CONTRACTS = [
   sourceContract(1, { review: { status: STATUS.approvedWithPending } }),
   sourceContract(2, { review: { status: STATUS.approvedWithPending } }),
   sourceContract(3, { review: { status: STATUS.approved } }),
+  sourceContract(4, { review: { status: STATUS.awaiting }, reviewer: null }),
+  sourceContract(5, { review: { status: STATUS.inReview } }),
 ];
 
 const approver = {
@@ -33,10 +35,16 @@ test.beforeAll(async () => {
   await orchestrator.waitForAllServices();
   await orchestrator.clearDatabase();
   await orchestrator.runPendingMigrations();
+  // She may also search the source system, so opening a menu reads the contract again, and sees the
+  // attendants, to direct a contract to one of them
   await orchestrator.createAuthenticatedUser({
     username: "aprovadora",
     ...approver,
-    features: authorization.features.write,
+    features: [
+      ...authorization.features.write,
+      ...authorization.features.search,
+      ...authorization.features.reviewer,
+    ],
   });
 
   source = await fakeSource.start();
@@ -45,6 +53,8 @@ test.beforeAll(async () => {
     sourceProposal(1, [[101, REQUEST.open]]),
     sourceProposal(2, [[102, REQUEST.open]]),
     sourceProposal(3),
+    sourceProposal(4),
+    sourceProposal(5),
   ]);
   source.setSignatures(
     101,
@@ -55,14 +65,8 @@ test.beforeAll(async () => {
     signersOf({ broker: SIGNATURE.signed, buyer: SIGNATURE.waiting }),
   );
 
-  // The writes on, against the fake source only, with a wait of 3 seconds for the signatures
-  worker = await orchestrator.startWorker({
-    env: {
-      SOURCE_WRITES: "on",
-      CONTRACT_ACTION_WAIT_SECONDS: "3",
-      CONTRACT_ACTION_CHECK_SECONDS: "1",
-    },
-  });
+  // The writes on, against the fake source only
+  worker = await orchestrator.startWorker({ env: { SOURCE_WRITES: "on" } });
 
   const reading = await orchestrator.requestReading();
   await orchestrator.waitForReading(reading.id);
@@ -75,8 +79,16 @@ test.afterAll(async () => {
   await source.close();
 });
 
+// Opens a contract's menu and waits for the contract to be read again
+async function openMenu(page, unit) {
+  await page.getByRole("button", { name: `Ações: ${unit}` }).click();
+  const menu = page.getByRole("menu", { name: `Ações de ${unit}` });
+  await expect(menu.getByRole("status").first()).toContainText("Lido em");
+  return menu;
+}
+
 test.describe("A person who may change contracts in the source system", () => {
-  test("Approves and sends to be signed, one contract at a time, after confirming", async ({
+  test("Directs, approves, sends to be signed and cancels, one contract at a time, after confirming", async ({
     page,
   }) => {
     await test.step("Opens the contracts approved with a pendência", async () => {
@@ -84,15 +96,23 @@ test.describe("A person who may change contracts in the source system", () => {
       await person.logIn(page, approver);
 
       await expect(
-        page.getByRole("heading", { name: "Aprovado com pendência" }),
+        page.getByRole("heading", { name: /^Aprovado com pendência/ }),
       ).toBeVisible();
       await expect(
-        page.getByRole("columnheader", { name: "No sistema de origem" }),
+        page.getByRole("button", { name: "Ações: QD 01 LT 01" }),
       ).toBeVisible();
     });
 
-    await test.step("Opens the confirmation and gives up: nothing changes", async () => {
-      await page.getByRole("button", { name: "Aprovar: QD 01 LT 01" }).click();
+    await test.step("Opens the menu and the confirmation and gives up: nothing changes", async () => {
+      const menu = await openMenu(page, "QD 01 LT 01");
+      const approve = menu.getByRole("menuitem", {
+        name: "Aprovar",
+        exact: true,
+      });
+      await expect(approve).toHaveAccessibleDescription(
+        "O corretor e o comprador assinaram",
+      );
+      await approve.click();
 
       const dialog = page.getByRole("dialog", {
         name: "Aprovar QD 01 LT 01?",
@@ -107,7 +127,10 @@ test.describe("A person who may change contracts in the source system", () => {
     });
 
     await test.step("Approves a contract the broker and the buyer signed", async () => {
-      await page.getByRole("button", { name: "Aprovar: QD 01 LT 01" }).click();
+      const menu = await openMenu(page, "QD 01 LT 01");
+      await menu
+        .getByRole("menuitem", { name: "Aprovar", exact: true })
+        .click();
       await page
         .getByRole("dialog", { name: "Aprovar QD 01 LT 01?" })
         .getByRole("button", { name: "Aprovar" })
@@ -116,28 +139,103 @@ test.describe("A person who may change contracts in the source system", () => {
       await expect(
         page.getByText("QD 01 LT 01 foi aprovado no sistema de origem."),
       ).toBeVisible();
-      await expect(
-        page.getByRole("button", { name: "Aprovar: QD 01 LT 01" }),
-      ).toBeHidden();
       expect(source.state.writes).toEqual([
         { kind: "approve", codes: [1], byAdmin: true },
       ]);
     });
 
-    await test.step("Waits for a signature that does not come, and leaves the contract as it was", async () => {
-      await page.getByRole("button", { name: "Aprovar: QD 01 LT 02" }).click();
-      await page
-        .getByRole("dialog", { name: "Aprovar QD 01 LT 02?" })
-        .getByRole("button", { name: "Aprovar" })
+    await test.step("Cannot approve one the buyer did not sign, and cancels its request", async () => {
+      const menu = await openMenu(page, "QD 01 LT 02");
+      const approve = menu.getByRole("menuitem", {
+        name: "Aprovar",
+        exact: true,
+      });
+      await expect(approve).toBeDisabled();
+      await expect(approve).toHaveAccessibleDescription(
+        "Falta a assinatura do comprador",
+      );
+
+      await menu.getByRole("menuitem", { name: "Cancelar assinatura" }).click();
+      const dialog = page.getByRole("dialog", {
+        name: "Cancelar a assinatura de QD 01 LT 02?",
+      });
+      await expect(dialog).toContainText(
+        "Como está hoje: o corretor assinou, falta o comprador.",
+      );
+      await dialog.getByRole("button", { name: "Cancelar assinatura" }).click();
+
+      await expect(
+        page.getByText("O pedido de assinatura de QD 01 LT 02 foi cancelado."),
+      ).toBeVisible();
+      expect(source.state.writes.at(-1)).toEqual({
+        kind: "cancel-signing",
+        request: 102,
+      });
+    });
+
+    await test.step("Directs a contract awaiting review to an attendant", async () => {
+      await page.goto("/contratos?status=awaiting");
+      await expect(
+        page.getByRole("heading", { name: /^Aguardando conferência/ }),
+      ).toBeVisible();
+
+      const menu = await openMenu(page, "QD 01 LT 04");
+      const direct = menu.getByRole("menuitem", {
+        name: "Direcionar atendimento",
+      });
+      await expect(direct).toHaveAccessibleDescription(
+        "Para um assistente do grupo de conferência de Cidade Alfa",
+      );
+      await direct.click();
+      const dialog = page.getByRole("dialog", {
+        name: "Direcionar QD 01 LT 04?",
+      });
+      await dialog.getByLabel("Para quem").selectOption("Rafael Conferente");
+      await dialog.getByRole("button", { name: "Direcionar" }).click();
+
+      await expect(
+        page.getByText("QD 01 LT 04 foi direcionado a Rafael Conferente."),
+      ).toBeVisible();
+      expect(source.state.writes.at(-1)).toEqual({
+        kind: "assign",
+        sale: 4,
+        take: true,
+        user: 502,
+      });
+    });
+
+    await test.step("Approves one in review with its pendência, then sends it to be signed", async () => {
+      await page.goto("/contratos?status=in_review");
+      await expect(
+        page.getByRole("heading", { name: /^Em conferência/ }),
+      ).toBeVisible();
+
+      const menu = await openMenu(page, "QD 01 LT 05");
+      await expect(
+        menu.getByRole("menuitem", { name: "Enviar para assinatura" }),
+      ).toHaveAccessibleDescription(
+        "Só depois de aprovado, com ou sem pendência",
+      );
+      await menu
+        .getByRole("menuitem", { name: "Aprovar com pendência" })
+        .click();
+      const dialog = page.getByRole("dialog", {
+        name: "Aprovar com pendência QD 01 LT 05?",
+      });
+      await dialog.getByLabel("Depois, mandar para assinatura").check();
+      await dialog
+        .getByRole("button", { name: "Aprovar com pendência" })
         .click();
 
-      await expect(page.getByText("Esperando as assinaturas…")).toBeVisible();
       await expect(
         page.getByText(
-          "QD 01 LT 02 não foi aprovado: o corretor e o comprador não assinaram em 10 minutos. O contrato ficou como estava.",
+          "QD 01 LT 05 foi aprovado com pendência e mandado para assinatura.",
         ),
       ).toBeVisible();
-      expect(source.state.writes).toHaveLength(1);
+      expect(source.state.writes.slice(-2)).toEqual([
+        { kind: "approve-with-pending", code: 5 },
+        { kind: "start-signing", sale: 5, document: 7005, signers: [1, 2] },
+      ]);
     });
 
     await test.step("Sends to be signed an approved contract never sent", async () => {
@@ -146,21 +244,21 @@ test.describe("A person who may change contracts in the source system", () => {
         page.getByRole("heading", { name: /^Aprovado \d+ contratos?$/ }),
       ).toBeVisible();
 
-      await page
-        .getByRole("button", { name: "Coletar assinatura: QD 01 LT 03" })
+      const menu = await openMenu(page, "QD 01 LT 03");
+      await menu
+        .getByRole("menuitem", { name: "Enviar para assinatura" })
         .click();
       const dialog = page.getByRole("dialog", {
         name: "Mandar QD 01 LT 03 para assinatura?",
       });
       await expect(dialog).toContainText("Os links vão por e-mail");
-      await dialog.getByRole("button", { name: "Coletar assinatura" }).click();
+      await dialog
+        .getByRole("button", { name: "Enviar para assinatura" })
+        .click();
 
       await expect(
         page.getByText("QD 01 LT 03 foi mandado para assinatura."),
       ).toBeVisible();
-      await expect(
-        page.getByRole("button", { name: "Coletar assinatura: QD 01 LT 03" }),
-      ).toBeHidden();
       expect(source.state.writes.at(-1)).toEqual({
         kind: "start-signing",
         sale: 3,

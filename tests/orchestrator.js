@@ -160,9 +160,14 @@ async function asAdministrator(options = {}) {
   );
 }
 
-// An account that may change contracts in the source system, and nothing else beyond reading
+// An account that may change contracts in the source system and sees the attendants, to direct a
+// contract to one of them, and nothing else beyond reading
 async function asApprover(options = {}) {
-  return withSession("aprovador", authorization.features.write, options);
+  return withSession(
+    "aprovador",
+    [...authorization.features.write, ...authorization.features.reviewer],
+    options,
+  );
 }
 
 // What the app answers to a user without the feature
@@ -376,7 +381,14 @@ async function waitForContractRefresh(id) {
   }
 }
 
-async function requestContractAction(sourceCode, action, statusSeen) {
+// options: what the action takes besides the contract, as the API reads them ({ assignee: 501 },
+// { then_collect: true })
+async function requestContractAction(
+  sourceCode,
+  action,
+  statusSeen,
+  options = {},
+) {
   const response = await fetch(
     `${origin}/api/v1/contract-actions`,
     await asApprover({
@@ -386,6 +398,7 @@ async function requestContractAction(sourceCode, action, statusSeen) {
         source_code: sourceCode,
         action,
         status_seen: statusSeen,
+        ...options,
       }),
     }),
   );

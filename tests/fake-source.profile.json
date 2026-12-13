@@ -426,6 +426,41 @@
       "message": "message",
       "failures": "data.failures"
     },
+    "approveWithPending": {
+      "path": "/approve-with-pending",
+      "body": {
+        "code": "{contract}"
+      },
+      "bodyFormat": "json",
+      "success": "ok",
+      "message": "message",
+      "failures": "data.failures"
+    },
+    "assign": {
+      "attendants": {
+        "path": "/attendants",
+        "body": {
+          "sale": "{contract}"
+        },
+        "bodyFormat": "json",
+        "items": "data",
+        "fields": {
+          "code": "userId",
+          "name": "user.name",
+          "online": "isOnline",
+          "attendant": "isAttendant"
+        }
+      },
+      "path": "/assign",
+      "body": {
+        "sale": "{contract}",
+        "take": true,
+        "user": "{attendant}"
+      },
+      "bodyFormat": "json",
+      "success": "ok",
+      "message": "message"
+    },
     "collectSignature": {
       "documents": {
         "path": "/sales/{contract}",
@@ -458,6 +493,13 @@
         "bodyFormat": "form",
         "success": "OK"
       }
+    },
+    "cancelSignature": {
+      "path": "/cancel-signing",
+      "body": {
+        "request": "{request}"
+      },
+      "bodyFormat": "form"
     }
   }
 }

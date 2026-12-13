@@ -1,7 +1,8 @@
 // The app's contract statuses, in the order the screens show them, with a short label for the headers of
 // the report tables. The external system's codes map to these in the source profile; a code the profile
 // does not know becomes "unknown" and raises an alert. Approved, approved with pending, pending and in
-// review keep the colors of the summaries made by hand. The others come from a categorical palette, and
+// review keep the colors of the summaries made by hand, and awaiting review is red, the first thing to
+// look at in a launch. The others come from a categorical palette, and
 // the order keeps any two neighbors in the status bar apart for color-blind readers too; the table under
 // each bar repeats every value in text. The chat of the contracts in a status "withChat" is read after
 // each reading, to show what is still open, and the signatures of the ones "withSignature" are read by
@@ -57,14 +58,14 @@ const STATUSES = [
     id: "awaiting",
     label: "Aguardando conferência",
     short: "Aguard. conf.",
-    color: "#d5dad8",
+    color: "#dc3c3d",
     main: true,
   },
   {
     id: "unknown",
     label: "Status desconhecido",
     short: "Desconhecido",
-    color: "#dc3c3d",
+    color: "#c2187a",
   },
   // Cancelled contracts stay out of every total
   {

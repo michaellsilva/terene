@@ -12,12 +12,7 @@ const {
   signersOf,
 } = fakeSource;
 
-// The approval waits 3 seconds for the signatures here, reading them every second
-const WRITES_ON = {
-  SOURCE_WRITES: "on",
-  CONTRACT_ACTION_WAIT_SECONDS: "3",
-  CONTRACT_ACTION_CHECK_SECONDS: "1",
-};
+const WRITES_ON = { SOURCE_WRITES: "on" };
 
 let source;
 let worker;
@@ -48,6 +43,10 @@ function approved(id) {
   return sourceContract(id, { review: { status: STATUS.approved } });
 }
 
+function awaiting(id) {
+  return sourceContract(id, { review: { status: STATUS.awaiting } });
+}
+
 // The contracts as a reading and a signature sweep see them, then only what the action does is kept
 async function read(contracts) {
   source.setContracts(contracts);
@@ -62,13 +61,45 @@ async function read(contracts) {
   source.state.signIns = 0;
 }
 
-async function act(sourceCode, action, statusSeen) {
+async function act(sourceCode, action, statusSeen, options = {}) {
   const { id } = await orchestrator.requestContractAction(
     sourceCode,
     action,
     statusSeen,
+    options,
   );
   return orchestrator.waitForContractAction(id);
+}
+
+// What the page does when a contract's menu opens: the contract is read again, then the menu asked for
+async function openMenu(sourceCode) {
+  const { id } = await orchestrator.requestContractRefresh(sourceCode);
+  expect((await orchestrator.waitForContractRefresh(id)).status).toBe("done");
+  const response = await fetch(
+    `${orchestrator.origin}/api/v1/contract-actions?source_code=${sourceCode}`,
+    await orchestrator.asApprover(),
+  );
+  expect(response.status).toBe(200);
+  return response.json();
+}
+
+// The action a finished one asked for after it
+async function followUpOf(id) {
+  return retry(
+    async () => {
+      const { rows } = await database.query({
+        text: "SELECT id FROM contract_actions WHERE follows_id = $1;",
+        values: [id],
+      });
+
+      if (rows.length === 0) {
+        throw new Error("No action after it yet");
+      }
+
+      return orchestrator.waitForContractAction(rows[0].id);
+    },
+    { retries: 40, minTimeout: 100, factor: 1 },
+  );
 }
 
 async function waitForStatus(id, status) {
@@ -123,6 +154,10 @@ describe("Worker process", () => {
           status_after: "approved",
           signature_before: "company_only",
           signature_after: "company_only",
+          assignee_name: null,
+          then_collect: false,
+          follows_id: null,
+          followed_by: null,
           error: null,
           created_at: expect.any(String),
           started_at: expect.any(String),
@@ -138,60 +173,34 @@ describe("Worker process", () => {
         expect(rows[0].status).toBe("approved");
       });
 
-      test("Waits for the signatures, and approves when they come in time", async () => {
+      test("A contract awaiting review, once the broker and the buyer signed", async () => {
         source.setProposals([sourceProposal(1, [[101, REQUEST.open]])]);
-        source.setSignatures(
-          101,
-          signedBy({ broker: SIGNATURE.signed, buyer: SIGNATURE.waiting }),
-        );
-        await read([approvedWithPending(1)]);
-
-        const { id } = await orchestrator.requestContractAction(
-          1,
-          "approve",
-          "approved_with_pending",
-        );
-        await waitForStatus(id, "waiting");
-        expect(source.state.writes).toEqual([]);
-
         source.setSignatures(
           101,
           signedBy({ broker: SIGNATURE.signed, buyer: SIGNATURE.signed }),
         );
-        const action = await orchestrator.waitForContractAction(id);
+        await read([awaiting(1)]);
+
+        // The signature of a contract on its way is read when its menu opens
+        const menu = await openMenu(1);
+        expect(menu.signature.state).toBe("company_only");
+
+        const action = await act(1, "approve", "awaiting");
 
         expect(action).toMatchObject({
           status: "done",
           result: "approved",
-          signature_before: "missing_buyer",
+          status_before: "awaiting",
           status_after: "approved",
+          signature_before: "company_only",
         });
-        expect(source.state.writes).toHaveLength(1);
-      });
-
-      test("Without the signatures in the wait, leaves the contract as it was and writes nothing", async () => {
-        source.setProposals([sourceProposal(1, [[101, REQUEST.open]])]);
-        source.setSignatures(
-          101,
-          signedBy({ broker: SIGNATURE.signed, buyer: SIGNATURE.waiting }),
-        );
-        await read([approvedWithPending(1)]);
-
-        const action = await act(1, "approve", "approved_with_pending");
-
-        expect(action).toMatchObject({
-          status: "done",
-          result: "kept",
-          status_before: "approved_with_pending",
-          status_after: "approved_with_pending",
-          signature_before: "missing_buyer",
-          signature_after: "missing_buyer",
-          error: null,
-        });
-        expect(source.state.writes).toEqual([]);
+        expect(source.state.writes).toEqual([
+          { kind: "approve", codes: [1], byAdmin: true },
+        ]);
       });
 
       test("Refuses when the status changed in the source since the screen showed it", async () => {
+        source.setProposals([sourceProposal(1, [[101, REQUEST.done]])]);
         await read([approvedWithPending(1)]);
         source.setContracts([
           sourceContract(1, { review: { status: STATUS.pending } }),
@@ -269,6 +278,210 @@ describe("Worker process", () => {
       });
     });
 
+    describe("Approving with the pendência", () => {
+      test("A contract awaiting review: one write, and it reads Approved with pendência after it", async () => {
+        await read([awaiting(1)]);
+
+        const action = await act(1, "approve_with_pending", "awaiting");
+
+        expect(action).toMatchObject({
+          action: "approve_with_pending",
+          status: "done",
+          result: "approved_with_pending",
+          status_before: "awaiting",
+          status_after: "approved_with_pending",
+          then_collect: false,
+          error: null,
+        });
+        expect(source.state.writes).toEqual([
+          { kind: "approve-with-pending", code: 1 },
+        ]);
+      });
+
+      test("Sends it to be signed after it, as an action of its own, when asked", async () => {
+        source.setProposals([sourceProposal(1)]);
+        await read([
+          sourceContract(1, { review: { status: STATUS.inReview } }),
+        ]);
+
+        const first = await act(1, "approve_with_pending", "in_review", {
+          then_collect: true,
+        });
+        const second = await followUpOf(first.id);
+
+        expect(first).toMatchObject({
+          status: "done",
+          result: "approved_with_pending",
+          then_collect: true,
+        });
+        // The first one says which came after it, for the screen to follow it
+        const response = await fetch(
+          `${orchestrator.origin}/api/v1/contract-actions/${first.id}`,
+          await orchestrator.asApprover(),
+        );
+        expect((await response.json()).followed_by).toBe(second.id);
+        expect(second).toMatchObject({
+          action: "collect_signature",
+          status: "done",
+          result: "sent",
+          follows_id: first.id,
+          status_seen: "approved_with_pending",
+          signature_before: "not_sent",
+          signature_after: "missing_both",
+        });
+        expect(source.state.writes).toEqual([
+          { kind: "approve-with-pending", code: 1 },
+          { kind: "start-signing", sale: 1, document: 7001, signers: [1, 2] },
+        ]);
+      });
+
+      test("Says why when the source does not approve it, and sends nothing to be signed", async () => {
+        source.setProposals([sourceProposal(1)]);
+        await read([awaiting(1)]);
+        source.state.approveWithPendingAnswer = {
+          message: "Os dados da conferência precisam ser atualizados.",
+        };
+
+        const action = await act(1, "approve_with_pending", "awaiting", {
+          then_collect: true,
+        });
+
+        expect(action).toMatchObject({
+          status: "failed",
+          status_after: "awaiting",
+          error: {
+            name: "SourceError",
+            message:
+              "O sistema de origem não aprovou o contrato com pendência: Os dados da conferência precisam ser atualizados.",
+          },
+        });
+        const { rows } = await database.query(
+          "SELECT count(*)::integer AS count FROM contract_actions;",
+        );
+        expect(rows[0].count).toBe(1);
+        expect(source.state.writes).toEqual([
+          { kind: "approve-with-pending", code: 1 },
+        ]);
+      });
+    });
+
+    describe("Directing to an attendant", () => {
+      test("Opening the menu reads who may receive it: the attendants, online first", async () => {
+        await read([awaiting(1)]);
+
+        const menu = await openMenu(1);
+
+        expect(menu.attendants).toEqual({
+          read_at: expect.any(String),
+          people: [
+            { code: 501, name: "Paula Conferente", online: true },
+            { code: 502, name: "Rafael Conferente", online: false },
+          ],
+        });
+        expect(source.state.attendantReads).toEqual([1]);
+        expect(JSON.stringify(menu)).not.toContain("example.com");
+      });
+
+      test("Gives the contract to the attendant chosen: one write, and it reads In review after it", async () => {
+        await read([awaiting(1)]);
+        await openMenu(1);
+
+        const action = await act(1, "assign", "awaiting", { assignee: 502 });
+
+        expect(action).toMatchObject({
+          status: "done",
+          result: "assigned",
+          assignee_name: "Rafael Conferente",
+          status_before: "awaiting",
+          status_after: "in_review",
+        });
+        expect(source.state.writes).toEqual([
+          { kind: "assign", sale: 1, take: true, user: 502 },
+        ]);
+
+        const { rows } = await database.query(
+          "SELECT reviewer FROM contracts WHERE source_code = 1;",
+        );
+        expect(rows[0].reviewer).toBe("Rafael Conferente");
+      });
+
+      test("Refuses, without writing, when the attendant left the list since the menu read it", async () => {
+        await read([awaiting(1)]);
+        await openMenu(1);
+        source.setAttendants([
+          fakeSource.attendant(501, "Paula Conferente", { online: true }),
+        ]);
+
+        const action = await act(1, "assign", "awaiting", { assignee: 502 });
+
+        expect(action).toMatchObject({
+          status: "refused",
+          error: {
+            message:
+              "O assistente escolhido não está mais na lista do grupo de conferência da cidade.",
+          },
+        });
+        expect(source.state.writes).toEqual([]);
+      });
+    });
+
+    describe("Cancelling a signature request", () => {
+      test("Cancels the request, even one everyone signed, and reads the contract without it after", async () => {
+        source.setProposals([
+          sourceProposal(1, [[101, REQUEST.open]]),
+          sourceProposal(2, [[102, REQUEST.done]]),
+        ]);
+        source.setSignatures(
+          101,
+          signedBy({ broker: SIGNATURE.signed, buyer: SIGNATURE.waiting }),
+        );
+        await read([approved(1), approved(2)]);
+
+        const open = await act(1, "cancel_signature", "approved");
+        const signed = await act(2, "cancel_signature", "approved");
+
+        expect(open).toMatchObject({
+          status: "done",
+          result: "cancelled",
+          signature_before: "missing_buyer",
+          signature_after: "not_sent",
+        });
+        expect(signed).toMatchObject({
+          status: "done",
+          result: "cancelled",
+          signature_before: "signed",
+          signature_after: "not_sent",
+        });
+        expect(source.state.writes).toEqual([
+          { kind: "cancel-signing", request: 101 },
+          { kind: "cancel-signing", request: 102 },
+        ]);
+      });
+
+      test("Fails, without the source's text, when the request is still there after it", async () => {
+        source.setProposals([sourceProposal(1, [[101, REQUEST.open]])]);
+        source.setSignatures(
+          101,
+          signedBy({ broker: SIGNATURE.waiting, buyer: SIGNATURE.waiting }),
+        );
+        await read([approved(1)]);
+        source.state.cancelAnswer =
+          "Pedido de fulano@example.com não encontrado";
+
+        const action = await act(1, "cancel_signature", "approved");
+
+        expect(action).toMatchObject({
+          status: "failed",
+          error: {
+            message:
+              "O sistema de origem respondeu que cancelou, mas o pedido de assinatura continua lá.",
+          },
+        });
+        expect(JSON.stringify(action)).not.toContain("example.com");
+        expect(source.state.writes).toHaveLength(1);
+      });
+    });
+
     describe("Sending to be signed", () => {
       test("Sends the one document that can be signed, to the signers the source marks", async () => {
         source.setProposals([sourceProposal(1)]);
@@ -288,6 +501,31 @@ describe("Worker process", () => {
         expect(source.state.signingReads).toEqual(["sale 1", "signers 1 7001"]);
         expect(source.state.writes).toEqual([
           { kind: "start-signing", sale: 1, document: 7001, signers: [1, 2] },
+        ]);
+      });
+
+      test("Sends every signer the source marks, in the source's order", async () => {
+        source.setProposals([sourceProposal(1)]);
+        await read([approved(1)]);
+        source.setSigners(1, [
+          { order: 5, checked: true, email: "anexo@example.com" },
+          { order: 2, checked: true, email: "comprador@example.com" },
+          { order: 1, checked: true, email: "corretor@example.com" },
+          { order: 4, checked: true, email: "vendedora@example.com" },
+          { order: 3, checked: true, email: "testemunha@example.com" },
+        ]);
+
+        expect(await act(1, "collect_signature", "approved")).toMatchObject({
+          status: "done",
+          result: "sent",
+        });
+        expect(source.state.writes).toEqual([
+          {
+            kind: "start-signing",
+            sale: 1,
+            document: 7001,
+            signers: [1, 2, 3, 4, 5],
+          },
         ]);
       });
 
@@ -400,20 +638,18 @@ describe("Worker process", () => {
       }
     });
 
-    test("An approval waiting for the signatures when the worker stops writes nothing and fails", async () => {
-      source.setProposals([sourceProposal(1, [[101, REQUEST.open]])]);
-      source.setSignatures(
-        101,
-        signedBy({ broker: SIGNATURE.waiting, buyer: SIGNATURE.waiting }),
-      );
+    test("An action the worker stops in the middle of writes nothing and fails", async () => {
+      source.setProposals([sourceProposal(1, [[101, REQUEST.done]])]);
       await read([approvedWithPending(1)]);
+      // The chat is read again before the write: slow enough to stop the worker meanwhile
+      source.state.chatDelay = 2_000;
 
       const { id } = await orchestrator.requestContractAction(
         1,
         "approve",
         "approved_with_pending",
       );
-      await waitForStatus(id, "waiting");
+      await waitForStatus(id, "running");
       await orchestrator.stopWorker(worker);
       worker = await orchestrator.startWorker({ env: WRITES_ON });
 
@@ -448,6 +684,7 @@ describe("Worker process", () => {
       for (const [code, kind, status] of [
         [1, "approve", "approved_with_pending"],
         [2, "collect_signature", "approved"],
+        [1, "cancel_signature", "approved_with_pending"],
       ]) {
         expect(await act(code, kind, status)).toMatchObject({
           status: "refused",

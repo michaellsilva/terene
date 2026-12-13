@@ -83,6 +83,15 @@ const MAX_FILE_BYTES = 15 * 1024 * 1024;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const bodyFormat = z.enum(["form", "json"]).default("form");
 const selector = z.string().min(1);
+// A write that answers JSON: "success" is true when it worked; "message" and "failures" say why not
+const writeCall = z.object({
+  path: z.string().startsWith("/"),
+  body: z.record(z.string(), z.unknown()),
+  bodyFormat,
+  success: fieldPath,
+  message: fieldPath,
+  failures: fieldPath.optional(),
+});
 const pattern = z
   .string()
   .min(1)
@@ -382,22 +391,45 @@ const profileSchema = z.object({
       }),
     })
     .optional(),
-  // The changes a person asks for on a contract's row (models/contract-action.js), with a list of paths
-  // of their own that only these calls use. Off unless the worker has SOURCE_WRITES=on. "{contract}" is
-  // filled in with the contract's code, "{document}" with the code of the document sent to be signed and
-  // "{signers}" with the order of each signer the source marks.
+  // The changes a person asks for from a contract's menu (models/contract-action.js), with a list of
+  // paths of their own that only these calls use. Off unless the worker has SOURCE_WRITES=on.
+  // "{contract}" is filled in with the contract's code, "{document}" with the code of the document sent
+  // to be signed, "{signers}" with the order of each signer the source marks, "{attendant}" with the
+  // code of the attendant chosen and "{request}" with the code of the signature request.
   writes: z
     .object({
       // Approves the review of one contract. The answer is JSON: "success" is true when it worked;
       // "message" and "failures" say why it did not.
-      approve: z
+      approve: writeCall.optional(),
+      // Approves it with its pendência, in the same shape
+      approveWithPending: writeCall.optional(),
+      // Gives a contract awaiting review to an attendant: the list of who may receive it (a read, JSON;
+      // "attendant", when given, is true for the review team's attendants and the others are left out),
+      // then the change, answered like the approvals
+      assign: writeCall
+        .extend({
+          attendants: z.object({
+            path: z.string().startsWith("/"),
+            body: z.record(z.string(), z.unknown()),
+            bodyFormat,
+            items: fieldPath,
+            fields: z.object({
+              code: fieldPath,
+              name: fieldPath,
+              online: fieldPath.optional(),
+              attendant: fieldPath.optional(),
+            }),
+          }),
+        })
+        .optional(),
+      // Cancels a signature request. Any answer of HTTP 200 is taken, as the source's own screen does,
+      // unless "success" says the whole answer it must be; the contract is read again to confirm.
+      cancelSignature: z
         .object({
           path: z.string().startsWith("/"),
           body: z.record(z.string(), z.unknown()),
           bodyFormat,
-          success: fieldPath,
-          message: fieldPath,
-          failures: fieldPath.optional(),
+          success: z.string().min(1).optional(),
         })
         .optional(),
       // Sends a contract's document to be signed, in three calls: the documents of the sale, the
@@ -435,6 +467,16 @@ const profileSchema = z.object({
     })
     .optional(),
 });
+
+// Who may receive a contract, once only the code, the name and whether they are online are left
+const attendantsSchema = z.array(
+  z.object({
+    code: z.coerce.number().int().positive(),
+    name: z.string().trim().min(1).max(200),
+    online: z.boolean().default(false),
+    attendant: z.boolean().default(true),
+  }),
+);
 
 // The documents of a sale, once only their code and whether they take a digital signature are left
 const saleDocumentsSchema = z.array(
@@ -1742,6 +1784,10 @@ async function connect() {
   const writePaths = new Set(
     [
       writes?.approve?.path,
+      writes?.approveWithPending?.path,
+      writes?.assign?.path,
+      writes?.assign?.attendants.path,
+      writes?.cancelSignature?.path,
       writes?.collectSignature?.documents.path,
       writes?.collectSignature?.signers.path,
       writes?.collectSignature?.start.path,
@@ -1845,17 +1891,15 @@ async function connect() {
     return answer.text;
   }
 
-  // Approves the review of one contract. Only the answer's flag and the reason it gives leave it.
-  async function approve(contractCode) {
-    const settings = writeSettings("approve");
+  // A write that answers JSON with a flag. Only the flag and the reason it gives leave it; "what" says
+  // it in the error ("aprovou o contrato").
+  async function writeJson(section, values, { doing, done }) {
+    const settings = writeSettings(section);
     const text = await sendWrite(
       settings.path,
       {},
-      encodeBody(
-        settings.bodyFormat,
-        fillTemplate(settings.body, { contract: Number(contractCode) }),
-      ),
-      "aprovar o contrato",
+      encodeBody(settings.bodyFormat, fillTemplate(settings.body, values)),
+      doing,
     );
     const answer = parseJson(text);
 
@@ -1878,10 +1922,115 @@ async function connect() {
 
     throw new SourceError({
       message: reason
-        ? `O sistema de origem não aprovou o contrato: ${reason}`
-        : "O sistema de origem não aprovou o contrato.",
+        ? `O sistema de origem não ${done}: ${reason}`
+        : `O sistema de origem não ${done}.`,
       action: "Confira o contrato no sistema de origem.",
     });
+  }
+
+  // Approves the review of one contract
+  async function approve(contractCode) {
+    await writeJson(
+      "approve",
+      { contract: Number(contractCode) },
+      { doing: "aprovar o contrato", done: "aprovou o contrato" },
+    );
+  }
+
+  // Approves it with its pendência
+  async function approveWithPending(contractCode) {
+    await writeJson(
+      "approveWithPending",
+      { contract: Number(contractCode) },
+      {
+        doing: "aprovar o contrato com pendência",
+        done: "aprovou o contrato com pendência",
+      },
+    );
+  }
+
+  // Who may receive a contract awaiting review: the review team's attendants, with only their code,
+  // name and whether they are online, online first and then by name
+  async function readAttendants(contractCode) {
+    const settings = writeSettings("assign").attendants;
+    const answer = parseJson(
+      await sendRead(
+        settings.path,
+        {},
+        encodeBody(
+          settings.bodyFormat,
+          fillTemplate(settings.body, { contract: Number(contractCode) }),
+        ),
+        "de quem pode receber o contrato",
+      ),
+    );
+    const items =
+      answer === undefined ? undefined : get(answer, settings.items);
+
+    if (!Array.isArray(items)) {
+      throw unexpectedFields([settings.items]);
+    }
+
+    const { code, name, online, attendant } = settings.fields;
+    const parsed = attendantsSchema.safeParse(
+      items.map((item) => ({
+        code: get(item, code),
+        name: get(item, name),
+        online: online ? (get(item, online) ?? false) : false,
+        attendant: attendant ? (get(item, attendant) ?? false) : true,
+      })),
+    );
+
+    if (!parsed.success) {
+      throw unexpectedFormat(parsed.error);
+    }
+
+    return parsed.data
+      .filter((person) => person.attendant)
+      .map(({ code: personCode, name: personName, online: isOnline }) => ({
+        code: personCode,
+        name: personName,
+        online: isOnline,
+      }))
+      .sort(
+        (first, second) =>
+          Number(second.online) - Number(first.online) ||
+          first.name.localeCompare(second.name, "pt-BR"),
+      );
+  }
+
+  // Gives the contract to the attendant of that code
+  async function assign(contractCode, attendantCode) {
+    await writeJson(
+      "assign",
+      { contract: Number(contractCode), attendant: Number(attendantCode) },
+      {
+        doing: "direcionar o atendimento",
+        done: "direcionou o atendimento",
+      },
+    );
+  }
+
+  // Cancels the signature request of that code. Once.
+  async function cancelSignature(requestCode) {
+    const settings = writeSettings("cancelSignature");
+    const text = await sendWrite(
+      settings.path,
+      {},
+      encodeBody(
+        settings.bodyFormat,
+        fillTemplate(settings.body, { request: Number(requestCode) }),
+      ),
+      "cancelar o pedido de assinatura",
+    );
+
+    if (settings.success && plainAnswer(text) !== settings.success) {
+      throw new SourceError({
+        message: "O sistema de origem não confirmou o cancelamento.",
+        action:
+          "Confira o pedido na tela de propostas do sistema de origem antes de pedir de novo.",
+      });
+    }
   }
 
   // What sending a contract to be signed needs, read without changing anything: the one document of
@@ -1986,7 +2135,11 @@ async function connect() {
       };
     }
 
-    return { ready: true, document, signers: signers.map(Number) };
+    return {
+      ready: true,
+      document,
+      signers: signers.map(Number).sort((first, second) => first - second),
+    };
   }
 
   // Sends the document to be signed by the signers prepareSignature found. Once.
@@ -2006,18 +2159,9 @@ async function connect() {
       "mandar o contrato para assinatura",
     );
 
-    // The answer may come as text or as a JSON string. Anything else is a message for the screen, which
-    // may name a signer: it stays behind.
-    let answer = text.trim();
-
-    try {
-      const parsed = JSON.parse(answer);
-      answer = typeof parsed === "string" ? parsed.trim() : answer;
-    } catch {
-      // Plain text
-    }
-
-    if (answer !== settings.start.success) {
+    // Anything but the expected answer is a message for the screen, which may name a signer: it stays
+    // behind
+    if (plainAnswer(text) !== settings.start.success) {
       throw new SourceError({
         message: "O sistema de origem não confirmou o pedido de assinatura.",
         action:
@@ -2048,11 +2192,18 @@ async function connect() {
     // Whether this worker may change contracts: SOURCE_WRITES=on and the calls in the profile
     writes: {
       approve: Boolean(writes?.approve),
+      approveWithPending: Boolean(writes?.approveWithPending),
+      assign: Boolean(writes?.assign),
       collectSignature: Boolean(writes?.collectSignature),
+      cancelSignature: Boolean(writes?.cancelSignature),
     },
     approve,
+    approveWithPending,
+    readAttendants,
+    assign,
     prepareSignature,
     startSignature,
+    cancelSignature,
   };
 }
 
@@ -2562,6 +2713,18 @@ function fillTemplate(template, values) {
   return Object.fromEntries(
     Object.entries(template).map(([key, value]) => [key, fill(value)]),
   );
+}
+
+// An answer that comes as text or as a JSON string, trimmed
+function plainAnswer(text) {
+  const answer = text.trim();
+
+  try {
+    const parsed = JSON.parse(answer);
+    return typeof parsed === "string" ? parsed.trim() : answer;
+  } catch {
+    return answer;
+  }
 }
 
 // JSON, or JSON inside a JSON string, as some answers come; undefined when it is neither
