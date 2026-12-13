@@ -11,9 +11,12 @@ import queue from "#infra/queue.js";
 import source from "#infra/source.js";
 import attendants from "#models/attendants.js";
 import authorization from "#models/authorization.js";
+import botReview from "#models/bot-review.js";
 import contractActionRules from "#models/contract-action-rules.js";
 import contractRefresh from "#models/contract-refresh.js";
 import contractStatus from "#models/contract-status.js";
+import reviewRules from "#models/review-rules.js";
+import review from "#models/review.js";
 
 // A change in the source system asked for by a person from a contract's menu: direct it to an attendant,
 // approve it (with or without its pendência), send it to be signed or cancel its signature request.
@@ -90,6 +93,11 @@ async function menuOf(input, user) {
   const row = rows[0];
   const seesAttendants =
     row.status === "awaiting" && authorization.canSeeReviewers(user);
+  // The review bot's opinion of a contract on its way, for whoever sees the bot's page while its
+  // opinions are measured against the reviewers
+  const seesBot =
+    reviewRules.statuses.includes(row.status) &&
+    authorization.can(user, "read:audit");
 
   return {
     source_code: Number(row.source_code),
@@ -111,6 +119,12 @@ async function menuOf(input, user) {
             checked_at: row.pendency_checked_at?.toISOString() ?? null,
           },
     attendants: seesAttendants ? await attendants.ofCity(row.city_code) : null,
+    bot: seesBot
+      ? {
+          opinion: await review.ofContract(row.id),
+          check: await botReview.latestOf(row.id),
+        }
+      : null,
     // An action on its way on the contract: the menu waits for it
     active_action: row.active_id ? await findById(row.active_id, user) : null,
   };

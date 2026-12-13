@@ -35,15 +35,16 @@ test.beforeAll(async () => {
   await orchestrator.waitForAllServices();
   await orchestrator.clearDatabase();
   await orchestrator.runPendingMigrations();
-  // She may also search the source system, so opening a menu reads the contract again, and sees the
-  // attendants, to direct a contract to one of them
+  // An administrator, as the one account with the feature in production: she also searches the source
+  // system, so opening a menu reads the contract again, sees the attendants, to direct a contract to
+  // one of them, and sees the review bot, which checks a contract on its way when its menu opens
   await orchestrator.createAuthenticatedUser({
     username: "aprovadora",
     ...approver,
     features: [
       ...authorization.features.write,
       ...authorization.features.search,
-      ...authorization.features.reviewer,
+      ...authorization.features.privileged,
     ],
   });
 
@@ -211,6 +212,12 @@ test.describe("A person who may change contracts in the source system", () => {
       ).toBeVisible();
 
       const menu = await openMenu(page, "QD 01 LT 05");
+      // The bot reads the registration again and gives its opinion while the menu is open
+      const bot = menu.getByRole("status", { name: "Parecer do bot" });
+      await expect(bot).toContainText("Bot: ");
+      await expect(bot).toContainText("Conferido pelo bot em", {
+        timeout: 30_000,
+      });
       await expect(
         menu.getByRole("menuitem", { name: "Enviar para assinatura" }),
       ).toHaveAccessibleDescription(

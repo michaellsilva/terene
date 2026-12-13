@@ -32,6 +32,9 @@ const OPEN_STATUSES = reviewRules.statuses;
 // clicks weighs on the source system like a short audit run
 const MAX_PER_REQUEST = 50;
 const MAX_QUEUED = 100;
+// From a contract's menu of actions (reuse_recent), a contract the bot checked this long ago or less is
+// not checked again: opening the menu twice reads the registration once
+const RECHECK_MINUTES = 10;
 // The page shows the contracts checked in the last days, the latest first
 const RECENT_DAYS = 7;
 const RECENT_LIMIT = 40;
@@ -81,8 +84,10 @@ const FROM = `
 `;
 
 // Sends contracts to the bot: { source_codes: [1234, 1235] }, contracts on their way of the latest
-// reading. A contract of a city the user does not see is not found, as if it were not there. Gives how
-// many went to the queue and how many were waiting there already.
+// reading. A contract of a city the user does not see is not found, as if it were not there. With
+// reuse_recent (the menu of actions), a contract the bot checked in the last RECHECK_MINUTES stays as it
+// is. Gives how many went to the queue and how many were left out, waiting there already or just
+// checked.
 async function request(input, user) {
   const codes = codesOf(input?.source_codes);
   const reading = (await database.query(LATEST_READING)).rows[0];
@@ -112,13 +117,18 @@ async function request(input, user) {
     });
   }
 
+  const recent =
+    input?.reuse_recent === true
+      ? await checkedLately(found.map(({ id }) => id))
+      : new Set();
+  const toQueue = found.filter(({ id }) => !recent.has(id));
   const waiting = (
     await database.query(
       "SELECT count(*)::int AS count FROM bot_reviews WHERE status IN ('queued', 'running');",
     )
   ).rows[0].count;
 
-  if (waiting + found.length > MAX_QUEUED) {
+  if (waiting + toQueue.length > MAX_QUEUED) {
     throw new ValidationError({
       message: `A fila do bot tem ${waiting} contratos e cabem ${MAX_QUEUED}.`,
       action: "Espere a fila andar ou mande menos contratos.",
@@ -132,7 +142,7 @@ async function request(input, user) {
       ON CONFLICT DO NOTHING
       RETURNING id;
     `,
-    values: [found.map(({ id }) => id), user.id],
+    values: [toQueue.map(({ id }) => id), user.id],
   });
 
   if (inserted.rowCount > 0) {
@@ -153,6 +163,48 @@ async function request(input, user) {
   return {
     queued: inserted.rowCount,
     already: found.length - inserted.rowCount,
+  };
+}
+
+// The contracts the bot checked in the last RECHECK_MINUTES
+async function checkedLately(contractIds) {
+  const { rows } = await database.query({
+    text: `
+      SELECT DISTINCT contract_id FROM bot_reviews
+      WHERE contract_id = ANY($1::uuid[]) AND status = 'done'
+        AND finished_at >= now() - $2::int * interval '1 minute';
+    `,
+    values: [contractIds, RECHECK_MINUTES],
+  });
+
+  return new Set(rows.map((row) => row.contract_id));
+}
+
+// The latest time the bot was asked to check a contract, for its menu of actions: waiting, being
+// checked, done or failed; null when it never was
+async function latestOf(contractId) {
+  const { rows } = await database.query({
+    text: `
+      SELECT id, status, error, created_at, finished_at FROM bot_reviews
+      WHERE contract_id = $1
+      ORDER BY created_at DESC, id
+      LIMIT 1;
+    `,
+    values: [contractId],
+  });
+
+  if (rows.length === 0) {
+    return null;
+  }
+
+  const [row] = rows;
+
+  return {
+    id: row.id,
+    status: row.status,
+    error: row.error,
+    created_at: row.created_at.toISOString(),
+    finished_at: row.finished_at?.toISOString() ?? null,
   };
 }
 
@@ -574,6 +626,7 @@ function serialize(row) {
 const botReview = {
   maxPerRequest: MAX_PER_REQUEST,
   request,
+  latestOf,
   listRecent,
   summarize,
   overview,

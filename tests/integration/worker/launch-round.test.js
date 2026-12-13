@@ -3,7 +3,14 @@ import database from "#infra/database.js";
 import fakeSource from "#tests/fake-source.js";
 import orchestrator from "#tests/orchestrator.js";
 
-const { REQUEST, STATUS, sourceContract, sourceProposal } = fakeSource;
+const {
+  REQUEST,
+  SIGNATURE,
+  STATUS,
+  signersOf,
+  sourceContract,
+  sourceProposal,
+} = fakeSource;
 const BETA = { id: "20", name: "Cidade Beta" };
 const DAY_MS = 24 * 60 * 60 * 1_000;
 
@@ -264,6 +271,72 @@ describe("Worker process", () => {
         [201, "signed"],
         [202, "not_sent"],
         [203, "not_sent"],
+      ]);
+    });
+
+    test("Reads the chat and the signatures of the contracts on their way, then keeps the bot's opinions", async () => {
+      source.setContracts([
+        sourceContract(111, { review: { status: STATUS.inReview } }),
+        sourceContract(211, {
+          city: BETA,
+          review: { status: STATUS.inReview },
+        }),
+        sourceContract(212, {
+          city: BETA,
+          review: { status: STATUS.awaiting },
+          reviewer: null,
+        }),
+      ]);
+      source.setProposals([
+        sourceProposal(111, [[911, REQUEST.open]]),
+        sourceProposal(211, [[921, REQUEST.open]], { city: BETA.id }),
+        sourceProposal(212, [], { city: BETA.id }),
+      ]);
+      source.setSignatures(
+        921,
+        signersOf({ broker: SIGNATURE.signed, buyer: SIGNATURE.waiting }),
+      );
+
+      const first = await fullReading();
+      expect(first.status).toBe("done");
+      source.state.chatRequests.length = 0;
+
+      const before = new Date();
+      const { round, worker } = await withWorker(
+        { SOURCE_LAUNCH_DATES: `20:${day()}` },
+        async (worker) => {
+          await orchestrator.sendLaunchRoundJob();
+          const round = await latestReadingAfter(before);
+          await sweepOf(before);
+          await waitForLog(worker, "[worker] review opinions:");
+          return { round, worker };
+        },
+      );
+
+      // The chats of the contracts on their way of the city in its launch only
+      expect(round).toMatchObject({ chat_total: 2, chat_read: 2 });
+      expect([...source.state.chatRequests].sort()).toEqual([211, 212]);
+      expect(worker.readOutput()).not.toContain("review opinions were not");
+
+      const kept = await database.query(`
+        SELECT contracts.source_code, contract_signatures.state AS signature,
+          contract_reviews.verdict IS NOT NULL AS has_opinion
+        FROM contracts
+        LEFT JOIN contract_signatures ON contract_signatures.contract_id = contracts.id
+        LEFT JOIN contract_reviews ON contract_reviews.contract_id = contracts.id
+        ORDER BY contracts.source_code;
+      `);
+      expect(
+        kept.rows.map((row) => ({
+          code: Number(row.source_code),
+          signature: row.signature,
+          hasOpinion: row.has_opinion,
+        })),
+      ).toEqual([
+        // As the reading before left it: a reading asked for on the screen does not look at it
+        { code: 111, signature: null, hasOpinion: true },
+        { code: 211, signature: "missing_buyer", hasOpinion: true },
+        { code: 212, signature: "not_sent", hasOpinion: true },
       ]);
     });
 

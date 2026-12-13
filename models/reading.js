@@ -187,13 +187,16 @@ async function collect(readingId, { signal, sweepAfter = false } = {}) {
     return;
   }
 
-  // The nightly reading (sweepAfter, every city) reads the chat and the signatures of every contract on
-  // its way too, for the review bot's opinion. The launch round's reads what a reading asked for on the
-  // screen does, of its cities only.
+  // The scheduled readings (sweepAfter: the nightly one, of every city, and the launch round's, of its
+  // cities) read the chat and the signatures of every contract on its way too, for the review bot's
+  // opinion and the menu of actions. One asked for on the screen reads the chats of the contracts with
+  // a pendência only.
   const onlyCities = started.rows[0].only_cities;
-  const nightly = sweepAfter && onlyCities === null;
-  const connection = await readAndSave(readingId, { nightly, onlyCities });
-  const onTheirWay = readsOnTheirWay(connection, nightly);
+  const connection = await readAndSave(readingId, {
+    scheduled: sweepAfter,
+    onlyCities,
+  });
+  const onTheirWay = readsOnTheirWay(connection, sweepAfter);
 
   if (connection?.readsChat) {
     await pendency.readChats(readingId, connection, {
@@ -206,7 +209,9 @@ async function collect(readingId, { signal, sweepAfter = false } = {}) {
   if (connection && sweepAfter && !signal?.aborted) {
     try {
       await signature.request(
-        onlyCities === null ? { auditAfter: true, onTheirWay } : { onlyCities },
+        onlyCities === null
+          ? { auditAfter: true, onTheirWay }
+          : { onlyCities, onTheirWay },
       );
     } catch (error) {
       console.error(
@@ -216,10 +221,10 @@ async function collect(readingId, { signal, sweepAfter = false } = {}) {
   }
 }
 
-// The bot only has an opinion where the registrations are audited: without that in the profile, the
-// nightly reading reads what any other reading does
-function readsOnTheirWay(connection, nightly) {
-  return nightly && connection?.readsRegistration === true;
+// The bot only has an opinion where the registrations are audited: without that in the profile, a
+// scheduled reading reads what any other reading does
+function readsOnTheirWay(connection, scheduled) {
+  return scheduled && connection?.readsRegistration === true;
 }
 
 // The connection, to read the chats with, once the contracts are saved; null when the reading failed.
@@ -229,7 +234,7 @@ function readsOnTheirWay(connection, nightly) {
 // are read.
 async function readAndSave(
   readingId,
-  { nightly = false, onlyCities = null } = {},
+  { scheduled = false, onlyCities = null } = {},
 ) {
   try {
     const connection = await source.connect();
@@ -292,7 +297,7 @@ async function readAndSave(
 
     await saveProgress(readingId, progress);
     await save(readingId, connection, contracts, cities, {
-      onTheirWay: readsOnTheirWay(connection, nightly),
+      onTheirWay: readsOnTheirWay(connection, scheduled),
       partial: onlyCities !== null,
     });
     return connection;
