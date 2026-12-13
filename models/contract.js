@@ -3,6 +3,7 @@ import { ValidationError } from "#infra/errors.js";
 import authorization from "#models/authorization.js";
 import contractStatus from "#models/contract-status.js";
 import pendency from "#models/pendency.js";
+import readingPosition from "#models/reading-position.js";
 import signatureStatus from "#models/signature-status.js";
 import signature from "#models/signature.js";
 
@@ -112,6 +113,12 @@ async function listLatest({
     latestReading: shownReading && {
       id: shownReading.id,
       finished_at: shownReading.finished_at.toISOString(),
+      // When the contracts shown were read: of the city chosen, or the oldest time of the user's cities
+      position_at: readingPosition.positionOf(reading, (item) =>
+        place.city
+          ? item.name === place.city
+          : authorization.canSeeCity(user, item.code),
+      ),
       chat_total: shownReading.chat_total,
       chat_read: shownReading.chat_read,
       chat_failed: shownReading.chat_failed,

@@ -64,6 +64,7 @@ describe("Worker process", () => {
         expect(reading).toEqual({
           id: reading.id,
           status: "done",
+          only_cities: null,
           cities: [
             {
               code: "10",

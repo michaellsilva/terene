@@ -8,22 +8,24 @@ const CITY = { code: "10", name: "Cidade Alfa" };
 // chat: { total, read, failed, finished, error } of the chats the reading reads after the list.
 // cities: the { code, name, launchDate } it read; each one counts the totals with its name. A city with
 // chat ({ total, read, failed }) or unknownStatuses keeps them as its own counters, like a reading from
-// after the counters went city by city.
+// after the counters went city by city. onlyCities: the cities a reading of the launch round read; a city
+// with readAt is one it took in from the reading before, read then.
 async function insertDoneReading({
   at = new Date().toISOString(),
   totals = [],
   chat = null,
   cities = [CITY],
+  onlyCities = null,
 } = {}) {
   const result = await database.query({
     text: `
       INSERT INTO readings (
         status, cities, passes, contract_count, totals, unknown_statuses, created_at, started_at,
-        finished_at, chat_total, chat_read, chat_failed, chat_finished_at, chat_error
+        finished_at, chat_total, chat_read, chat_failed, chat_finished_at, chat_error, only_cities
       )
       VALUES (
         'done', $9, 2, $2, $3, '[]', $1, $1, $1, $4, $5, $6,
-        CASE WHEN $7::boolean THEN $1::timestamptz + interval '1 minute' END, $8
+        CASE WHEN $7::boolean THEN $1::timestamptz + interval '1 minute' END, $8, $10
       )
       RETURNING id;
     `,
@@ -44,6 +46,7 @@ async function insertDoneReading({
             launchDate = null,
             chat: cityChat = null,
             unknownStatuses = null,
+            readAt = null,
           }) => ({
             code,
             developments: [],
@@ -60,9 +63,11 @@ async function insertDoneReading({
               chat_failed: cityChat.failed ?? 0,
             }),
             ...(unknownStatuses && { unknown_statuses: unknownStatuses }),
+            ...(readAt && { carried: true, read_at: readAt }),
           }),
         ),
       ),
+      onlyCities,
     ],
   });
 

@@ -86,6 +86,7 @@ describe("POST /api/v1/signature-sweeps", () => {
         expect(responseBody).toEqual({
           id: responseBody.id,
           status: "queued",
+          only_cities: null,
           reading_id: null,
           reading_finished_at: null,
           contract_count: null,

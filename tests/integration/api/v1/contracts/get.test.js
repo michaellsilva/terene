@@ -179,6 +179,7 @@ describe("GET /api/v1/contracts", () => {
         expect(body.latestReading).toEqual({
           id: readingId,
           finished_at: "2026-12-01T16:00:00.000Z",
+          position_at: "2026-12-01T16:00:00.000Z",
           chat_total: null,
           chat_read: 0,
           chat_failed: 0,
@@ -542,6 +543,7 @@ describe("GET /api/v1/contracts", () => {
         expect((await response.json()).latestReading).toEqual({
           id: readingId,
           finished_at: "2026-12-03T16:00:00.000Z",
+          position_at: "2026-12-03T16:00:00.000Z",
           chat_total: 2,
           chat_read: 0,
           chat_failed: 1,

@@ -36,6 +36,7 @@ const TARGETS = `
   SELECT id, source_code, client_name
   FROM contracts
   WHERE last_reading_id = $1 AND status = ANY($2::text[])
+    AND ($3::text[] IS NULL OR city_code = ANY($3::text[]))
   ORDER BY source_code;
 `;
 
@@ -78,12 +79,12 @@ function statusesOf({ onTheirWay = false } = {}) {
   return onTheirWay ? NIGHTLY_STATUSES : STATUSES;
 }
 
-// Run by the reading right after it saves the contracts. The signal stops it between two chats when the
-// worker shuts down; whatever it saved until then stays.
+// Run by the reading right after it saves the contracts, of the cities it read (cityCodes; null is all).
+// The signal stops it between two chats when the worker shuts down; whatever it saved until then stays.
 async function readChats(
   readingId,
   connection,
-  { signal, onTheirWay = false } = {},
+  { signal, onTheirWay = false, cityCodes = null } = {},
 ) {
   let read = 0;
   let failed = 0;
@@ -92,7 +93,7 @@ async function readChats(
     const targets = (
       await database.query({
         text: TARGETS,
-        values: [readingId, statusesOf({ onTheirWay })],
+        values: [readingId, statusesOf({ onTheirWay }), cityCodes],
       })
     ).rows;
     let failuresInARow = 0;

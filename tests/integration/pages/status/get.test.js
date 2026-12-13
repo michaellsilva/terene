@@ -99,7 +99,22 @@ describe("GET /status", () => {
         expect(text).toContain(
           "Leitura automática 3h00 todo dia · horário de Brasília",
         );
+        // .env.test turns the launch round off
+        expect(text).toContain("Rodada do lançamento Desligada");
         expect(text).not.toContain("O worker não está respondendo");
+      });
+
+      test("Says when the launch round runs", async () => {
+        await orchestrator.stopWorker(worker);
+        worker = await orchestrator.startWorker({
+          env: { LAUNCH_ROUND_CRON: "0,30 7-21 * * *" },
+        });
+
+        const text = textOf(await getPage());
+
+        expect(text).toContain(
+          "Rodada do lançamento A cada 30 min das 7h às 21h30 · só as cidades em lançamento · horário de Brasília",
+        );
       });
 
       test("Says when it was shut down", async () => {
@@ -249,6 +264,51 @@ describe("GET /status", () => {
         ].map((row) => text.indexOf(row));
         expect(order).toEqual(
           order.toSorted((first, second) => first - second),
+        );
+      });
+
+      test("Says which city a reading and a sweep of the launch round read", async () => {
+        await seed.insertDoneReading({
+          at: "2026-12-02T13:30:00Z",
+          onlyCities: ["20"],
+          totals: [
+            {
+              city: "Cidade Alfa",
+              development: "Residencial Alfa",
+              status: "approved",
+              count: 1200,
+            },
+            {
+              city: "Cidade Beta",
+              development: "Jardim Delta",
+              status: "approved",
+              count: 35,
+            },
+          ],
+          cities: [
+            { code: "10", name: "Cidade Alfa", readAt: "2026-12-02T06:00:00Z" },
+            BETA,
+          ],
+        });
+        await database.query(`
+          INSERT INTO signature_sweeps (
+            status, only_cities, contract_count, listed_count, target_count, checked_count,
+            failed_count, created_at, started_at, finished_at
+          )
+          VALUES (
+            'done', '{20}', 35, 35, 10, 10, 0,
+            '2026-12-02T13:36:00Z', '2026-12-02T13:36:00Z', '2026-12-02T13:40:00Z'
+          );
+        `);
+
+        const text = textOf(await getPage());
+
+        // The contracts it read, without the ones of the city it took in from the reading before
+        expect(text).toContain(
+          "02/12 às 10h30 Só Cidade Beta Concluída 0 s 35 –",
+        );
+        expect(text).toContain(
+          "02/12 às 10h36 Só Cidade Beta Concluída 4 min 35 25 10 de 10 0",
         );
       });
 

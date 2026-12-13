@@ -45,7 +45,7 @@ const DETAIL_STATES = new Set([
 ]);
 
 const PUBLIC_COLUMNS = `
-  id, status, reading_id, reading_finished_at, contract_count, listed_count, target_count,
+  id, status, only_cities, reading_id, reading_finished_at, contract_count, listed_count, target_count,
   checked_count, failed_count, unknown_signers, cities, error, created_at, started_at, finished_at
 `;
 
@@ -60,7 +60,8 @@ const APPROVED_CONTRACTS = `
     contract_signatures.company AS company_side, contract_signatures.checked_at
   FROM contracts
   LEFT JOIN contract_signatures ON contract_signatures.contract_id = contracts.id
-  WHERE contracts.last_reading_id = $1 AND contracts.status = ANY($2::text[]);
+  WHERE contracts.last_reading_id = $1 AND contracts.status = ANY($2::text[])
+    AND ($3::text[] IS NULL OR contracts.city_code = ANY($3::text[]));
 `;
 
 const SAVE_STATE = `
@@ -89,17 +90,22 @@ const SAVE_STATE = `
 
 // Creates a sweep and hands it to the worker, or returns the one already queued or running. The
 // nightly one audits the registrations afterwards (auditAfter) and looks at the contracts on their way
-// too (onTheirWay).
-async function request({ auditAfter = false, onTheirWay = false } = {}) {
+// too (onTheirWay); the launch round's looks at the contracts of its cities only (onlyCities).
+async function request({
+  auditAfter = false,
+  onTheirWay = false,
+  onlyCities = null,
+} = {}) {
   if (!(await findLatestReading())) {
     throw noReading();
   }
 
   // Between the insert and the select the active sweep can finish, so it tries again
   for (let attempt = 1; attempt <= 3; attempt++) {
-    const inserted = await database.query(
-      `INSERT INTO signature_sweeps DEFAULT VALUES ON CONFLICT DO NOTHING RETURNING ${PUBLIC_COLUMNS};`,
-    );
+    const inserted = await database.query({
+      text: `INSERT INTO signature_sweeps (only_cities) VALUES ($1) ON CONFLICT DO NOTHING RETURNING ${PUBLIC_COLUMNS};`,
+      values: [onlyCities],
+    });
 
     if (inserted.rowCount === 1) {
       const [sweep] = inserted.rows;
@@ -181,13 +187,15 @@ async function findLatest() {
 // worker shuts down; whatever it saved until then stays.
 async function run(sweepId, { signal, onTheirWay = false } = {}) {
   const started = await database.query({
-    text: "UPDATE signature_sweeps SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING id;",
+    text: "UPDATE signature_sweeps SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING id, only_cities;",
     values: [sweepId],
   });
 
   if (started.rowCount === 0) {
     return;
   }
+
+  const onlyCities = started.rows[0].only_cities;
 
   let connection;
 
@@ -199,11 +207,17 @@ async function run(sweepId, { signal, onTheirWay = false } = {}) {
     }
 
     connection = await source.connect();
-    const listed = await connection.readSignatureRequests();
+    const listed = await connection.readSignatureRequests({
+      cityCodes: onlyCities,
+    });
     const contracts = (
       await database.query({
         text: APPROVED_CONTRACTS,
-        values: [reading.id, onTheirWay ? NIGHTLY_STATUSES : CHECKED_STATUSES],
+        values: [
+          reading.id,
+          onTheirWay ? NIGHTLY_STATUSES : CHECKED_STATUSES,
+          onlyCities,
+        ],
       })
     ).rows;
     const plan = planSweep(contracts, listed.contracts);
