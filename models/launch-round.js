@@ -6,7 +6,8 @@ import reading from "#models/reading.js";
 // So the cities whose launch began in the last LAUNCH_ROUND_DAYS days (SOURCE_LAUNCH_DATES, counted in
 // Brasília from the launch day) are read again at each time of the round (LAUNCH_ROUND_CRON, in
 // infra/queue.js), and only they: their list, the chats of their contracts with a pendência and, after
-// it, their signatures. The other cities keep the contracts of the reading before.
+// it, their signatures. The other cities keep the contracts of the reading before. LAUNCH_ROUND_CITIES
+// ("10,20", optional) leaves only those of the cities in their launch.
 const DEFAULT_DAYS = 8;
 const TIME_ZONE = "America/Sao_Paulo";
 const DAY_MS = 24 * 60 * 60 * 1_000;
@@ -33,18 +34,29 @@ function addDays(day, count) {
     .slice(0, 10);
 }
 
+function chosenCities() {
+  const codes = (process.env.LAUNCH_ROUND_CITIES ?? "")
+    .split(",")
+    .map((code) => code.trim())
+    .filter(Boolean);
+
+  return codes.length > 0 ? new Set(codes) : null;
+}
+
 // The codes of the cities in their launch on the day of the moment given
 function citiesOn(moment = new Date()) {
   const today = dayIn(moment);
   const length = days();
+  const chosen = chosenCities();
 
   return source
     .configuredCities()
     .filter(
-      ({ launchDate }) =>
+      ({ code, launchDate }) =>
         launchDate !== null &&
         launchDate <= today &&
-        today < addDays(launchDate, length),
+        today < addDays(launchDate, length) &&
+        (chosen === null || chosen.has(code)),
     )
     .map(({ code }) => code);
 }

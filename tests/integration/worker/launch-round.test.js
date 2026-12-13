@@ -335,6 +335,42 @@ describe("Worker process", () => {
       );
     });
 
+    test("Reads only the cities of LAUNCH_ROUND_CITIES among the ones in their launch", async () => {
+      source.setContracts([
+        sourceContract(101),
+        sourceContract(201, { city: BETA }),
+      ]);
+      await fullReading();
+
+      const before = new Date();
+      const round = await withWorker(
+        {
+          SOURCE_LAUNCH_DATES: `10:${day(-3)},20:${day()}`,
+          LAUNCH_ROUND_CITIES: " 20 ",
+        },
+        async () => {
+          await orchestrator.sendLaunchRoundJob();
+          const read = await latestReadingAfter(before);
+          await sweepOf(before);
+          return read;
+        },
+      );
+
+      expect(round.only_cities).toEqual(["20"]);
+
+      // A city out of its launch is not read, even when it is in LAUNCH_ROUND_CITIES
+      await withWorker(
+        { SOURCE_LAUNCH_DATES: `10:${day(-3)}`, LAUNCH_ROUND_CITIES: "20" },
+        async (worker) => {
+          await orchestrator.sendLaunchRoundJob();
+          await waitForLog(
+            worker,
+            "[worker] launch round skipped: no city in its launch",
+          );
+        },
+      );
+    });
+
     test("Is skipped with no city in its launch", async () => {
       await withWorker(
         { SOURCE_LAUNCH_DATES: `20:${day(1)}` },
