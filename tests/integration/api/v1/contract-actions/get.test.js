@@ -1,0 +1,175 @@
+import database from "#infra/database.js";
+import authorization from "#models/authorization.js";
+import orchestrator from "#tests/orchestrator.js";
+import seed from "#tests/seed.js";
+
+const OTHER_CITY = { code: "20", name: "Cidade Beta" };
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+// What a chat says is open
+const PENDENCY = {
+  items: [
+    {
+      kind: "missing",
+      text: "Certidão de casamento",
+      from: "automatic",
+      at: "2026-12-01T14:00:00.000Z",
+    },
+  ],
+  automatic: { at: "2026-12-01T14:00:00.000Z", clear: false },
+  last_message: { from: "reviewer", at: "2026-12-01T15:00:00.000Z" },
+};
+
+beforeAll(async () => {
+  await orchestrator.waitForAllServices();
+  await orchestrator.clearDatabase();
+  await orchestrator.runPendingMigrations();
+
+  const readingId = await seed.insertDoneReading();
+  await seed.insertContracts(readingId, [
+    [1, "Residencial Alfa", "QD 01 LT 01", "Ana", null, "awaiting", null],
+    [
+      2,
+      "Residencial Alfa",
+      "QD 01 LT 02",
+      "Ana",
+      "Bia",
+      "in_review",
+      "missing_buyer",
+      PENDENCY,
+    ],
+  ]);
+  await seed.insertContracts(
+    readingId,
+    [[3, "Residencial Beta", "QD 02 LT 01", "Ana", "Bia", "awaiting", null]],
+    { city: OTHER_CITY },
+  );
+  await database.query(`
+    INSERT INTO source_attendants (city_code, code, name, online, read_at)
+    VALUES
+      ('10', 502, 'Rafael Conferente', false, '2026-12-13T12:00:00Z'),
+      ('10', 501, 'Paula Conferente', true, '2026-12-13T12:00:00Z'),
+      ('20', 601, 'Outra Conferente', true, '2026-12-13T12:00:00Z');
+  `);
+});
+
+async function getMenu(query, as = orchestrator.asApprover) {
+  return fetch(
+    `${orchestrator.origin}/api/v1/contract-actions${query}`,
+    await as(),
+  );
+}
+
+describe("GET /api/v1/contract-actions", () => {
+  describe("Without the feature", () => {
+    test("Anonymous user", async () => {
+      const response = await fetch(
+        `${orchestrator.origin}/api/v1/contract-actions?source_code=1`,
+      );
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual(
+        orchestrator.forbidden("create:contract_action"),
+      );
+    });
+
+    test("A user who may search the source system", async () => {
+      const response = await getMenu("?source_code=1", orchestrator.asOperator);
+      expect(response.status).toBe(403);
+    });
+  });
+
+  describe("User who may change contracts", () => {
+    test("Without the contract's code", async () => {
+      const response = await getMenu("");
+      expect(response.status).toBe(400);
+      expect((await response.json()).message).toBe(
+        "Informe o código do contrato em source_code.",
+      );
+    });
+
+    test("With a contract of a city the account does not see", async () => {
+      const { cookie } = await orchestrator.createAuthenticatedUser({
+        username: "menualfa",
+        features: authorization.features.write,
+        cities: [seed.CITY.code],
+      });
+
+      const response = await fetch(
+        `${orchestrator.origin}/api/v1/contract-actions?source_code=3`,
+        { headers: { cookie } },
+      );
+      expect(response.status).toBe(404);
+    });
+
+    test("A contract awaiting review: who may receive it, online first", async () => {
+      const response = await getMenu("?source_code=1");
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(await response.json()).toEqual({
+        source_code: 1,
+        status: "awaiting",
+        refreshed_at: null,
+        signature: { state: "unchecked", checked_at: null },
+        pendency: null,
+        attendants: {
+          read_at: "2026-12-13T12:00:00.000Z",
+          people: [
+            { code: 501, name: "Paula Conferente", online: true },
+            { code: 502, name: "Rafael Conferente", online: false },
+          ],
+        },
+        active_action: null,
+      });
+    });
+
+    test("A contract in review: its signature and its chat, whatever its status", async () => {
+      const response = await getMenu("?source_code=2");
+      expect(response.status).toBe(200);
+
+      const body = await response.json();
+      expect(body).toMatchObject({
+        status: "in_review",
+        signature: {
+          state: "missing_buyer",
+          checked_at: expect.stringMatching(ISO),
+        },
+        pendency: { items: PENDENCY.items },
+        attendants: null,
+      });
+    });
+
+    test("Without the attendants to an account that does not see them", async () => {
+      const { cookie } = await orchestrator.createAuthenticatedUser({
+        username: "menusemver",
+        features: authorization.features.write,
+      });
+
+      const response = await fetch(
+        `${orchestrator.origin}/api/v1/contract-actions?source_code=1`,
+        { headers: { cookie } },
+      );
+      expect(response.status).toBe(200);
+      expect((await response.json()).attendants).toBeNull();
+    });
+
+    test("With the action on its way on the contract", async () => {
+      const posted = await fetch(
+        `${orchestrator.origin}/api/v1/contract-actions`,
+        await orchestrator.asApprover({
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            source_code: 1,
+            action: "approve_with_pending",
+            status_seen: "awaiting",
+          }),
+        }),
+      );
+      expect(posted.status).toBe(201);
+      const action = await posted.json();
+
+      const response = await getMenu("?source_code=1");
+      expect((await response.json()).active_action).toEqual(action);
+    });
+  });
+});

@@ -1,14 +1,14 @@
 import Head from "next/head";
 import Link from "next/link";
 import { useRouter } from "next/router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { countOf, formatInteger, formatMoment } from "#components/format.js";
 import AccountBar from "#components/account-bar.js";
 import ChipRow from "#components/chip-row.js";
 import ForbiddenPage from "#components/forbidden-page.js";
 import NoCities from "#components/no-cities.js";
 import { AlertIcon, Notice } from "#components/notice.js";
-import PendencyCell from "#components/pendency-cell.js";
+import PendencyCell, { pendencyLine } from "#components/pendency-cell.js";
 import controller from "#infra/controller.js";
 import { ServiceError, ValidationError } from "#infra/errors.js";
 import authorization from "#models/authorization.js";
@@ -28,8 +28,14 @@ const QUEUE_HINT_MS = 10_000;
 // The refresh of one contract takes a few seconds; past this long it is given up on the screen
 const CONTRACT_REFRESH_POLL_MS = 1_000;
 const CONTRACT_REFRESH_LIMIT_MS = 60_000;
-// An approval may wait 10 minutes for the signatures; past this long the screen stops following it
-const CONTRACT_ACTION_LIMIT_MS = 15 * 60_000;
+// An action reads the contract before and after its write, and sending to be signed may take a minute;
+// past this long the screen stops following it
+const CONTRACT_ACTION_LIMIT_MS = 5 * 60_000;
+// Between a contract's menu and the row's buttons
+const MENU_GAP_PX = 6;
+// After "Aprovar com pendência" with "Depois, mandar para assinatura", the worker queues the request to
+// sign in a moment; past this long the screen stops waiting for it
+const FOLLOW_UP_LIMIT_MS = 30_000;
 // The address takes the search this long after the typing stops
 const SEARCH_DELAY_MS = 400;
 
@@ -116,7 +122,9 @@ function ContractsContent({ user, list, databaseError }) {
   const canAct = authorization.can(user, "create:contract_action");
   // Contracts with an action on its way, by code: what the row says meanwhile
   const [actingContracts, setActingContracts] = useState(() => new Map());
-  // The action waiting for the person to confirm it: { item, action }
+  // The open menu: { code, data, reading, error }; data is what the API says the contract has now
+  const [menu, setMenu] = useState(null);
+  // The action waiting for the person to confirm it: { item, entry, data }
   const [confirming, setConfirming] = useState(null);
   const seesNoCity = authorization.visibleCities(user)?.length === 0;
 
@@ -305,9 +313,46 @@ function ContractsContent({ user, list, databaseError }) {
     }
   }
 
-  // Asks the worker to change the contract in the source system and follows it to the end
-  async function runAction(item, action) {
+  // Opens a contract's menu: what the last reading saw comes at once, and the contract is read again
+  // (status, chat, signature and, awaiting review, who may receive it) for the menu to show it as it is
+  async function openMenu(item) {
+    if (menu?.code === item.source_code) {
+      setMenu(null);
+      return;
+    }
+
+    const code = item.source_code;
+    const update = (changes) =>
+      setMenu((previous) =>
+        previous?.code === code ? { ...previous, ...changes } : previous,
+      );
+    const load = async () => {
+      try {
+        const response = await fetch(
+          `/api/v1/contract-actions?source_code=${code}`,
+        );
+        const body = await response.json();
+        update(response.ok ? { data: body, error: null } : { error: body });
+      } catch {
+        update({ error: { message: "O servidor do Terene não respondeu." } });
+      }
+    };
+
+    setMenu({ code, data: null, reading: canRefresh, error: null });
+    await load();
+
+    if (canRefresh) {
+      await refreshContract(item);
+      update({ reading: false });
+      await load();
+    }
+  }
+
+  // Asks the worker to change the contract in the source system and follows it to the end, and the
+  // action that comes after it ("Depois, mandar para assinatura") too
+  async function runAction(item, entry, options = {}) {
     const unit = describeUnit(item);
+    const action = contractActionRules.find(entry.id);
     const notify = (notice) =>
       setRefreshNotices((previous) => [
         ...previous.filter((other) => other.code !== item.source_code),
@@ -325,31 +370,13 @@ function ContractsContent({ user, list, databaseError }) {
 
         return next;
       });
-
-    setConfirming(null);
-    mark(action.running);
-
-    try {
-      const response = await fetch("/api/v1/contract-actions", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          source_code: item.source_code,
-          action: action.id,
-          status_seen: status.id,
-        }),
-      });
-      let current = await response.json();
-
-      if (!response.ok) {
-        throw current;
-      }
-
+    const follow = async (first) => {
+      let current = first;
       const giveUpAt = Date.now() + CONTRACT_ACTION_LIMIT_MS;
 
       while (["queued", "running", "waiting"].includes(current.status)) {
         if (!mounted.current) {
-          return;
+          return null;
         }
 
         if (Date.now() > giveUpAt) {
@@ -361,9 +388,9 @@ function ContractsContent({ user, list, databaseError }) {
         }
 
         mark(
-          current.status === "waiting"
-            ? "Esperando as assinaturas…"
-            : action.running,
+          current.status === "queued"
+            ? "Na fila · lendo de novo…"
+            : contractActionRules.find(current.action).running,
         );
         await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
         const polled = await fetch(`/api/v1/contract-actions/${current.id}`);
@@ -374,8 +401,75 @@ function ContractsContent({ user, list, databaseError }) {
         }
       }
 
+      return current;
+    };
+
+    setConfirming(null);
+    setMenu(null);
+    mark("Na fila · lendo de novo…");
+
+    try {
+      const response = await fetch("/api/v1/contract-actions", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          source_code: item.source_code,
+          action: action.id,
+          status_seen: options.statusSeen,
+          ...(options.assignee && { assignee: options.assignee }),
+          ...(options.thenCollect && { then_collect: true }),
+        }),
+      });
+      const created = await response.json();
+
+      if (!response.ok) {
+        throw created;
+      }
+
+      const finished = await follow(created);
+
+      if (finished === null) {
+        return;
+      }
+
+      notify(describeOutcome(unit, finished));
+
+      // The request to sign comes as an action of its own, which the worker queues once the approval
+      // is done
+      if (finished.status === "done" && finished.then_collect) {
+        let first = finished;
+        const giveUpAt = Date.now() + FOLLOW_UP_LIMIT_MS;
+
+        while (!first.followed_by && Date.now() < giveUpAt) {
+          mark("Na fila · lendo de novo…");
+          await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+          const polled = await fetch(`/api/v1/contract-actions/${first.id}`);
+          first = await polled.json();
+
+          if (!polled.ok) {
+            throw first;
+          }
+        }
+
+        if (!first.followed_by) {
+          throw {
+            message:
+              "aprovado com pendência, mas o pedido de assinatura não entrou na fila.",
+            action: "Abra o menu e escolha Enviar para assinatura.",
+          };
+        }
+
+        const next = await fetch(
+          `/api/v1/contract-actions/${first.followed_by}`,
+        );
+        const sent = await follow(await next.json());
+
+        if (sent) {
+          notify(describeOutcome(unit, sent, finished));
+        }
+      }
+
       await router.replace(router.asPath, undefined, { scroll: false });
-      notify(describeOutcome(unit, current));
     } catch (error) {
       notify({
         tone: "warning",
@@ -484,11 +578,13 @@ function ContractsContent({ user, list, databaseError }) {
               justRefreshed={justRefreshed}
               onRefresh={canRefresh ? refreshContract : null}
               acting={actingContracts}
-              onAction={
-                canAct
-                  ? (item, action) => setConfirming({ item, action })
-                  : null
-              }
+              menu={menu}
+              onMenu={canAct ? openMenu : null}
+              onCloseMenu={() => setMenu(null)}
+              onPick={(item, entry, data) => {
+                setMenu(null);
+                setConfirming({ item, entry, data });
+              }}
             />
           </>
         )}
@@ -496,8 +592,14 @@ function ContractsContent({ user, list, databaseError }) {
         {confirming && (
           <ConfirmAction
             item={confirming.item}
-            action={confirming.action}
-            onConfirm={() => runAction(confirming.item, confirming.action)}
+            entry={confirming.entry}
+            data={confirming.data}
+            onConfirm={(options) =>
+              runAction(confirming.item, confirming.entry, {
+                ...options,
+                statusSeen: confirming.data.status,
+              })
+            }
             onCancel={() => setConfirming(null)}
           />
         )}
@@ -749,7 +851,10 @@ function ContractTable({
   justRefreshed,
   onRefresh,
   acting,
-  onAction,
+  menu,
+  onMenu,
+  onCloseMenu,
+  onPick,
 }) {
   const searching = contractSearch.isActive(search);
   const contracts = contractSearch.filter(list.contracts, search);
@@ -761,10 +866,13 @@ function ContractTable({
     ? signatureStatus.findFilter(list.signature)
     : null;
   const title = filter && filter.id !== "all" ? filter.label : status.label;
-  const showActions =
-    onAction !== null &&
-    contractActionRules.actions.some((action) =>
-      action.statuses.includes(status.id),
+  // The menu of the changes in the source system, next to "Atualizar"
+  const showMenu =
+    onMenu !== null &&
+    contractActionRules.actions.some(
+      (action) =>
+        action.statuses.includes(status.id) ||
+        action.elsewhere?.statuses.includes(status.id),
     );
 
   return (
@@ -821,10 +929,11 @@ function ContractTable({
                   </th>
                 )}
                 {showSignature && <th scope="col">Assinatura</th>}
-                {showActions && <th scope="col">No sistema de origem</th>}
-                {onRefresh && (
+                {(onRefresh || showMenu) && (
                   <th scope="col">
-                    <span className={styles.visuallyHidden}>Atualizar</span>
+                    <span className={styles.visuallyHidden}>
+                      {showMenu ? "Ações" : "Atualizar"}
+                    </span>
                   </th>
                 )}
               </tr>
@@ -849,41 +958,39 @@ function ContractTable({
                       <SignatureCell signature={item.signature} />
                     </td>
                   )}
-                  {showActions && (
-                    <td className={styles.actionCell}>
-                      {acting.has(item.source_code) ? (
-                        <span className={styles.acting} role="status">
-                          {acting.get(item.source_code)}
-                        </span>
-                      ) : (
-                        contractActionRules
-                          .available({
-                            status: status.id,
-                            signature: item.signature,
-                          })
-                          .map((action) => (
-                            <button
-                              key={action.id}
-                              type="button"
-                              className={styles.actionButton}
-                              onClick={() => onAction(item, action)}
-                              aria-label={`${action.label}: ${describeUnit(item)}`}
-                            >
-                              {action.label}
-                            </button>
-                          ))
-                      )}
-                    </td>
-                  )}
-                  {onRefresh && (
+                  {(onRefresh || showMenu) && (
                     <td className={styles.refreshCell}>
-                      <RefreshButton
-                        item={item}
-                        busy={refreshing.has(item.source_code)}
-                        animate={justRefreshed.has(item.source_code)}
-                        readingAt={list.latestReading.finished_at}
-                        onRefresh={onRefresh}
-                      />
+                      <div className={styles.rowActions}>
+                        {showMenu &&
+                          (acting.has(item.source_code) ? (
+                            <span className={styles.acting} role="status">
+                              {acting.get(item.source_code)}
+                            </span>
+                          ) : (
+                            <MenuButton
+                              item={item}
+                              open={menu?.code === item.source_code}
+                              onMenu={onMenu}
+                            />
+                          ))}
+                        {onRefresh && (
+                          <RefreshButton
+                            item={item}
+                            busy={refreshing.has(item.source_code)}
+                            animate={justRefreshed.has(item.source_code)}
+                            readingAt={list.latestReading.finished_at}
+                            onRefresh={onRefresh}
+                          />
+                        )}
+                        {showMenu && menu?.code === item.source_code && (
+                          <ActionsMenu
+                            item={item}
+                            menu={menu}
+                            onPick={onPick}
+                            onClose={onCloseMenu}
+                          />
+                        )}
+                      </div>
                     </td>
                   )}
                 </tr>
@@ -967,10 +1074,210 @@ function RefreshButton({ item, busy, animate, readingAt, onRefresh }) {
   );
 }
 
-// Asked before anything changes in the source system: what happens, to which contract
-function ConfirmAction({ item, action, onConfirm, onCancel }) {
+// The three dots next to "Atualizar": the contract's menu
+function MenuButton({ item, open, onMenu }) {
+  const unit = describeUnit(item);
+
+  return (
+    <button
+      type="button"
+      className={styles.refreshButton}
+      onClick={() => onMenu(item)}
+      aria-haspopup="menu"
+      aria-expanded={open}
+      aria-label={`Ações: ${unit}`}
+      title="Aprovar, mandar para assinatura e outras ações no sistema de origem"
+    >
+      <svg
+        className={styles.refreshIcon}
+        viewBox="0 0 20 20"
+        aria-hidden="true"
+        focusable="false"
+      >
+        <circle cx="4.5" cy="10" r="1.6" fill="currentColor" />
+        <circle cx="10" cy="10" r="1.6" fill="currentColor" />
+        <circle cx="15.5" cy="10" r="1.6" fill="currentColor" />
+      </svg>
+    </button>
+  );
+}
+
+// What can be done to the contract in the source system, each with what it does or why not. It shows
+// what the last reading saw while the contract is read again, and then what was just read. It is fixed
+// on the screen next to the row's buttons, so the table's scroll never cuts it, and opens above them
+// when there is no room below.
+function ActionsMenu({ item, menu, onPick, onClose }) {
+  const element = useRef(null);
+  const [position, setPosition] = useState(null);
+  const unit = describeUnit(item);
+  const { data } = menu;
+  const entries = data
+    ? contractActionRules.menu({
+        status: data.status,
+        signatureState: data.signature.state,
+        pendencyLine: pendencyLine(data.pendency),
+        city: item.city,
+      })
+    : [];
+  const busy = data?.active_action ?? null;
+
+  useEffect(() => {
+    const onKey = (event) => {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    };
+    // A click anywhere but on the row's buttons closes it
+    const onPointer = (event) => {
+      if (!element.current?.parentElement.contains(event.target)) {
+        onClose();
+      }
+    };
+
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onPointer);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onPointer);
+    };
+  }, [onClose]);
+
+  // Next to the row's buttons, wherever they are now: again when the menu's content changes, when the
+  // page scrolls and when the window changes size
+  useLayoutEffect(() => {
+    const place = () => {
+      const menuElement = element.current;
+
+      if (!menuElement) {
+        return;
+      }
+
+      const anchor = menuElement.parentElement.getBoundingClientRect();
+      const { clientWidth, clientHeight } = document.documentElement;
+      const below = clientHeight - anchor.bottom;
+      const up =
+        below < menuElement.offsetHeight + MENU_GAP_PX && anchor.top > below;
+      const next = {
+        right: Math.round(clientWidth - anchor.right),
+        ...(up
+          ? { bottom: Math.round(clientHeight - anchor.top + MENU_GAP_PX) }
+          : { top: Math.round(anchor.bottom + MENU_GAP_PX) }),
+      };
+
+      setPosition((previous) =>
+        previous &&
+        previous.right === next.right &&
+        previous.top === next.top &&
+        previous.bottom === next.bottom
+          ? previous
+          : next,
+      );
+    };
+
+    place();
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("resize", place);
+    return () => {
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", place);
+    };
+  }, [menu.data, menu.reading, menu.error]);
+
+  return (
+    <div
+      ref={element}
+      role="menu"
+      aria-label={`Ações de ${unit}`}
+      className={styles.menu}
+      style={position ?? { visibility: "hidden" }}
+    >
+      <p className={styles.menuState} role="status">
+        {menu.error
+          ? `${menu.error.message} ${menu.error.action ?? ""}`.trim()
+          : menu.reading
+            ? "Lendo o contrato de novo…"
+            : data?.refreshed_at
+              ? `Lido em ${formatMoment(data.refreshed_at)}`
+              : "Como a última leitura viu"}
+      </p>
+      {busy && (
+        <p className={styles.menuState}>
+          {`${contractActionRules.find(busy.action).label} em andamento: espere terminar.`}
+        </p>
+      )}
+      {entries.map((entry) => (
+        <button
+          key={entry.id}
+          type="button"
+          role="menuitem"
+          className={styles.menuItem}
+          disabled={!entry.allowed || busy !== null}
+          onClick={() => onPick(item, entry, data)}
+          aria-label={entry.label}
+          aria-describedby={`menu-${item.source_code}-${entry.id}`}
+        >
+          {entry.label}
+          <span
+            id={`menu-${item.source_code}-${entry.id}`}
+            className={
+              entry.id === "approve_with_pending"
+                ? `${styles.menuNote} ${styles.menuNoteOneLine}`
+                : styles.menuNote
+            }
+            title={entry.note}
+          >
+            {entry.note}
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const CONFIRM_TEXTS = {
+  assign: {
+    title: (unit) => `Direcionar ${unit}?`,
+    text: ({ city }) =>
+      `O contrato vai para o atendimento do assistente escolhido, no sistema de origem, em nome do usuário do Terene. A lista é a do grupo de conferência${city ? ` de ${city}` : " da cidade"}.`,
+    button: "Direcionar",
+  },
+  approve: {
+    title: (unit) => `Aprovar ${unit}?`,
+    text: () =>
+      "O contrato é aprovado no sistema de origem, em nome do usuário do Terene. Antes, o Terene lê o contrato de novo e confere a assinatura do corretor e do comprador.",
+    button: "Aprovar",
+  },
+  approve_with_pending: {
+    title: (unit) => `Aprovar com pendência ${unit}?`,
+    text: () =>
+      "O contrato passa a Aprovado com pendência no sistema de origem, em nome do usuário do Terene. Antes, o Terene lê o contrato de novo e confere que o status não mudou.",
+    button: "Aprovar com pendência",
+  },
+  collect_signature: {
+    title: (unit) => `Mandar ${unit} para assinatura?`,
+    text: () =>
+      "O contrato vai para assinatura no sistema de origem, em nome do usuário do Terene, para todos os signatários que o sistema marca, na ordem dele. Os links vão por e-mail para quem assina.",
+    button: "Enviar para assinatura",
+  },
+  cancel_signature: {
+    title: (unit) => `Cancelar a assinatura de ${unit}?`,
+    text: ({ request }) =>
+      `Como está hoje: ${request}. O pedido é cancelado no sistema de origem, em nome do usuário do Terene, e os links mandados por e-mail deixam de valer. Antes, o Terene lê o pedido de novo e confere que ele continua como está.`,
+    button: "Cancelar assinatura",
+    back: "Voltar",
+  },
+};
+
+// Asked before anything changes in the source system: what happens, to which contract. "Direcionar
+// atendimento" picks the attendant here; "Aprovar com pendência" may send it to be signed after.
+function ConfirmAction({ item, entry, data, onConfirm, onCancel }) {
   const dialog = useRef(null);
   const unit = describeUnit(item);
+  const texts = CONFIRM_TEXTS[entry.id];
+  const people = data.attendants?.people ?? [];
+  const [assignee, setAssignee] = useState(() => people[0]?.code ?? null);
+  const [thenCollect, setThenCollect] = useState(false);
+  const missingList = entry.id === "assign" && people.length === 0;
 
   useEffect(() => {
     dialog.current?.showModal();
@@ -984,57 +1291,92 @@ function ConfirmAction({ item, action, onConfirm, onCancel }) {
       onCancel={onCancel}
     >
       <h2 id="confirm-title" className={styles.confirmTitle}>
-        {action.id === "approve"
-          ? `Aprovar ${unit}?`
-          : `Mandar ${unit} para assinatura?`}
+        {texts.title(unit)}
       </h2>
       <p>
         {item.development} · corretor {item.broker ?? "–"} · código{" "}
         {item.source_code}
       </p>
       <p>
-        {action.id === "approve"
-          ? `O contrato é aprovado no sistema de origem, em nome do usuário do Terene. Antes, o Terene lê o contrato de novo e confere a assinatura do corretor e do comprador; faltando alguma, espera até ${contractActionRules.SIGNATURE_WAIT_MINUTES} minutos. Sem as duas, o contrato fica como está.`
-          : "O contrato vai para assinatura no sistema de origem, em nome do usuário do Terene, com os signatários que o sistema marca. Os links vão por e-mail para quem assina."}
+        {texts.text({
+          city: item.city,
+          request: contractActionRules.describeRequest(data.signature.state),
+        })}
       </p>
+      {entry.id === "assign" &&
+        (missingList ? (
+          <p className={styles.muted}>
+            A lista de quem pode receber o contrato ainda não foi lida. Feche e
+            abra o menu de novo.
+          </p>
+        ) : (
+          <label className={styles.confirmField}>
+            Para quem
+            <select
+              value={assignee ?? ""}
+              onChange={(event) => setAssignee(Number(event.target.value))}
+            >
+              {people.map((person) => (
+                <option key={person.code} value={person.code}>
+                  {person.online ? `${person.name} · online` : person.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
+      {entry.id === "approve_with_pending" && (
+        <label className={styles.confirmCheck}>
+          <input
+            type="checkbox"
+            checked={thenCollect}
+            onChange={(event) => setThenCollect(event.target.checked)}
+          />
+          Depois, mandar para assinatura
+        </label>
+      )}
       <div className={styles.confirmActions}>
         <button
           type="button"
           className={layout.secondaryButton}
           onClick={onCancel}
         >
-          Cancelar
+          {texts.back ?? "Cancelar"}
         </button>
-        <button type="button" className={layout.button} onClick={onConfirm}>
-          {action.label}
+        <button
+          type="button"
+          className={layout.button}
+          disabled={missingList}
+          onClick={() => onConfirm({ assignee, thenCollect })}
+        >
+          {texts.button}
         </button>
       </div>
     </dialog>
   );
 }
 
-// The notice after an action, by how it ended
-function describeOutcome(unit, action) {
+// The notice after an action, by how it ended. "before": the approval a request to sign came after.
+function describeOutcome(unit, action, before = null) {
   if (action.status === "done") {
-    return {
-      approved: {
-        tone: "success",
-        text: `${unit} foi aprovado no sistema de origem.`,
-      },
-      sent: {
-        tone: "success",
-        text: `${unit} foi mandado para assinatura.`,
-      },
-      kept: {
-        tone: "warning",
-        text: `${unit} não foi aprovado: o corretor e o comprador não assinaram em ${contractActionRules.SIGNATURE_WAIT_MINUTES} minutos. O contrato ficou como estava.`,
-      },
+    const text = {
+      approved: `${unit} foi aprovado no sistema de origem.`,
+      approved_with_pending: action.then_collect
+        ? `${unit} foi aprovado com pendência. Agora, o pedido de assinatura.`
+        : `${unit} foi aprovado com pendência no sistema de origem.`,
+      sent: before
+        ? `${unit} foi aprovado com pendência e mandado para assinatura.`
+        : `${unit} foi mandado para assinatura.`,
+      assigned: `${unit} foi direcionado a ${action.assignee_name}.`,
+      cancelled: `O pedido de assinatura de ${unit} foi cancelado.`,
+      kept: `${unit} não foi aprovado: o corretor e o comprador não assinaram a tempo. O contrato ficou como estava.`,
     }[action.result];
+
+    return { tone: action.result === "kept" ? "warning" : "success", text };
   }
 
   return {
     tone: "warning",
-    text: `${unit}: ${action.error?.message ?? "a ação não terminou."} ${action.error?.action ?? ""}`.trim(),
+    text: `${unit}: ${before ? "aprovado com pendência, mas o pedido de assinatura não foi. " : ""}${action.error?.message ?? "a ação não terminou."} ${action.error?.action ?? ""}`.trim(),
   };
 }
 

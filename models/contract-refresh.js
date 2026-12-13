@@ -8,12 +8,15 @@ import {
 } from "#infra/errors.js";
 import queue from "#infra/queue.js";
 import source from "#infra/source.js";
+import attendants from "#models/attendants.js";
 import authorization from "#models/authorization.js";
 import pendency from "#models/pendency.js";
 import signature from "#models/signature.js";
 
-// One contract read again on its own, by the button on its row, in a few seconds: its line in the
-// contract list, searched by its code; then its chat and its signature, when its status has them. The
+// One contract read again on its own, by the button on its row or its menu, in a few seconds: its line in
+// the contract list, searched by its code; then its chat and its signature, when its status has them
+// (with onTheirWay, as the worker asks for a click, the ones of a contract on its way too). For a
+// contract awaiting review, with "Direcionar atendimento" in the profile, also who may receive it. The
 // rest of the list stays as the latest reading saw it.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -198,6 +201,11 @@ async function run(refreshId, { connection: given, onTheirWay = false } = {}) {
       withChat(stored.status) ? readChat(stored) : null,
       withSignature(stored.status)
         ? signature.checkContract(connection, stored)
+        : null,
+      onTheirWay && stored.status === "awaiting" && connection.writes?.assign
+        ? connection
+            .readAttendants(stored.source_code)
+            .then((people) => attendants.save(stored.city_code, people))
         : null,
     ]);
 

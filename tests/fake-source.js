@@ -90,6 +90,23 @@ function signersOf({ broker, buyer }) {
   );
 }
 
+// Someone who may receive a contract to review, as the list brings them
+function attendant(userId, name, { online = false, isAttendant = true } = {}) {
+  return {
+    userId,
+    user: {
+      name,
+      email: `${name.split(" ")[0].toLowerCase()}@example.com`,
+      photo: "data:image/png;base64,AAAA",
+    },
+    isOnline: online,
+    lastSeenAt: "2026-12-13T10:00:00",
+    isAttendant,
+    isAdmin: false,
+    isBroker: !isAttendant,
+  };
+}
+
 // Codes of tests/fake-source.profile.json for the chat
 const CHAT = { text: 10, request: 11, requestStatus: 12 };
 const AUTHOR = { reviewer: 20, admin: 21, broker: 22 };
@@ -345,6 +362,19 @@ async function start() {
       startAnswerAsJson: false,
       // The reads made to send a contract to be signed
       signingReads: [],
+      // Who may receive a contract awaiting review, with the personal data around it like the real one
+      attendants: [
+        attendant(501, "Paula Conferente", { online: true }),
+        attendant(502, "Rafael Conferente"),
+        attendant(503, "Corretor Qualquer", { isAttendant: false }),
+      ],
+      // The contract codes whose list of attendants was read
+      attendantReads: [],
+      // The answer of the other writes that answer JSON: null takes them, { message } refuses
+      approveWithPendingAnswer: null,
+      assignAnswer: null,
+      // The answer of a cancellation, when it is not an empty 200
+      cancelAnswer: null,
     });
   }
 
@@ -408,6 +438,22 @@ async function start() {
 
     if (request.method === "POST" && request.url === "/approve") {
       return approve(request, body, response);
+    }
+
+    if (request.method === "POST" && request.url === "/approve-with-pending") {
+      return approveWithPending(request, body, response);
+    }
+
+    if (request.method === "POST" && request.url === "/attendants") {
+      return listAttendants(request, body, response);
+    }
+
+    if (request.method === "POST" && request.url === "/assign") {
+      return assign(request, body, response);
+    }
+
+    if (request.method === "POST" && request.url === "/cancel-signing") {
+      return cancelSigning(request, body, response);
     }
 
     if (request.method === "GET" && request.url.startsWith("/sales/")) {
@@ -844,6 +890,119 @@ async function start() {
     );
   }
 
+  // A JSON write: { ok, message, data: { failures } }, refused with the answer given
+  function jsonAnswer(request, response, refused) {
+    if (state.dropWriteAnswer) {
+      request.socket.destroy();
+      return;
+    }
+
+    return send(
+      response,
+      200,
+      "application/json",
+      JSON.stringify(
+        refused
+          ? {
+              ok: false,
+              message: refused.message,
+              data: { failures: refused.failures ?? [] },
+            }
+          : { ok: true, message: null, data: { failures: [] } },
+      ),
+    );
+  }
+
+  function approveWithPending(request, body, response) {
+    if (!hasSession(request)) {
+      return redirectToSignIn(response);
+    }
+
+    const { code } = JSON.parse(body);
+    state.writes.push({ kind: "approve-with-pending", code });
+
+    if (!state.approveWithPendingAnswer) {
+      const contract = state.contracts.find((item) => item.id === code);
+
+      if (contract) {
+        contract.review = {
+          ...contract.review,
+          status: STATUS.approvedWithPending,
+        };
+      }
+    }
+
+    return jsonAnswer(request, response, state.approveWithPendingAnswer);
+  }
+
+  // Everyone who may receive the contract, the brokers included, with an e-mail and a photo around them
+  function listAttendants(request, body, response) {
+    if (!hasSession(request)) {
+      return redirectToSignIn(response);
+    }
+
+    const { sale: code } = JSON.parse(body);
+    state.attendantReads.push(code);
+
+    return send(
+      response,
+      200,
+      "application/json",
+      JSON.stringify({ ok: true, data: state.attendants }),
+    );
+  }
+
+  // The contract goes to the attendant: in review, with their name
+  function assign(request, body, response) {
+    if (!hasSession(request)) {
+      return redirectToSignIn(response);
+    }
+
+    const { sale: code, take, user } = JSON.parse(body);
+    state.writes.push({ kind: "assign", sale: code, take, user });
+
+    if (!state.assignAnswer) {
+      const contract = state.contracts.find((item) => item.id === code);
+      const chosen = state.attendants.find((item) => item.userId === user);
+
+      if (contract && chosen) {
+        contract.review = { ...contract.review, status: STATUS.inReview };
+        contract.reviewer = { name: chosen.user.name };
+      }
+    }
+
+    return jsonAnswer(request, response, state.assignAnswer);
+  }
+
+  // The request is dropped: the sale has no request left to sign
+  function cancelSigning(request, body, response) {
+    if (!hasSession(request)) {
+      return redirectToSignIn(response);
+    }
+
+    const number = Number(new URLSearchParams(body).get("request"));
+    state.writes.push({ kind: "cancel-signing", request: number });
+
+    if (state.cancelAnswer) {
+      return send(response, 200, "text/plain", state.cancelAnswer);
+    }
+
+    for (const proposal of state.proposals) {
+      for (const item of proposal.signing.requests) {
+        if (item.number === number) {
+          item.state = REQUEST.dropped;
+        }
+      }
+    }
+
+    if (state.dropWriteAnswer) {
+      request.socket.destroy();
+      return;
+    }
+
+    return send(response, 200, "text/html", "");
+  }
+
   // The sale with its documents and its signature requests, as JSON inside a JSON string like the real
   // one, and the attendant's record with its password hash around them
   function sale(request, response) {
@@ -1005,6 +1164,9 @@ async function start() {
     setSigners(code, rows) {
       state.signers.set(code, rows);
     },
+    setAttendants(rows) {
+      state.attendants = rows;
+    },
     expireSessions() {
       state.sessions.clear();
     },
@@ -1041,6 +1203,7 @@ const fakeSource = {
   sourceProposal,
   signers,
   signersOf,
+  attendant,
   start,
 };
 

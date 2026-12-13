@@ -50,7 +50,23 @@ beforeAll(async () => {
       "approved_with_pending",
       "not_sent",
     ],
+    [
+      7,
+      "Residencial Alfa",
+      "QD 01 LT 07",
+      "Ana",
+      "Bia",
+      "approved_with_pending",
+      "company_only",
+    ],
+    [8, "Residencial Alfa", "QD 01 LT 08", "Ana", null, "awaiting", null],
+    [9, "Residencial Alfa", "QD 01 LT 09", "Ana", "Bia", "pending", "signed"],
   ]);
+  // Who may receive a contract of the city, as a menu opened on one read them
+  await database.query(`
+    INSERT INTO source_attendants (city_code, code, name, online)
+    VALUES ('10', 501, 'Paula Conferente', true), ('10', 502, 'Rafael Conferente', false);
+  `);
   await seed.insertContracts(
     readingId,
     [
@@ -145,12 +161,12 @@ describe("POST /api/v1/contract-actions", () => {
     test("With an action the Terene does not know", async () => {
       const response = await post({
         source_code: 1,
-        action: "approve_with_pending",
+        action: "reject",
         status_seen: "approved",
       });
       expect(response.status).toBe(400);
       expect((await response.json()).message).toBe(
-        "Informe a ação em action: collect_signature ou approve.",
+        "Informe a ação em action: assign ou approve ou approve_with_pending ou collect_signature ou cancel_signature.",
       );
     });
 
@@ -210,10 +226,31 @@ describe("POST /api/v1/contract-actions", () => {
       );
     });
 
-    test("Approving a contract that is not approved with a pendência", async () => {
-      for (const [code, status] of [
-        [1, "approved"],
-        [4, "pending"],
+    test("Approving a contract already approved", async () => {
+      const response = await post({
+        source_code: 1,
+        action: "approve",
+        status_seen: "approved",
+      });
+      expect(response.status).toBe(400);
+      expect((await response.json()).message).toBe(
+        '"Aprovar" não vale para um contrato Aprovado.',
+      );
+    });
+
+    test("Approving a contract without the broker's and the buyer's signatures", async () => {
+      for (const [code, status, message] of [
+        [
+          3,
+          "approved_with_pending",
+          "Falta a assinatura do corretor e do comprador.",
+        ],
+        [
+          4,
+          "pending",
+          "Não enviado para assinatura: falta a do corretor e a do comprador.",
+        ],
+        [8, "awaiting", "A assinatura ainda não foi lida."],
       ]) {
         const response = await post({
           source_code: code,
@@ -221,10 +258,137 @@ describe("POST /api/v1/contract-actions", () => {
           status_seen: status,
         });
         expect(response.status).toBe(400);
-        expect((await response.json()).message).toMatch(
-          /^"Aprovar" não vale para um contrato /,
+        expect(await response.json()).toEqual(refused(message));
+      }
+    });
+
+    test("Approving with the pendência a contract already approved, or approved with one", async () => {
+      for (const [code, status, label] of [
+        [1, "approved", "Aprovado"],
+        [3, "approved_with_pending", "Aprovado com pendência"],
+      ]) {
+        const response = await post({
+          source_code: code,
+          action: "approve_with_pending",
+          status_seen: status,
+        });
+        expect(response.status).toBe(400);
+        expect((await response.json()).message).toBe(
+          `"Aprovar com pendência" não vale para um contrato ${label}.`,
         );
       }
+    });
+
+    test("Cancelling the signature of a contract never sent to be signed", async () => {
+      const response = await post({
+        source_code: 1,
+        action: "cancel_signature",
+        status_seen: "approved",
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual(
+        refused("O contrato não tem pedido de assinatura para cancelar."),
+      );
+    });
+
+    describe("Directing to an attendant", () => {
+      test("Without the attendant chosen", async () => {
+        const response = await post({
+          source_code: 8,
+          action: "assign",
+          status_seen: "awaiting",
+        });
+        expect(response.status).toBe(400);
+        expect((await response.json()).message).toBe(
+          "Informe em assignee o código do assistente escolhido.",
+        );
+      });
+
+      test("With someone out of the city's list", async () => {
+        const response = await post({
+          source_code: 8,
+          action: "assign",
+          status_seen: "awaiting",
+          assignee: 999,
+        });
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual({
+          name: "ValidationError",
+          message:
+            "O assistente escolhido não está na lista do grupo de conferência da cidade.",
+          action: "Feche o menu e abra de novo para ler a lista.",
+          status_code: 400,
+        });
+      });
+
+      test("By an account that does not see the attendants", async () => {
+        const { cookie } = await orchestrator.createAuthenticatedUser({
+          username: "semverate",
+          features: authorization.features.write,
+        });
+
+        const response = await fetch(
+          `${orchestrator.origin}/api/v1/contract-actions`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json", cookie },
+            body: JSON.stringify({
+              source_code: 8,
+              action: "assign",
+              status_seen: "awaiting",
+              assignee: 501,
+            }),
+          },
+        );
+        expect(response.status).toBe(403);
+        expect((await response.json()).message).toBe(
+          "Sua conta não vê os atendentes, então não pode direcionar um atendimento.",
+        );
+      });
+
+      test("A contract that is not awaiting review", async () => {
+        const response = await post({
+          source_code: 4,
+          action: "assign",
+          status_seen: "pending",
+          assignee: 501,
+        });
+        expect(response.status).toBe(400);
+        expect((await response.json()).message).toBe(
+          '"Direcionar atendimento" não vale para um contrato Com pendência.',
+        );
+      });
+
+      test("Puts it in the queue with the attendant's name", async () => {
+        const response = await post({
+          source_code: 8,
+          action: "assign",
+          status_seen: "awaiting",
+          assignee: 502,
+        });
+        expect(response.status).toBe(201);
+        expect(await response.json()).toMatchObject({
+          action: "assign",
+          status: "queued",
+          assignee_name: "Rafael Conferente",
+        });
+      });
+    });
+
+    test("Approving with the pendência, then sending to be signed", async () => {
+      const response = await post({
+        source_code: 9,
+        action: "approve_with_pending",
+        status_seen: "pending",
+        then_collect: true,
+      });
+      expect(response.status).toBe(201);
+      expect(await response.json()).toMatchObject({
+        action: "approve_with_pending",
+        status: "queued",
+        then_collect: true,
+        follows_id: null,
+      });
     });
 
     test("Sending to be signed a contract with a request already", async () => {
@@ -247,13 +411,13 @@ describe("POST /api/v1/contract-actions", () => {
       });
       expect(response.status).toBe(400);
       expect((await response.json()).message).toBe(
-        '"Coletar assinatura" não vale para um contrato Com pendência.',
+        '"Enviar para assinatura" não vale para um contrato Com pendência.',
       );
     });
 
     test("Puts the action in the queue, once however many clicks", async () => {
       const response = await post({
-        source_code: 3,
+        source_code: 7,
         action: "approve",
         status_seen: "approved_with_pending",
       });
@@ -262,7 +426,7 @@ describe("POST /api/v1/contract-actions", () => {
       const body = await response.json();
       expect(body).toEqual({
         id: body.id,
-        source_code: 3,
+        source_code: 7,
         action: "approve",
         status: "queued",
         result: null,
@@ -271,6 +435,10 @@ describe("POST /api/v1/contract-actions", () => {
         status_after: null,
         signature_before: null,
         signature_after: null,
+        assignee_name: null,
+        then_collect: false,
+        follows_id: null,
+        followed_by: null,
         error: null,
         created_at: expect.stringMatching(ISO),
         started_at: null,
@@ -278,7 +446,7 @@ describe("POST /api/v1/contract-actions", () => {
       });
 
       const again = await post({
-        source_code: 3,
+        source_code: 7,
         action: "approve",
         status_seen: "approved_with_pending",
       });
@@ -295,14 +463,14 @@ describe("POST /api/v1/contract-actions", () => {
     test("Refuses another action while one is on its way", async () => {
       const first = await post({
         source_code: 5,
-        action: "approve",
+        action: "collect_signature",
         status_seen: "approved_with_pending",
       });
       expect(first.status).toBe(201);
 
       const second = await post({
         source_code: 5,
-        action: "collect_signature",
+        action: "approve_with_pending",
         status_seen: "approved_with_pending",
       });
       expect(second.status).toBe(400);

@@ -99,6 +99,25 @@ export default function PendencyCell({ pendency, expanded = false }) {
   );
 }
 
+// What the chat says is open, in one line: the first line of the summary and how many more. Null when
+// the chat was never read.
+export function pendencyLine(pendency) {
+  if (!pendency || pendency.items === null) {
+    return null;
+  }
+
+  const { lines } = summarize(pendency.items);
+
+  if (lines.length === 0) {
+    return pendency.automatic?.clear
+      ? "A conferência automática disse que não falta nada"
+      : "Nada em aberto no chat";
+  }
+
+  const first = [lines[0].label, lines[0].text].filter(Boolean).join(" ");
+  return lines.length > 1 ? `${first} · +${lines.length - 1}` : first;
+}
+
 function Details({ details }) {
   return (
     <ul className={styles.pendencyDetails}>

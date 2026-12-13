@@ -52,7 +52,7 @@ npm run users:grant -- <usuario> --revoke                      # tira as de admi
 | `update:user:permissions`            | Mudar as cidades, o "Pode buscar" e o "Vê atendentes" de uma conta (`PATCH /api/v1/users/<usuario>/permissions`) |
 | `read:audit`, `create:audit_run`     | Abrir a página do bot de conferência e pedir uma rodada da auditoria                                             |
 
-Mudar contratos no sistema de origem (`create:contract_action`, veja "Aprovar e mandar para assinatura") não vem com as de administrador: é dado a uma conta de cada vez, pelo nome, com `npm run users:grant -- <usuario> --feature create:contract_action`, e tirado com o mesmo comando e `--revoke`.
+Mudar contratos no sistema de origem (`create:contract_action`, veja "Ações no contrato") não vem com as de administrador: é dado a uma conta de cada vez, pelo nome, com `npm run users:grant -- <usuario> --feature create:contract_action`, e tirado com o mesmo comando e `--revoke`.
 
 As permissões de cada tipo de conta ficam em `models/authorization.js`.
 
@@ -111,25 +111,28 @@ Durante o lançamento de uma cidade a equipe aprova centenas de contratos por di
 
 ### Atualizar um contrato
 
-Cada linha de `/contratos` tem o botão "Atualizar", que lê de novo só aquele contrato em poucos segundos: busca o contrato pelo código na lista do sistema de origem e, conforme o status, lê o chat e o pedido de assinatura. Os outros contratos ficam como a última leitura viu. Se o status mudou, a tela avisa ("passou de Com pendência para Aprovado") e a mudança entra no histórico. A busca usa o campo `{search}` do corpo de `contractList` e de `signatureList` no perfil.
+Cada linha de `/contratos` tem o botão "Atualizar", que lê de novo só aquele contrato em poucos segundos: busca o contrato pelo código na lista do sistema de origem e lê o chat e o pedido de assinatura dele, em qualquer status em andamento ou aprovado (a leitura geral lê o chat só dos com pendência). Os outros contratos ficam como a última leitura viu. Se o status mudou, a tela avisa ("passou de Com pendência para Aprovado") e a mudança entra no histórico. A busca usa o campo `{search}` do corpo de `contractList` e de `signatureList` no perfil.
 
-### Aprovar e mandar para assinatura
+### Ações no contrato
 
 É a única parte do Terene que muda o sistema de origem, e fica **desligada**. Para ligar, são precisas as três coisas:
 
 1. `SOURCE_WRITES=on` no ambiente do worker. Sem isso, a ação termina recusada antes de o worker entrar no sistema de origem.
-2. A seção `writes` no perfil, com as chamadas de cada ação (o formato está em `tests/fake-source.profile.json`). Essas chamadas têm uma lista de caminhos só delas, que as leituras não usam.
-3. A permissão `create:contract_action` na conta de quem clica (veja "Contas e permissões").
+2. A seção `writes` no perfil, com as chamadas de cada ação (o formato está em `tests/fake-source.profile.json`). Essas chamadas têm uma lista de caminhos só delas, que as leituras não usam. Uma ação sem a sua chamada no perfil termina recusada.
+3. A permissão `create:contract_action` na conta de quem clica (veja "Contas e permissões"). Para direcionar um atendimento, a conta precisa também ver os atendentes ("Vê atendentes"). Com "pode buscar", abrir o menu lê o contrato de novo.
 
-Com as três, quem tem a permissão vê na lista de contratos a coluna "No sistema de origem":
+Quem tem a permissão vê, ao lado do "Atualizar" de cada contrato em andamento ou aprovado, o botão de três pontinhos. Ele abre o menu do contrato. O menu mostra na hora o que a última leitura viu e lê o contrato de novo, como o "Atualizar": o status, o chat, o pedido de assinatura e, num Aguardando conferência, quem pode receber o contrato. Cada ação aparece com uma linha que diz o que ela faz ou por que não vale agora:
 
-- **Coletar assinatura**, nos aprovados e nos aprovados com pendência que nunca foram para assinatura. O worker procura o único documento da venda que aceita assinatura digital, os signatários que o próprio sistema marca, confere que todos têm e-mail e manda o pedido.
-- **Aprovar**, nos aprovados com pendência. O worker confere a assinatura do corretor e do comprador. Faltando alguma, espera até 10 minutos, lendo o pedido de assinatura a cada minuto. Com as duas, aprova. Sem elas, o contrato fica como estava, e nada é escrito.
+- **Direcionar atendimento**, nos Aguardando conferência: o contrato vai para o assistente escolhido, da lista do grupo de conferência da cidade (os outros perfis da lista, como corretores, ficam de fora; da lista só o código, o nome e se a pessoa está online, na tabela `source_attendants`).
+- **Aprovar**, nos em andamento e nos aprovados com pendência, só depois da assinatura do corretor e do comprador. Sem elas, o item fica apagado com o que falta.
+- **Aprovar com pendência**, nos em andamento, com o que o chat diz que está em aberto numa linha. Na confirmação, "Depois, mandar para assinatura" põe na fila, quando a aprovação termina, o pedido de assinatura como uma ação à parte.
+- **Enviar para assinatura**, nos aprovados e nos aprovados com pendência que nunca foram para assinatura. O worker procura o único documento da venda que aceita assinatura digital e os signatários que o próprio sistema marca, todos eles, confere que todos têm e-mail e manda o pedido com as ordens deles em ordem crescente (corretor, comprador, testemunha, vendedora, anexo).
+- **Cancelar assinatura**, em qualquer contrato com pedido de assinatura, assinado ou não. A confirmação diz como o pedido está.
 
 Cada clique abre uma confirmação. Confirmada, a ação (`contract_actions`) vai para a fila `contract-actions`, uma de cada vez. O worker:
 
 1. lê o contrato de novo, como o "Atualizar";
-2. recusa se o status mudou desde que a tela foi aberta ou se a ação não vale mais;
+2. recusa se o status mudou desde que a tela foi aberta, se a ação não vale mais, se o assistente escolhido saiu da lista ou se o pedido de assinatura mudou;
 3. escreve **uma vez**, nunca repetida, nem depois de um erro de rede: a ação guarda a hora da escrita antes de mandá-la;
 4. lê o contrato outra vez, para dizer se a mudança aparece.
 

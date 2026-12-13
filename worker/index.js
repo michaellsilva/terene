@@ -68,7 +68,8 @@ await boss.work(
   queue.names.contractRefreshes,
   { pollingIntervalSeconds },
   async ([job]) => {
-    await contractRefresh.run(job.data.refreshId);
+    // A click reads the chat and the signature whatever the contract's status: the menu shows them
+    await contractRefresh.run(job.data.refreshId, { onTheirWay: true });
   },
 );
 
