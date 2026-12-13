@@ -22,7 +22,7 @@ const RECENT_LIMIT = 20;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const PUBLIC_COLUMNS = `
-  id, status, cities, passes, contract_count, totals, unknown_statuses, error,
+  id, status, only_cities, cities, passes, contract_count, totals, unknown_statuses, error,
   created_at, started_at, finished_at,
   chat_total, chat_read, chat_failed, chat_finished_at, chat_error
 `;
@@ -82,11 +82,14 @@ const SAVE_CONTRACTS = `
   WHERE previous.status IS DISTINCT FROM saved.status;
 `;
 
-// Creates a reading and hands it to the worker. The nightly one asks for a signature sweep when done.
-async function request({ sweepAfter = false } = {}) {
-  const result = await database.query(
-    `INSERT INTO readings DEFAULT VALUES RETURNING ${PUBLIC_COLUMNS};`,
-  );
+// Creates a reading and hands it to the worker. The nightly one and the launch round's ask for a
+// signature sweep when done (sweepAfter). The launch round's reads only some cities (onlyCities): the
+// other cities keep the contracts of the reading before.
+async function request({ sweepAfter = false, onlyCities = null } = {}) {
+  const result = await database.query({
+    text: `INSERT INTO readings (only_cities) VALUES ($1) RETURNING ${PUBLIC_COLUMNS};`,
+    values: [onlyCities],
+  });
   const [reading] = result.rows;
 
   try {
@@ -175,10 +178,8 @@ async function findKnownCities() {
 // and it goes on to read the chat of the contracts with a pendência; the signal stops that between two
 // chats when the worker shuts down.
 async function collect(readingId, { signal, sweepAfter = false } = {}) {
-  // The nightly reading (sweepAfter) reads the chat and the signatures of every contract on its way
-  // too, for the review bot's opinion
   const started = await database.query({
-    text: "UPDATE readings SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING id;",
+    text: "UPDATE readings SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING id, only_cities;",
     values: [readingId],
   });
 
@@ -186,16 +187,27 @@ async function collect(readingId, { signal, sweepAfter = false } = {}) {
     return;
   }
 
-  const connection = await readAndSave(readingId, { nightly: sweepAfter });
-  const onTheirWay = readsOnTheirWay(connection, sweepAfter);
+  // The nightly reading (sweepAfter, every city) reads the chat and the signatures of every contract on
+  // its way too, for the review bot's opinion. The launch round's reads what a reading asked for on the
+  // screen does, of its cities only.
+  const onlyCities = started.rows[0].only_cities;
+  const nightly = sweepAfter && onlyCities === null;
+  const connection = await readAndSave(readingId, { nightly, onlyCities });
+  const onTheirWay = readsOnTheirWay(connection, nightly);
 
   if (connection?.readsChat) {
-    await pendency.readChats(readingId, connection, { signal, onTheirWay });
+    await pendency.readChats(readingId, connection, {
+      signal,
+      onTheirWay,
+      cityCodes: onlyCities,
+    });
   }
 
   if (connection && sweepAfter && !signal?.aborted) {
     try {
-      await signature.request({ auditAfter: true, onTheirWay });
+      await signature.request(
+        onlyCities === null ? { auditAfter: true, onTheirWay } : { onlyCities },
+      );
     } catch (error) {
       console.error(
         `[worker] reading ${readingId}: the signature sweep after it was not queued: ${error.message}`,
@@ -213,11 +225,26 @@ function readsOnTheirWay(connection, nightly) {
 // The connection, to read the chats with, once the contracts are saved; null when the reading failed.
 // The cities are read one after the other, and the reading keeps where each one stands for the page:
 // its name once the list shows it, its passes, and "reading", "done" or "mismatched". It keeps each
-// city's launch date too (SOURCE_LAUNCH_DATES), where the reports start.
-async function readAndSave(readingId, { nightly = false } = {}) {
+// city's launch date too (SOURCE_LAUNCH_DATES), where the reports start. With onlyCities, only those
+// are read.
+async function readAndSave(
+  readingId,
+  { nightly = false, onlyCities = null } = {},
+) {
   try {
     const connection = await source.connect();
-    const cities = connection.cities.map((city) => ({
+    const toRead = onlyCities
+      ? connection.cities.filter((city) => onlyCities.includes(city.code))
+      : connection.cities;
+
+    if (toRead.length === 0) {
+      throw new SourceError({
+        message: `Nenhuma das cidades pedidas (${onlyCities.join(", ")}) está em SOURCE_CITIES.`,
+        action: "Confira SOURCE_CITIES e SOURCE_LAUNCH_DATES no worker.",
+      });
+    }
+
+    const cities = toRead.map((city) => ({
       code: city.code,
       developments: city.developments,
       launch_date: city.launchDate,
@@ -229,7 +256,7 @@ async function readAndSave(readingId, { nightly = false } = {}) {
     const progress = { cities, passes: 0 };
     const contracts = [];
 
-    for (const [index, city] of connection.cities.entries()) {
+    for (const [index, city] of toRead.entries()) {
       cities[index].status = "reading";
       await saveProgress(readingId, progress);
 
@@ -266,6 +293,7 @@ async function readAndSave(readingId, { nightly = false } = {}) {
     await saveProgress(readingId, progress);
     await save(readingId, connection, contracts, cities, {
       onTheirWay: readsOnTheirWay(connection, nightly),
+      partial: onlyCities !== null,
     });
     return connection;
   } catch (error) {
@@ -364,10 +392,8 @@ async function save(
   connection,
   contracts,
   cities,
-  { onTheirWay = false } = {},
+  { onTheirWay = false, partial = false } = {},
 ) {
-  const totals = countByDevelopmentAndStatus(contracts);
-  const unknownStatuses = unknownStatusesOf(contracts);
   const chatStatuses = pendency.statusesOf({ onTheirWay });
   const chatTotalOf = (some) =>
     connection.readsChat
@@ -384,12 +410,6 @@ async function save(
       unknown_statuses: unknownStatusesOf(own),
     };
   });
-
-  if (unknownStatuses.length > 0) {
-    console.warn(
-      `[worker] reading ${readingId}: status codes the profile does not know: ${unknownStatuses.join(", ")}`,
-    );
-  }
 
   const rows = contracts.map((contract) => ({
     source_code: contract.code,
@@ -414,6 +434,27 @@ async function save(
       text: SAVE_CONTRACTS,
       values: [JSON.stringify(rows), readingId, connection.timeZone],
     });
+
+    // A partial reading takes in the contracts of the other cities as the reading before left them,
+    // and each of those cities keeps the time it was read
+    const carried = partial
+      ? await carryOtherCities(
+          client,
+          readingId,
+          connection,
+          citiesWithCounters,
+        )
+      : { cities: [], contracts: [] };
+    const everyContract = [...contracts, ...carried.contracts];
+    const totals = countByDevelopmentAndStatus(everyContract);
+    const unknownStatuses = unknownStatusesOf(everyContract);
+
+    if (unknownStatuses.length > 0) {
+      console.warn(
+        `[worker] reading ${readingId}: status codes the profile does not know: ${unknownStatuses.join(", ")}`,
+      );
+    }
+
     await client.query({
       text: `
         UPDATE readings
@@ -423,11 +464,16 @@ async function save(
       `,
       values: [
         readingId,
-        contracts.length,
+        everyContract.length,
         JSON.stringify(totals),
         JSON.stringify(unknownStatuses),
         chatTotalOf(contracts),
-        JSON.stringify(citiesWithCounters),
+        JSON.stringify(
+          inSettingOrder(connection, [
+            ...citiesWithCounters,
+            ...carried.cities,
+          ]),
+        ),
       ],
     });
     await client.query("COMMIT;");
@@ -438,6 +484,61 @@ async function save(
   } finally {
     await client.end();
   }
+}
+
+// The cities of SOURCE_CITIES this reading did not read, from the latest reading that finished well:
+// their contracts move to this reading as they were, and their entries keep their counters, with
+// carried and read_at, the time they were read
+async function carryOtherCities(client, readingId, connection, readCities) {
+  const previous = (
+    await client.query(
+      "SELECT id, finished_at, cities FROM readings WHERE status = 'done' ORDER BY finished_at DESC LIMIT 1;",
+    )
+  ).rows[0];
+  const readCodes = new Set(readCities.map((city) => city.code));
+  const cities = (previous?.cities ?? [])
+    .filter(
+      (city) =>
+        !readCodes.has(city.code) &&
+        connection.cities.some((setting) => setting.code === city.code),
+    )
+    .map((city) => ({
+      ...city,
+      carried: true,
+      read_at: city.read_at ?? previous.finished_at.toISOString(),
+    }));
+
+  if (cities.length === 0) {
+    return { cities, contracts: [] };
+  }
+
+  const moved = await client.query({
+    text: `
+      UPDATE contracts SET last_reading_id = $1
+      WHERE last_reading_id = $2 AND city_code = ANY($3::text[])
+      RETURNING city_name, development, status, source_status;
+    `,
+    values: [readingId, previous.id, cities.map((city) => city.code)],
+  });
+
+  return {
+    cities,
+    contracts: moved.rows.map((row) => ({
+      cityName: row.city_name,
+      development: row.development,
+      status: row.status,
+      sourceStatus: row.source_status,
+    })),
+  };
+}
+
+// In the order of SOURCE_CITIES
+function inSettingOrder(connection, cities) {
+  const order = connection.cities.map((city) => city.code);
+
+  return [...cities].sort(
+    (first, second) => order.indexOf(first.code) - order.indexOf(second.code),
+  );
 }
 
 function unknownStatusesOf(contracts) {

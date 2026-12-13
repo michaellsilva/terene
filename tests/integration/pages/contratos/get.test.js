@@ -791,4 +791,48 @@ describe("GET /contratos", () => {
       }
     });
   });
+
+  describe("After a reading of the launch round", () => {
+    test("Gives the position of each city: the one it read now, and the other as the reading before", async () => {
+      const BETA = { code: "20", name: "Cidade Beta" };
+      const readingId = await seed.insertDoneReading({
+        at: "2026-12-20T13:30:00Z",
+        onlyCities: ["20"],
+        cities: [
+          { code: "10", name: "Cidade Alfa", readAt: "2026-12-20T06:05:00Z" },
+          BETA,
+        ],
+      });
+      await seed.insertContracts(readingId, [
+        [
+          91,
+          "Residencial Alfa",
+          "QD 91 LT 1",
+          "Ana Corretora",
+          null,
+          "pending",
+        ],
+      ]);
+      await seed.insertContracts(
+        readingId,
+        [[92, "Jardim Delta", "QD 92 LT 1", "Caio Corretor", null, "pending"]],
+        { city: BETA },
+      );
+
+      const beta = textOf(
+        await getPage("/contratos?cidade=Cidade+Beta&status=pending"),
+      );
+      const alfa = textOf(
+        await getPage("/contratos?cidade=Cidade+Alfa&status=pending"),
+      );
+      const both = textOf(await getPage("/contratos?status=pending"));
+
+      expect(beta).toContain("Posição de 20/12 às 10h30 · 1 contrato");
+      expect(alfa).toContain("Posição de 20/12 às 03h05 · 1 contrato");
+      // Of both cities, the oldest time
+      expect(both).toContain("Posição de 20/12 às 03h05 · 2 contratos");
+      expect(beta).toContain("QD 92 LT 1");
+      expect(alfa).toContain("QD 91 LT 1");
+    });
+  });
 });

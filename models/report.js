@@ -2,6 +2,7 @@ import authorization from "#models/authorization.js";
 import contract from "#models/contract.js";
 import contractStatus from "#models/contract-status.js";
 import pendencyKind from "#models/pendency-kind.js";
+import readingPosition from "#models/reading-position.js";
 import signatureStatus from "#models/signature-status.js";
 import signature from "#models/signature.js";
 
@@ -57,7 +58,7 @@ async function summarize({
     chosenDay && !newest.includes(chosenDay) ? [...newest, chosenDay] : newest;
 
   return {
-    reading: positionOf(reading),
+    reading: positionOf(reading, place, user),
     cities: place.cities,
     city: place.city,
     developments: place.developments,
@@ -141,7 +142,7 @@ async function pendencies({ user, city = null, development = null } = {}) {
   }
 
   return {
-    reading: positionOf(reading),
+    reading: positionOf(reading, place, user),
     cities: place.cities,
     city: place.city,
     developments: place.developments,
@@ -218,7 +219,7 @@ async function signatures({ user, city = null, development = null } = {}) {
   const count = (id) => counts.get(id) ?? 0;
 
   return {
-    reading: positionOf(reading),
+    reading: positionOf(reading, place, user),
     // When the latest sweep of the signatures finished
     checked_at: sweeps.latestDone?.finished_at ?? null,
     cities: place.cities,
@@ -279,9 +280,18 @@ function launchDates(reading) {
   );
 }
 
-function positionOf(reading) {
+// The reading the report comes from. Its finished_at is when the contracts shown were read: of the city
+// chosen, or the oldest time of the user's cities (models/reading-position.js).
+function positionOf(reading, place, user) {
   return reading
-    ? { id: reading.id, finished_at: reading.finished_at.toISOString() }
+    ? {
+        id: reading.id,
+        finished_at: readingPosition.positionOf(reading, (city) =>
+          place.city
+            ? city.name === place.city
+            : authorization.canSeeCity(user, city.code),
+        ),
+      }
     : null;
 }
 

@@ -183,6 +183,7 @@ describe("Worker process", () => {
       expect(result).toEqual({
         id: result.id,
         status: "done",
+        only_cities: null,
         reading_id: reading.id,
         reading_finished_at: reading.finished_at,
         contract_count: 12,

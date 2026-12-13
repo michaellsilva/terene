@@ -132,11 +132,16 @@ function StatusContent({ user, system, databaseError }) {
             <ul className={report.cards}>
               <WorkerCard worker={system.worker} now={system.updated_at} />
               <NightlyCard nightly={system.worker.nightly} />
+              <LaunchRoundCard launchRound={system.worker.launch_round} />
               <DatabaseCard database={system.database} />
             </ul>
 
             <Readings readings={system.readings} now={system.updated_at} />
-            <Sweeps sweeps={system.sweeps} now={system.updated_at} />
+            <Sweeps
+              sweeps={system.sweeps}
+              names={cityNames(system.readings)}
+              now={system.updated_at}
+            />
           </>
         )}
       </main>
@@ -241,6 +246,36 @@ function NightlyCard({ nightly }) {
   );
 }
 
+// "A cada 30 min, das 7h às 21h30" for the usual schedule; any other one as written. It reads only the
+// cities in their launch, and does nothing without one.
+function LaunchRoundCard({ launchRound }) {
+  if (!launchRound) {
+    return <Card label="Rodada do lançamento" value="Desligada" />;
+  }
+
+  const zone =
+    launchRound.time_zone === DISPLAY_TIME_ZONE
+      ? "horário de Brasília"
+      : launchRound.time_zone;
+  const halfHours = launchRound.cron
+    .trim()
+    .match(/^0,30 (\d{1,2})-(\d{1,2}) \* \* \*$/);
+
+  return halfHours ? (
+    <Card
+      label="Rodada do lançamento"
+      value="A cada 30 min"
+      note={`das ${Number(halfHours[1])}h às ${Number(halfHours[2])}h30 · só as cidades em lançamento · ${zone}`}
+    />
+  ) : (
+    <Card
+      label="Rodada do lançamento"
+      value="Agendada"
+      note={`${launchRound.cron} · só as cidades em lançamento · ${zone}`}
+    />
+  );
+}
+
 function DatabaseCard({ database }) {
   return (
     <Card
@@ -279,16 +314,18 @@ function Readings({ readings, now }) {
             <tbody>
               {readings.map((row) => (
                 <tr key={row.id}>
-                  <td>{formatMoment(row.created_at)}</td>
+                  <td>
+                    {formatMoment(row.created_at)}
+                    <OnlyCities
+                      codes={row.only_cities}
+                      names={cityNames([row])}
+                    />
+                  </td>
                   <td>
                     <Situation {...describeReading(row)} />
                   </td>
                   <td>{durationOf(row, endOfReading(row), now)}</td>
-                  <td>
-                    {row.contract_count === null
-                      ? "–"
-                      : formatInteger(row.contract_count)}
-                  </td>
+                  <td>{countOrDash(contractsRead(row))}</td>
                   <td>{describeChats(row)}</td>
                 </tr>
               ))}
@@ -300,7 +337,7 @@ function Readings({ readings, now }) {
   );
 }
 
-function Sweeps({ sweeps, now }) {
+function Sweeps({ sweeps, names, now }) {
   return (
     <section className={report.section} aria-labelledby="sweeps-title">
       <h2 id="sweeps-title" className={report.sectionTitle}>
@@ -325,7 +362,10 @@ function Sweeps({ sweeps, now }) {
             <tbody>
               {sweeps.map((row) => (
                 <tr key={row.id}>
-                  <td>{formatMoment(row.created_at)}</td>
+                  <td>
+                    {formatMoment(row.created_at)}
+                    <OnlyCities codes={row.only_cities} names={names} />
+                  </td>
                   <td>
                     <Situation {...describeSweep(row)} />
                   </td>
@@ -354,6 +394,46 @@ function Sweeps({ sweeps, now }) {
       )}
     </section>
   );
+}
+
+// Under the time of a reading or a sweep of the launch round: the cities it read. A city the account does
+// not see has no name.
+function OnlyCities({ codes, names }) {
+  if (!codes) {
+    return null;
+  }
+
+  const named = codes.map((code) => names.get(code)).filter(Boolean);
+  const text =
+    named.length === codes.length
+      ? `Só ${named.join(", ")}`
+      : `Só ${countOf(codes.length, "cidade", "cidades")}`;
+
+  return <span className={styles.detail}>{text}</span>;
+}
+
+// The name of each city the readings name, by its code
+function cityNames(readings) {
+  return new Map(
+    readings
+      .flatMap((row) => row.cities ?? [])
+      .filter((city) => city.name)
+      .map((city) => [city.code, city.name]),
+  );
+}
+
+// The contracts a reading read: a reading of the launch round takes in the other cities as they were,
+// and those are not counted here
+function contractsRead(row) {
+  if (!row.only_cities || row.contract_count === null || !row.cities) {
+    return row.contract_count;
+  }
+
+  const read = row.cities.filter((city) => !city.carried);
+
+  return read.every((city) => Number.isInteger(city.contract_count))
+    ? read.reduce((sum, city) => sum + city.contract_count, 0)
+    : null;
 }
 
 // The situation of a row, with the error under it

@@ -1036,11 +1036,16 @@ async function connect() {
   // list, it can change while it is read: the pass says whether, in every city, every page reported the
   // same total and no contract came twice. The sweep looks up only the contracts the reading saved, so
   // the other developments of a city are not left out here.
-  async function readSignatureRequests() {
+  // The requests of every city of SOURCE_CITIES, or of the cities in cityCodes only
+  async function readSignatureRequests({ cityCodes = null } = {}) {
     const contracts = new Map();
     let complete = true;
 
     for (const city of cities) {
+      if (cityCodes && !cityCodes.includes(city.code)) {
+        continue;
+      }
+
       const read = await readSignatureRequestsOf(city.code);
 
       for (const [code, requests] of read.contracts) {
@@ -2606,8 +2611,18 @@ function isNetworkFailure(error) {
   );
 }
 
+// The cities of SOURCE_CITIES with their launch dates, without signing in: { code, developments,
+// launchDate }
+function configuredCities() {
+  return withLaunchDates(
+    parseCities(process.env.SOURCE_CITIES ?? ""),
+    process.env.SOURCE_LAUNCH_DATES,
+  );
+}
+
 const source = {
   connect,
+  configuredCities,
 };
 
 export default source;

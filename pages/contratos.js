@@ -1078,7 +1078,7 @@ function describePosition(list) {
     0,
   );
 
-  const position = `Posição de ${formatMoment(list.latestReading.finished_at)} · ${countOf(total, "contrato", "contratos")}`;
+  const position = `Posição de ${formatMoment(list.latestReading.position_at)} · ${countOf(total, "contrato", "contratos")}`;
 
   // The title names the development, so the city goes here
   return list.city && list.development

@@ -105,6 +105,10 @@ Na página, "Ler agora" põe uma leitura na fila. O worker entra com a conta do 
 
 Durante o dia, as leituras são pedidas na tela. Às 3h (horário de Brasília) o próprio worker pede uma leitura e, quando ela termina (lista e chats), uma varredura das assinaturas e, depois dela, a auditoria dos cadastros, que termina guardando o parecer do bot. Se o perfil tiver `registration`, a leitura e a varredura das 3h olham também o chat e as assinaturas de todos os contratos em andamento ("Em conferência", "Aguardando conferência" e os outros que ainda não foram aprovados), que o parecer do bot usa; durante o dia, uma leitura ou verificação pedida na tela lê o mesmo de sempre. Para isso o worker precisa estar ligado nessa hora. `NIGHTLY_REFRESH_CRON` muda o horário, em formato cron (padrão: `0 3 * * *`), e vazio desliga.
 
+### Rodada do lançamento
+
+Durante o lançamento de uma cidade a equipe aprova centenas de contratos por dia, e uma leitura por noite é pouco. A cada meia hora, das 7h às 21h30 (horário de Brasília), o worker lê de novo só as cidades em lançamento: as de `SOURCE_LAUNCH_DATES` cujo lançamento começou há menos de 8 dias, contando o dia do lançamento (`LAUNCH_ROUND_DAYS` muda os 8). `LAUNCH_ROUND_CITIES` (`10,20`, opcional) deixa só essas cidades entre as que estão em lançamento. Cada rodada é uma leitura dessas cidades (a lista e o chat dos contratos com pendência, como o "Ler agora") e, depois dela, uma varredura das assinaturas delas. As outras cidades entram na leitura nova como a leitura anterior as viu, e cada cidade guarda a hora em que foi lida: o "Posição de" das telas e dos relatórios é a hora da cidade escolhida, ou a mais antiga das cidades da conta. Sem cidade em lançamento, ou com uma leitura ou varredura ainda em andamento, a rodada daquela hora não faz nada. `LAUNCH_ROUND_CRON` muda os horários, em formato cron (padrão: `0,30 7-21 * * *`), e vazio desliga.
+
 ### Atualizar um contrato
 
 Cada linha de `/contratos` tem o botão "Atualizar", que lê de novo só aquele contrato em poucos segundos: busca o contrato pelo código na lista do sistema de origem e, conforme o status, lê o chat e o pedido de assinatura. Os outros contratos ficam como a última leitura viu. Se o status mudou, a tela avisa ("passou de Com pendência para Aprovado") e a mudança entra no histórico. A busca usa o campo `{search}` do corpo de `contractList` e de `signatureList` no perfil.
@@ -321,6 +325,7 @@ A barra da conta tem o link da tela de status (`/status`), que se atualiza sozin
 
 - **Worker**: ligado, sem sinal ou desligado. O worker se registra na fila (pg-boss) e dá sinal a cada 30 segundos. Sem sinal há mais de 90 segundos, ele caiu ou a máquina dele desligou ou perdeu a internet. Enquanto ele estiver fora, as leituras e verificações pedidas esperam na fila.
 - **Leitura automática**: o horário que o worker agendou (`NIGHTLY_REFRESH_CRON`), ou "Desligada".
+- **Rodada do lançamento**: os horários da rodada (`LAUNCH_ROUND_CRON`), ou "Desligada". As leituras e verificações da rodada mostram, embaixo da hora, a cidade que leram.
 - **Banco de dados**: as conexões abertas; a versão, só para administradores.
 - **Leituras** e **Verificações de assinatura**: as 10 últimas de cada, com a situação (na fila, lendo, concluída ou falhou, com o erro), a duração e os números. Das leituras, os contratos e os chats lidos; das verificações, os contratos, quantos a lista de pedidos resolveu, quantos pedidos foram lidos e quantos o sistema de origem recusou.
 

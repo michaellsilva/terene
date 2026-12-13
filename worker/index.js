@@ -8,6 +8,7 @@ import audit from "#models/audit.js";
 import botReview from "#models/bot-review.js";
 import contractAction from "#models/contract-action.js";
 import contractRefresh from "#models/contract-refresh.js";
+import launchRound from "#models/launch-round.js";
 import pendency from "#models/pendency.js";
 import reading from "#models/reading.js";
 import review from "#models/review.js";
@@ -130,6 +131,30 @@ console.log(
   nightly
     ? `[worker] nightly reading at ${nightly}`
     : "[worker] nightly reading off",
+);
+
+// During a launch: a reading of the cities in their launch, and a sweep of their signatures after it
+await boss.work(
+  queue.names.launchRound,
+  { pollingIntervalSeconds },
+  async () => {
+    try {
+      const round = await launchRound.start();
+
+      console.log(
+        round.reading
+          ? `[worker] launch round: reading ${round.reading.id} of cities ${round.cities.join(", ")}`
+          : `[worker] launch round skipped: ${round.skipped === "busy" ? `a reading or a sweep is on its way (cities ${round.cities.join(", ")})` : "no city in its launch"}`,
+      );
+    } catch (error) {
+      console.error(`[worker] launch round failed: ${error.message}`);
+    }
+  },
+);
+
+const round = await queue.scheduleLaunchRound(boss);
+console.log(
+  round ? `[worker] launch round at ${round}` : "[worker] launch round off",
 );
 
 console.log("[worker] started");

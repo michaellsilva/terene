@@ -18,6 +18,7 @@ import authorization from "#models/authorization.js";
 import contract from "#models/contract.js";
 import contractStatus from "#models/contract-status.js";
 import reading from "#models/reading.js";
+import readingPosition from "#models/reading-position.js";
 import styles from "../styles/home.module.css";
 import layout from "../styles/layout.module.css";
 
@@ -528,7 +529,12 @@ function describePosition(latestDone, developments, city) {
     (sum, development) => sum + development.total,
     0,
   );
-  const moment = `Posição de ${formatMoment(latestDone.finished_at)}`;
+  // Of the city chosen, or the oldest time of the cities the user sees (a city out of them has no name)
+  const moment = `Posição de ${formatMoment(
+    readingPosition.positionOf(latestDone, (item) =>
+      city ? item.name === city : item.name !== null,
+    ),
+  )}`;
 
   if (total === 0) {
     return `${moment} · nenhum contrato na lista`;

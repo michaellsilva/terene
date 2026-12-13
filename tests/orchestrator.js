@@ -440,6 +440,11 @@ async function sendNightlyJob() {
   await queue.send(queue.names.nightlyRefresh, null);
 }
 
+// The job pg-boss sends at each time of the launch round (LAUNCH_ROUND_CRON is empty in the tests)
+async function sendLaunchRoundJob() {
+  await queue.send(queue.names.launchRound, null);
+}
+
 // `env` replaces settings for this worker only: an empty value stands for a setting left out
 async function startWorker({ env } = {}) {
   const worker = spawn(process.execPath, ["worker/index.js"], {
@@ -512,6 +517,7 @@ const orchestrator = {
   requestAuditRun,
   waitForAuditRun,
   sendNightlyJob,
+  sendLaunchRoundJob,
   stopDatabase,
   startDatabase,
   startWorker,

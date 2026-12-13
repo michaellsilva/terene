@@ -242,7 +242,11 @@ function filterOutput(user, feature, output) {
         totals && output.contract_count !== null
           ? totals.reduce((sum, total) => sum + total.count, 0)
           : output.contract_count,
-      ...sumsOverCities(seen, CHAT_COUNTERS),
+      // A city a partial reading did not read keeps the chat counters of the reading that read it
+      ...sumsOverCities(
+        seen.filter((city) => !city.carried),
+        CHAT_COUNTERS,
+      ),
       unknown_statuses:
         seen.length > 0 &&
         seen.every((city) => Array.isArray(city.unknown_statuses))
