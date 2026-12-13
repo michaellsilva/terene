@@ -25,6 +25,19 @@ const QUEUES = {
   "nightly-refresh": { retryLimit: 0, expireInSeconds: 300 },
 };
 
+// How often the worker looks for a new job in each queue: every second, or every QUEUE_POLLING_SECONDS,
+// which the tests make shorter. pg-boss takes no less than half a second.
+const DEFAULT_POLLING_SECONDS = 1;
+const MIN_POLLING_SECONDS = 0.5;
+
+function pollingSeconds() {
+  const value = Number(process.env.QUEUE_POLLING_SECONDS);
+
+  return Number.isFinite(value) && value >= MIN_POLLING_SECONDS
+    ? value
+    : DEFAULT_POLLING_SECONDS;
+}
+
 // The nightly reading, in Brasília's time. NIGHTLY_REFRESH_CRON changes the time, and an empty value
 // turns it off; during the day the readings are asked for on the screen.
 const NIGHTLY_TIME_ZONE = "America/Sao_Paulo";
@@ -97,6 +110,7 @@ const queue = {
     nightlyRefresh: "nightly-refresh",
   },
   createQueues,
+  pollingSeconds,
   scheduleNightly,
   send,
 };

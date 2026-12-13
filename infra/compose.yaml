@@ -32,7 +32,7 @@ services:
       timeout: 5s
       retries: 60
 
-  # The email servers of the second and third lanes of `npm test` (tests/lanes.js), which starts them
+  # The email servers of the second to fourth lanes of `npm test` (tests/lanes.js), which starts them
   email-lane-2:
     <<: *email
     profiles: [test-lanes]
@@ -46,6 +46,13 @@ services:
     ports:
       - "127.0.0.1:1027:1025"
       - "127.0.0.1:8027:8025"
+
+  email-lane-4:
+    <<: *email
+    profiles: [test-lanes]
+    ports:
+      - "127.0.0.1:1028:1025"
+      - "127.0.0.1:8028:8025"
 
 volumes:
   database:

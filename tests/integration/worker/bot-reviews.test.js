@@ -61,26 +61,21 @@ async function send(codes) {
 
 // The bot's queue once nothing waits in it
 async function checked() {
-  return retry(
-    async () => {
-      const response = await fetch(
-        `${orchestrator.origin}/api/v1/bot-reviews`,
-        await orchestrator.asAdministrator(),
-      );
-      const body = await response.json();
+  return retry(async () => {
+    const response = await fetch(
+      `${orchestrator.origin}/api/v1/bot-reviews`,
+      await orchestrator.asAdministrator(),
+    );
+    const body = await response.json();
 
-      if (
-        body.reviews.some(({ status }) =>
-          ["queued", "running"].includes(status),
-        )
-      ) {
-        throw new Error("The bot is still checking");
-      }
+    if (
+      body.reviews.some(({ status }) => ["queued", "running"].includes(status))
+    ) {
+      throw new Error("The bot is still checking");
+    }
 
-      return body;
-    },
-    { retries: 240, minTimeout: 250, factor: 1 },
-  );
+    return body;
+  }, orchestrator.waitingFor(60));
 }
 
 const inReview = (id, overrides) =>

@@ -328,40 +328,34 @@ describe("Worker process", () => {
       // What pg-boss does at 3:00
       await orchestrator.sendNightlyJob();
 
-      const reading = await retry(
-        async () => {
-          const result = await database.query(
-            "SELECT id FROM readings ORDER BY created_at DESC LIMIT 1;",
-          );
+      const reading = await retry(async () => {
+        const result = await database.query(
+          "SELECT id FROM readings ORDER BY created_at DESC LIMIT 1;",
+        );
 
-          if (result.rowCount === 0) {
-            throw new Error("No reading yet");
-          }
+        if (result.rowCount === 0) {
+          throw new Error("No reading yet");
+        }
 
-          return orchestrator.waitForReading(result.rows[0].id);
-        },
-        { retries: 40, minTimeout: 250, factor: 1 },
-      );
+        return orchestrator.waitForReading(result.rows[0].id);
+      }, orchestrator.waitingFor(10));
 
       expect(reading).toMatchObject({ status: "done", chat_total: 1 });
       expect(reading.chat_finished_at).toMatch(ISO);
 
-      const sweep = await retry(
-        async () => {
-          const response = await fetch(
-            `${orchestrator.origin}/api/v1/signature-sweeps`,
-            await orchestrator.asOperator(),
-          );
-          const [latest] = await response.json();
+      const sweep = await retry(async () => {
+        const response = await fetch(
+          `${orchestrator.origin}/api/v1/signature-sweeps`,
+          await orchestrator.asOperator(),
+        );
+        const [latest] = await response.json();
 
-          if (!latest) {
-            throw new Error("No sweep yet");
-          }
+        if (!latest) {
+          throw new Error("No sweep yet");
+        }
 
-          return orchestrator.waitForSignatureSweep(latest.id);
-        },
-        { retries: 40, minTimeout: 250, factor: 1 },
-      );
+        return orchestrator.waitForSignatureSweep(latest.id);
+      }, orchestrator.waitingFor(10));
 
       expect(sweep).toMatchObject({
         status: "done",
@@ -374,22 +368,19 @@ describe("Worker process", () => {
       expect((await listed("pending"))[1].signature.state).toBe("company_only");
       expect((await listed("approved"))[2].signature.state).toBe("signed");
 
-      const run = await retry(
-        async () => {
-          const response = await fetch(
-            `${orchestrator.origin}/api/v1/audit-runs`,
-            await orchestrator.asAdministrator(),
-          );
-          const [latest] = await response.json();
+      const run = await retry(async () => {
+        const response = await fetch(
+          `${orchestrator.origin}/api/v1/audit-runs`,
+          await orchestrator.asAdministrator(),
+        );
+        const [latest] = await response.json();
 
-          if (!latest) {
-            throw new Error("No audit run yet");
-          }
+        if (!latest) {
+          throw new Error("No audit run yet");
+        }
 
-          return orchestrator.waitForAuditRun(latest.id);
-        },
-        { retries: 40, minTimeout: 250, factor: 1 },
-      );
+        return orchestrator.waitForAuditRun(latest.id);
+      }, orchestrator.waitingFor(10));
 
       expect(run).toMatchObject({
         status: "done",

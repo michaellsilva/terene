@@ -32,9 +32,12 @@ await contractAction.failInterrupted();
 await audit.failInterrupted();
 await botReview.failInterrupted();
 
+// Each queue is asked for a new job this often (infra/queue.js)
+const pollingIntervalSeconds = queue.pollingSeconds();
+
 await boss.work(
   queue.names.readings,
-  { pollingIntervalSeconds: 1 },
+  { pollingIntervalSeconds },
   async ([job]) => {
     await reading.collect(job.data.readingId, {
       signal: AbortSignal.any([job.signal, shutdown.signal]),
@@ -45,7 +48,7 @@ await boss.work(
 
 await boss.work(
   queue.names.signatureSweeps,
-  { pollingIntervalSeconds: 1 },
+  { pollingIntervalSeconds },
   async ([job]) => {
     const signal = AbortSignal.any([job.signal, shutdown.signal]);
     const connection = await signature.run(job.data.sweepId, {
@@ -62,7 +65,7 @@ await boss.work(
 
 await boss.work(
   queue.names.contractRefreshes,
-  { pollingIntervalSeconds: 1 },
+  { pollingIntervalSeconds },
   async ([job]) => {
     await contractRefresh.run(job.data.refreshId);
   },
@@ -71,7 +74,7 @@ await boss.work(
 // One change in the source system at a time (pg-boss hands one job at a time to each queue's worker)
 await boss.work(
   queue.names.contractActions,
-  { pollingIntervalSeconds: 1 },
+  { pollingIntervalSeconds },
   async ([job]) => {
     await contractAction.run(job.data.actionId, {
       signal: AbortSignal.any([job.signal, shutdown.signal]),
@@ -81,7 +84,7 @@ await boss.work(
 
 await boss.work(
   queue.names.auditRuns,
-  { pollingIntervalSeconds: 1 },
+  { pollingIntervalSeconds },
   async ([job]) => {
     const signal = AbortSignal.any([job.signal, shutdown.signal]);
     // Only the worker reads the attached documents: the reader stays out of the app's pages
@@ -97,7 +100,7 @@ await boss.work(
 // The contracts sent to the review bot from its page, one at a time; the attachments are read here too
 await boss.work(
   queue.names.botReviews,
-  { pollingIntervalSeconds: 1 },
+  { pollingIntervalSeconds },
   async ([job]) => {
     await botReview.drain({
       signal: AbortSignal.any([job.signal, shutdown.signal]),
@@ -116,7 +119,7 @@ if (await botReview.hasQueued()) {
 // signature sweep of the same contracts, then the audit of the registrations and the bot's opinions
 await boss.work(
   queue.names.nightlyRefresh,
-  { pollingIntervalSeconds: 1 },
+  { pollingIntervalSeconds },
   async () => {
     await reading.request({ sweepAfter: true });
   },
