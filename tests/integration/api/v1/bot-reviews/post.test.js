@@ -212,6 +212,40 @@ describe("POST /api/v1/bot-reviews", () => {
       ]);
     });
 
+    test("From a contract's menu, leaves alone a contract checked in the last 10 minutes", async () => {
+      await post(
+        { source_codes: [1, 2] },
+        await orchestrator.asAdministrator(),
+      );
+      // 1 was checked a moment ago; 2, a quarter of an hour ago
+      await database.query(`
+        UPDATE bot_reviews SET status = 'done', finished_at = CASE
+          WHEN contract_id = (SELECT id FROM contracts WHERE source_code = 1) THEN now()
+          ELSE now() - interval '15 minutes'
+        END;
+      `);
+
+      const response = await post(
+        { source_codes: [1, 2], reuse_recent: true },
+        await orchestrator.asAdministrator(),
+      );
+
+      expect(response.status).toBe(201);
+      expect(await response.json()).toEqual({ queued: 1, already: 1 });
+      expect(await queued()).toEqual([
+        { source_code: 1, status: "done", asked_by: true },
+        { source_code: 2, status: "done", asked_by: true },
+        { source_code: 2, status: "queued", asked_by: true },
+      ]);
+
+      // From the bot's page, the contract checked a moment ago goes again
+      const fromPage = await post(
+        { source_codes: [1] },
+        await orchestrator.asAdministrator(),
+      );
+      expect(await fromPage.json()).toEqual({ queued: 1, already: 0 });
+    });
+
     test("With the queue full", async () => {
       // The queue holds 100 contracts at most, and 99 others are waiting
       await database.query(`

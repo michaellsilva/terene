@@ -172,9 +172,37 @@ async function listLatest({
   };
 }
 
-// Run by the worker when an audit run ends, the moment the app knows most about each contract: keeps
-// the opinion of every contract on its way, of all the cities. A failure here does not fail the job.
-async function recordAfterAudit() {
+// The bot's opinion of one contract on its way, from what the app keeps now, with when its
+// registration was last audited: for the contract's menu of actions, which reads the chat and the
+// signature again when it opens. null when the contract is not on its way in the latest reading.
+async function ofContract(contractId) {
+  const reading = await findLatestReading();
+
+  if (!reading) {
+    return null;
+  }
+
+  const { rows } = await database.query({
+    text: OPEN_CONTRACTS,
+    values: [reading.id, OPEN_STATUSES, null, [contractId]],
+  });
+
+  if (rows.length === 0) {
+    return null;
+  }
+
+  const [row] = rows;
+
+  return {
+    ...opinionOf(row, reading),
+    audited_at: row.audited_at?.toISOString() ?? null,
+  };
+}
+
+// Run by the worker when an audit run ends, the moment the app knows most about each contract, and
+// after each launch round, with the chats and the signatures just read: keeps the opinion of every
+// contract on its way, of all the cities. A failure here does not fail the job.
+async function recordAll() {
   try {
     const { given, kept } = await record();
     console.log(
@@ -346,8 +374,9 @@ async function findLatestReading() {
 
 const review = {
   listLatest,
+  ofContract,
   record,
-  recordAfterAudit,
+  recordAll,
 };
 
 export default review;

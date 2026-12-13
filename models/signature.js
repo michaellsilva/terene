@@ -89,8 +89,8 @@ const SAVE_STATE = `
 `;
 
 // Creates a sweep and hands it to the worker, or returns the one already queued or running. The
-// nightly one audits the registrations afterwards (auditAfter) and looks at the contracts on their way
-// too (onTheirWay); the launch round's looks at the contracts of its cities only (onlyCities).
+// nightly one audits the registrations afterwards (auditAfter); the launch round's looks at the
+// contracts of its cities only (onlyCities). Both look at the contracts on their way too (onTheirWay).
 async function request({
   auditAfter = false,
   onTheirWay = false,

@@ -251,6 +251,7 @@
   border-radius: 10px;
   background: var(--surface);
   box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+  overflow-y: auto;
   text-align: left;
   white-space: normal;
 }
@@ -260,6 +261,25 @@
   padding: 6px 10px;
   color: var(--ink-secondary);
   font-size: 12px;
+}
+
+/* The review bot's opinion, above the actions */
+.menuBot {
+  margin: 0 0 4px;
+  padding: 6px 10px 8px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.menuBot p {
+  margin: 0;
+}
+
+.menuBotVerdict {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .menuItem {

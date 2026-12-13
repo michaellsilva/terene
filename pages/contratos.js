@@ -16,6 +16,7 @@ import contract from "#models/contract.js";
 import contractActionRules from "#models/contract-action-rules.js";
 import contractSearch from "#models/contract-search.js";
 import contractStatus from "#models/contract-status.js";
+import reviewRules from "#models/review-rules.js";
 import signatureStatus from "#models/signature-status.js";
 import styles from "../styles/contracts.module.css";
 import layout from "../styles/layout.module.css";
@@ -31,8 +32,16 @@ const CONTRACT_REFRESH_LIMIT_MS = 60_000;
 // An action reads the contract before and after its write, and sending to be signed may take a minute;
 // past this long the screen stops following it
 const CONTRACT_ACTION_LIMIT_MS = 5 * 60_000;
-// Between a contract's menu and the row's buttons
+// Between a contract's menu and the row's buttons, and between it and the window's edge; a menu taller
+// than the room left scrolls, never shorter than MENU_MIN_HEIGHT_PX
 const MENU_GAP_PX = 6;
+const MENU_EDGE_PX = 8;
+const MENU_MIN_HEIGHT_PX = 160;
+// The review bot reads the registration and its attachments, one contract at a time; past this long the
+// open menu stops waiting for its opinion
+const BOT_CHECK_LIMIT_MS = 3 * 60_000;
+// The reasons of the bot's opinion the menu shows; the others are counted
+const BOT_REASONS_SHOWN = 2;
 // After "Aprovar com pendência" with "Depois, mandar para assinatura", the worker queues the request to
 // sign in a moment; past this long the screen stops waiting for it
 const FOLLOW_UP_LIMIT_MS = 30_000;
@@ -124,6 +133,16 @@ function ContractsContent({ user, list, databaseError }) {
   const [actingContracts, setActingContracts] = useState(() => new Map());
   // The open menu: { code, data, reading, error }; data is what the API says the contract has now
   const [menu, setMenu] = useState(null);
+  // The contract whose menu is open, for what goes on after the menu is closed
+  const openMenuCode = useRef(null);
+  // The review bot, while its opinions are measured against the reviewers: whoever may send contracts
+  // to it has it check a contract on its way when its menu opens
+  const canCheck = authorization.can(user, "create:bot_review");
+
+  // Whichever way the menu closes, what was following it stops
+  useEffect(() => {
+    openMenuCode.current = menu?.code ?? null;
+  }, [menu?.code]);
   // The action waiting for the person to confirm it: { item, entry, data }
   const [confirming, setConfirming] = useState(null);
   const seesNoCity = authorization.visibleCities(user)?.length === 0;
@@ -333,18 +352,55 @@ function ContractsContent({ user, list, databaseError }) {
         );
         const body = await response.json();
         update(response.ok ? { data: body, error: null } : { error: body });
+        return response.ok ? body : null;
       } catch {
         update({ error: { message: "O servidor do Terene não respondeu." } });
+        return null;
       }
     };
 
+    const askBot = async () => {
+      try {
+        await fetch("/api/v1/bot-reviews", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ source_codes: [code], reuse_recent: true }),
+        });
+      } catch {
+        // The menu shows the opinion the bot has, and the actions do not wait for it
+      }
+    };
+
+    openMenuCode.current = code;
     setMenu({ code, data: null, reading: canRefresh, error: null });
-    await load();
+
+    // The bot reads the contract again and its registration, in its own queue, while the menu reads
+    // the contract; a contract it checked a few minutes ago is not checked again
+    if (canCheck && reviewRules.statuses.includes(item.status)) {
+      await askBot();
+    }
+
+    let data = await load();
 
     if (canRefresh) {
       await refreshContract(item);
       update({ reading: false });
-      await load();
+      data = await load();
+    }
+
+    const giveUpAt = Date.now() + BOT_CHECK_LIMIT_MS;
+
+    while (
+      mounted.current &&
+      openMenuCode.current === code &&
+      ["queued", "running"].includes(data?.bot?.check?.status) &&
+      Date.now() < giveUpAt
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+
+      if (openMenuCode.current === code) {
+        data = await load();
+      }
     }
   }
 
@@ -1154,11 +1210,13 @@ function ActionsMenu({ item, menu, onPick, onClose }) {
 
       const anchor = menuElement.parentElement.getBoundingClientRect();
       const { clientWidth, clientHeight } = document.documentElement;
-      const below = clientHeight - anchor.bottom;
-      const up =
-        below < menuElement.offsetHeight + MENU_GAP_PX && anchor.top > below;
+      // The room on each side, and the menu's whole height: where neither fits it, it scrolls
+      const below = clientHeight - anchor.bottom - MENU_GAP_PX - MENU_EDGE_PX;
+      const above = anchor.top - MENU_GAP_PX - MENU_EDGE_PX;
+      const up = below < menuElement.scrollHeight && above > below;
       const next = {
         right: Math.round(clientWidth - anchor.right),
+        maxHeight: Math.max(MENU_MIN_HEIGHT_PX, Math.floor(up ? above : below)),
         ...(up
           ? { bottom: Math.round(clientHeight - anchor.top + MENU_GAP_PX) }
           : { top: Math.round(anchor.bottom + MENU_GAP_PX) }),
@@ -1167,6 +1225,7 @@ function ActionsMenu({ item, menu, onPick, onClose }) {
       setPosition((previous) =>
         previous &&
         previous.right === next.right &&
+        previous.maxHeight === next.maxHeight &&
         previous.top === next.top &&
         previous.bottom === next.bottom
           ? previous
@@ -1205,6 +1264,7 @@ function ActionsMenu({ item, menu, onPick, onClose }) {
           {`${contractActionRules.find(busy.action).label} em andamento: espere terminar.`}
         </p>
       )}
+      {data?.bot?.opinion && <BotOpinion bot={data.bot} />}
       {entries.map((entry) => (
         <button
           key={entry.id}
@@ -1230,6 +1290,54 @@ function ActionsMenu({ item, menu, onPick, onClose }) {
           </span>
         </button>
       ))}
+    </div>
+  );
+}
+
+// The review bot's opinion of a contract on its way, with how it was reached: in the bot's queue, being
+// checked (the registration and its attachments read again), checked or failed. Until the bot checks
+// it, the opinion is the one from the latest audit of the registration, with the chat and the
+// signature the menu just read.
+function BotOpinion({ bot }) {
+  const { opinion, check } = bot;
+  const verdict = reviewRules.findVerdict(opinion.verdict);
+  const reasons = opinion.reasons.map((reason) => reviewRules.describe(reason));
+  const shown = reasons.slice(0, BOT_REASONS_SHOWN);
+  const hidden = reasons.length - shown.length;
+  let state;
+
+  if (check?.status === "queued") {
+    state = "Na fila do bot…";
+  } else if (check?.status === "running") {
+    state = "O bot está conferindo o cadastro…";
+  } else if (check?.status === "failed") {
+    state =
+      `O bot não conseguiu conferir: ${check.error?.message ?? "erro desconhecido."}`.trim();
+  } else if (check?.status === "done") {
+    state = `Conferido pelo bot em ${formatMoment(check.finished_at)}`;
+  } else {
+    state = opinion.audited_at
+      ? `Cadastro auditado em ${formatMoment(opinion.audited_at)}`
+      : "Cadastro ainda não auditado";
+  }
+
+  return (
+    <div className={styles.menuBot} role="status" aria-label="Parecer do bot">
+      <p className={styles.menuBotVerdict}>
+        <span
+          className={styles.dot}
+          style={{ backgroundColor: verdict.color }}
+          aria-hidden="true"
+        />
+        Bot: {verdict.label}
+      </p>
+      {shown.length > 0 && (
+        <p className={styles.menuNote}>
+          {shown.join(" · ")}
+          {hidden > 0 ? ` · +${hidden}` : ""}
+        </p>
+      )}
+      <p className={styles.menuNote}>{state}</p>
     </div>
   );
 }

@@ -28,6 +28,7 @@ beforeAll(async () => {
   const readingId = await seed.insertDoneReading();
   await seed.insertContracts(readingId, [
     [1, "Residencial Alfa", "QD 01 LT 01", "Ana", null, "awaiting", null],
+    [4, "Residencial Alfa", "QD 01 LT 04", "Ana", "Bia", "approved", "signed"],
     [
       2,
       "Residencial Alfa",
@@ -118,6 +119,7 @@ describe("GET /api/v1/contract-actions", () => {
             { code: 502, name: "Rafael Conferente", online: false },
           ],
         },
+        bot: null,
         active_action: null,
       });
     });
@@ -150,6 +152,69 @@ describe("GET /api/v1/contract-actions", () => {
       );
       expect(response.status).toBe(200);
       expect((await response.json()).attendants).toBeNull();
+    });
+
+    test("The review bot's opinion of a contract on its way, to whoever sees the bot", async () => {
+      const { cookie } = await orchestrator.createAuthenticatedUser({
+        username: "menubot",
+        features: [
+          ...authorization.features.write,
+          ...authorization.features.privileged,
+        ],
+      });
+      const asBotViewer = { headers: { cookie } };
+      const menuOf = async (code) =>
+        (
+          await fetch(
+            `${orchestrator.origin}/api/v1/contract-actions?source_code=${code}`,
+            asBotViewer,
+          )
+        ).json();
+
+      // The chat and the signature just read, as the menu leaves them when it opens
+      await database.query(`
+        UPDATE contract_signatures SET checked_at = now()
+        WHERE contract_id = (SELECT id FROM contracts WHERE source_code = 2);
+        UPDATE contract_pendencies SET read_at = now()
+        WHERE contract_id = (SELECT id FROM contracts WHERE source_code = 2);
+      `);
+
+      // Never audited nor sent to the bot: the opinion from what the app keeps
+      expect((await menuOf(2)).bot).toEqual({
+        opinion: {
+          verdict: expect.any(String),
+          reasons: expect.arrayContaining([
+            { kind: "unaudited" },
+            { kind: "signature", state: "missing_buyer" },
+          ]),
+          audited_at: null,
+        },
+        check: null,
+      });
+
+      // The latest time it was sent to the bot
+      await database.query(`
+        INSERT INTO bot_reviews (contract_id, status, created_at, finished_at)
+        SELECT id, 'done', '2026-12-13T12:00:00Z', '2026-12-13T12:01:00Z'
+        FROM contracts WHERE source_code = 2;
+        INSERT INTO bot_reviews (contract_id, status, created_at)
+        SELECT id, 'running', '2026-12-13T13:00:00Z'
+        FROM contracts WHERE source_code = 2;
+      `);
+      expect((await menuOf(2)).bot.check).toEqual({
+        id: expect.any(String),
+        status: "running",
+        error: null,
+        created_at: "2026-12-13T13:00:00.000Z",
+        finished_at: null,
+      });
+
+      // An approved contract has no opinion
+      expect((await menuOf(4)).bot).toBeNull();
+
+      // Nor does it go to whoever does not see the bot
+      const response = await getMenu("?source_code=2");
+      expect((await response.json()).bot).toBeNull();
     });
 
     test("With the action on its way on the contract", async () => {

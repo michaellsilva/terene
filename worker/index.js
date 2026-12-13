@@ -57,9 +57,17 @@ await boss.work(
       onTheirWay: job.data.onTheirWay === true,
     });
 
-    // The nightly sweep: the audit of the registrations comes last, with the sweep over
-    if (job.data.auditAfter === true && !signal.aborted) {
+    if (signal.aborted) {
+      return;
+    }
+
+    // The nightly sweep: the audit of the registrations comes last, with the sweep over. The launch
+    // round's: the bot's opinion of the contracts on their way, with the chats and the signatures just
+    // read and the registrations as the latest audit left them.
+    if (job.data.auditAfter === true) {
       await audit.requestAfterSweep(connection);
+    } else if (job.data.onTheirWay === true && connection) {
+      await review.recordAll();
     }
   },
 );
@@ -94,7 +102,7 @@ await boss.work(
 
     // With the registrations just read, the bot's opinion of each contract on its way is kept
     if (!signal.aborted) {
-      await review.recordAfterAudit();
+      await review.recordAll();
     }
   },
 );

@@ -6,8 +6,10 @@ import reading from "#models/reading.js";
 // So the cities whose launch began in the last LAUNCH_ROUND_DAYS days (SOURCE_LAUNCH_DATES, counted in
 // Brasília from the launch day) are read again at each time of the round (LAUNCH_ROUND_CRON, in
 // infra/queue.js), and only they: their list, the chats of their contracts with a pendência and, after
-// it, their signatures. The other cities keep the contracts of the reading before. LAUNCH_ROUND_CITIES
-// ("10,20", optional) leaves only those of the cities in their launch.
+// it, their signatures. With the registrations in the profile, the chats and the signatures of every
+// contract on its way too, and then the review bot's opinions. The other cities keep the contracts of
+// the reading before. LAUNCH_ROUND_CITIES ("10,20", optional) leaves only those of the cities in their
+// launch.
 const DEFAULT_DAYS = 8;
 const TIME_ZONE = "America/Sao_Paulo";
 const DAY_MS = 24 * 60 * 60 * 1_000;
