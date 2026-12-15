@@ -55,6 +55,8 @@ const PRIVILEGED_FEATURES = [
   "create:audit_run",
   "create:bot_review",
   "create:review_feedback",
+  // The panic button of the status page: stops and restarts what the worker sends to the source system
+  "update:worker",
   // An administrator always sees the attendants
   ...REVIEWER_FEATURES,
 ];

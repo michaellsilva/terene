@@ -1,7 +1,7 @@
 import Head from "next/head";
 import Link from "next/link";
 import { useRouter } from "next/router";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import AccountBar from "#components/account-bar.js";
 import ForbiddenPage from "#components/forbidden-page.js";
 import { countOf, formatInteger, formatMoment } from "#components/format.js";
@@ -12,6 +12,7 @@ import authorization from "#models/authorization.js";
 import reading from "#models/reading.js";
 import signature from "#models/signature.js";
 import status from "#models/status.js";
+import workerPause from "#models/worker-pause.js";
 import layout from "../styles/layout.module.css";
 import report from "../styles/report.module.css";
 import styles from "../styles/status.module.css";
@@ -39,11 +40,12 @@ export const getServerSideProps = controller.guardPage(
 
 async function loadProps(_context, user) {
   try {
-    const [database, worker, readings, sweeps] = await Promise.all([
+    const [database, worker, readings, sweeps, pause] = await Promise.all([
       status.getStatus(),
       status.getWorker(),
       reading.findRecent(),
       signature.findRecent(),
+      workerPause.current(),
     ]);
 
     return {
@@ -53,6 +55,7 @@ async function loadProps(_context, user) {
           database: authorization.filterOutput(user, "read:status", database)
             .dependencies.database,
           worker,
+          pause,
           readings: readings
             .slice(0, RECENT_LIMIT)
             .map((found) =>
@@ -91,6 +94,7 @@ export default function Status({ user, forbidden, ...props }) {
 
 function StatusContent({ user, system, databaseError }) {
   useRefresh();
+  const canPause = authorization.can(user, "update:worker");
 
   return (
     <>
@@ -121,6 +125,8 @@ function StatusContent({ user, system, databaseError }) {
 
         {system && (
           <>
+            <PanicButton pause={system.pause} canPause={canPause} />
+
             {system.worker.state !== "live" && (
               <Notice tone="warning">
                 O worker não está respondendo. Enquanto ele estiver fora, nada é
@@ -130,7 +136,11 @@ function StatusContent({ user, system, databaseError }) {
             )}
 
             <ul className={report.cards}>
-              <WorkerCard worker={system.worker} now={system.updated_at} />
+              <WorkerCard
+                worker={system.worker}
+                pause={system.pause}
+                now={system.updated_at}
+              />
               <NightlyCard nightly={system.worker.nightly} />
               <LaunchRoundCard launchRound={system.worker.launch_round} />
               <DatabaseCard database={system.database} />
@@ -183,7 +193,131 @@ function Card({ label, color, value, note }) {
   );
 }
 
-function WorkerCard({ worker, now }) {
+// The panic button: stops at once everything the Terene asks of the source system, and turns it back
+// on. Stopped, the page says so to everyone who sees it; only an administrator presses it.
+function PanicButton({ pause, canPause }) {
+  const router = useRouter();
+  const [confirming, setConfirming] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState(null);
+
+  async function send(method) {
+    setSending(true);
+    setError(null);
+
+    try {
+      const response = await fetch("/api/v1/worker-pause", { method });
+      const body = await response.json();
+
+      if (!response.ok) {
+        setError(body);
+        return;
+      }
+
+      setConfirming(false);
+      await router.replace(router.asPath, undefined, { scroll: false });
+    } catch {
+      setError({ message: "O servidor do Terene não respondeu." });
+    } finally {
+      setSending(false);
+    }
+  }
+
+  const failure = error && (
+    <p className={styles.panicError} role="alert">
+      {`${error.message} ${error.action ?? ""}`.trim()}
+    </p>
+  );
+
+  if (pause.paused) {
+    return (
+      <section className={styles.panic} aria-labelledby="panic-title">
+        <div>
+          <h2 id="panic-title" className={styles.panicTitle}>
+            Worker parado
+          </h2>
+          <p className={styles.panicNote}>
+            {`Parado${pause.paused_by ? ` por ${pause.paused_by}` : ""} em ${formatMoment(pause.paused_at)}. Nada vai para o sistema de origem: as rodadas agendadas são puladas, e o que for pedido termina com falha até alguém ligar o worker de novo.`}
+          </p>
+          {failure}
+        </div>
+        {canPause && (
+          <button
+            type="button"
+            className={layout.button}
+            disabled={sending}
+            onClick={() => send("DELETE")}
+          >
+            {sending ? "Ligando…" : "Ligar o worker"}
+          </button>
+        )}
+      </section>
+    );
+  }
+
+  if (!canPause) {
+    return null;
+  }
+
+  return (
+    <section className={styles.panic} aria-labelledby="panic-title">
+      <div>
+        <h2 id="panic-title" className={styles.panicTitle}>
+          Botão de pânico
+        </h2>
+        <p className={styles.panicNote}>
+          Para na hora tudo o que o Terene pede ao sistema de origem: leituras,
+          chats, assinaturas, bot e ações. O que estiver rodando para antes do
+          próximo pedido. Para voltar, é só ligar aqui mesmo.
+          {pause.resumed_at &&
+            ` Última parada: ${formatMoment(pause.paused_at)}${pause.paused_by ? `, por ${pause.paused_by}` : ""}; ligado de novo em ${formatMoment(pause.resumed_at)}${pause.resumed_by ? `, por ${pause.resumed_by}` : ""}.`}
+        </p>
+        {failure}
+      </div>
+      {confirming ? (
+        <div className={styles.panicActions}>
+          <button
+            type="button"
+            className={styles.panicButton}
+            disabled={sending}
+            onClick={() => send("POST")}
+          >
+            {sending ? "Parando…" : "Parar agora"}
+          </button>
+          <button
+            type="button"
+            className={layout.secondaryButton}
+            disabled={sending}
+            onClick={() => setConfirming(false)}
+          >
+            Cancelar
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          className={styles.panicButton}
+          onClick={() => setConfirming(true)}
+        >
+          Parar o worker
+        </button>
+      )}
+    </section>
+  );
+}
+
+function WorkerCard({ worker, pause, now }) {
+  if (pause.paused && worker.state === "live") {
+    return (
+      <Card
+        label="Worker"
+        color="#dc3c3d"
+        value="Parado"
+        note={`pelo botão de pânico em ${formatMoment(pause.paused_at)} · último sinal há ${formatDuration(worker.heartbeat_at, now)}`}
+      />
+    );
+  }
+
   const state = WORKER_STATES[worker.state];
 
   return (

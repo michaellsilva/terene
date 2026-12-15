@@ -536,7 +536,7 @@ describe("Worker process", () => {
         error: {
           name: "InterruptedError",
           message:
-            "A verificação das assinaturas parou no meio porque o worker foi desligado.",
+            "A verificação das assinaturas parou no meio porque o worker foi desligado ou parado.",
           action:
             "O que já foi verificado ficou salvo. Clique em Verificar assinaturas para continuar.",
         },

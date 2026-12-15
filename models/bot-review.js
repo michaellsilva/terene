@@ -45,7 +45,7 @@ const TIME_ZONE = "America/Sao_Paulo";
 
 const INTERRUPTED = {
   name: "InterruptedError",
-  message: "A conferência parou porque o worker foi desligado.",
+  message: "A conferência parou porque o worker foi desligado ou parado.",
   action: "Mande o contrato para o bot de novo.",
 };
 

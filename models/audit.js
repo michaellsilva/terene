@@ -867,7 +867,7 @@ async function saveFailure(runId, error) {
 const INTERRUPTED = {
   name: "InterruptedError",
   message:
-    "A auditoria dos cadastros parou no meio porque o worker foi desligado.",
+    "A auditoria dos cadastros parou no meio porque o worker foi desligado ou parado.",
   action:
     "O que já foi auditado ficou salvo. Clique em Auditar cadastros para continuar.",
 };

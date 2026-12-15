@@ -223,7 +223,7 @@ describe("GET /status", () => {
           )
           VALUES (
             'failed', 2090, 2090, 400, 50,
-            '{"name": "InterruptedError", "message": "A verificação das assinaturas parou no meio porque o worker foi desligado.", "action": "Clique em Verificar assinaturas para continuar."}',
+            '{"name": "InterruptedError", "message": "A verificação das assinaturas parou no meio porque o worker foi desligado ou parado.", "action": "Clique em Verificar assinaturas para continuar."}',
             '2026-12-04T06:01:00Z', '2026-12-04T06:01:00Z', '2026-12-04T06:04:00Z'
           );
           INSERT INTO signature_sweeps (
@@ -322,7 +322,7 @@ describe("GET /status", () => {
           "05/12 às 03h01 Concluída 15 min 2.101 1.706 360 de 395 35",
         );
         expect(text).toContain(
-          "04/12 às 03h01 Falhou A verificação das assinaturas parou no meio porque o worker foi desligado. 3 min 2.090 1.690 50 de 400 0",
+          "04/12 às 03h01 Falhou A verificação das assinaturas parou no meio porque o worker foi desligado ou parado. 3 min 2.090 1.690 50 de 400 0",
         );
       });
     });
@@ -333,6 +333,38 @@ describe("GET /status", () => {
       const text = textOf(await getPage(await orchestrator.asAdministrator()));
 
       expect(text).toMatch(/conexões abertas de 100 · Postgres \d+/);
+    });
+
+    test("Has the panic button that stops the worker, which nobody else has", async () => {
+      await database.query("TRUNCATE worker_pauses;");
+      const html = await getPage(await orchestrator.asAdministrator());
+
+      expect(textOf(html)).toContain(
+        "Botão de pânico Para na hora tudo o que o Terene pede ao sistema de origem: leituras, chats, assinaturas, bot e ações.",
+      );
+      expect(html).toContain(">Parar o worker</button>");
+      expect(await getPage()).not.toContain("Parar o worker");
+    });
+
+    test("Says to everyone that the worker is stopped, and who stopped it", async () => {
+      await database.query("TRUNCATE worker_pauses;");
+      await fetch(
+        `${orchestrator.origin}/api/v1/worker-pause`,
+        await orchestrator.asAdministrator({ method: "POST" }),
+      );
+
+      const html = await getPage(await orchestrator.asAdministrator());
+      expect(textOf(html)).toMatch(
+        /Worker parado Parado por administrador em \d{2}\/\d{2} às \d{2}h\d{2}\. Nada vai para o sistema de origem/,
+      );
+      expect(html).toContain(">Ligar o worker</button>");
+
+      // Whoever only sees the page reads it, without the button
+      const seen = await getPage();
+      expect(textOf(seen)).toContain("Worker parado Parado por administrador");
+      expect(seen).not.toContain("Ligar o worker");
+
+      await database.query("TRUNCATE worker_pauses;");
     });
   });
 

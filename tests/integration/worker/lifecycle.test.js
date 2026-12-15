@@ -42,7 +42,8 @@ describe("Worker process", () => {
         expect(responseBody.status).toBe("failed");
         expect(responseBody.error).toEqual({
           name: "InterruptedError",
-          message: "A leitura parou no meio porque o worker foi desligado.",
+          message:
+            "A leitura parou no meio porque o worker foi desligado ou parado.",
           action: 'Clique em "Ler agora" de novo.',
         });
         expect(Date.parse(responseBody.finished_at)).not.toBeNaN();
@@ -69,7 +70,7 @@ describe("Worker process", () => {
         expect(responseBody.error).toEqual({
           name: "InterruptedError",
           message:
-            "A verificação das assinaturas parou no meio porque o worker foi desligado.",
+            "A verificação das assinaturas parou no meio porque o worker foi desligado ou parado.",
           action:
             "O que já foi verificado ficou salvo. Clique em Verificar assinaturas para continuar.",
         });

@@ -26,18 +26,34 @@ const STATUSES = contractStatus.list
 // request left open in the chat of a contract back in review has to count. Once a night only, so a
 // reading asked for during the day costs the external system what it always did.
 const NIGHTLY_STATUSES = [...new Set([...STATUSES, ...reviewRules.statuses])];
+// During the day (the launch rounds, a reading asked for on the screen) a chat read this long ago or
+// less is not read again while the contract keeps the status it had then: a reviewer's request comes
+// with a change of status, almost always. The nightly reading reads every chat. CHAT_KEPT_MINUTES
+// changes it, and 0 reads every chat in every reading.
+const DEFAULT_CHAT_KEPT_MINUTES = 120;
 const CLOSED_REQUESTS = new Set(["resolved", "cancelled"]);
 const MAX_BACKOFF_MS = 30_000;
 const MAX_FAILURES_IN_A_ROW = 8;
 // Short words of names that any sentence also has
 const NAME_CONNECTORS = new Set(["DAS", "DOS"]);
 
+// $4 is how many minutes a chat read with the same status since is kept, or null to read every chat
 const TARGETS = `
-  SELECT id, source_code, client_name
+  SELECT contracts.id, contracts.source_code, contracts.client_name, contracts.city_code,
+    $4::int IS NOT NULL
+      AND contract_pendencies.read_at IS NOT NULL
+      AND contract_pendencies.error IS NULL
+      AND contract_pendencies.read_at >= now() - $4::int * interval '1 minute'
+      AND NOT EXISTS (
+        SELECT 1 FROM contract_status_changes
+        WHERE contract_status_changes.contract_id = contracts.id
+          AND contract_status_changes.seen_at >= contract_pendencies.read_at
+      ) AS kept
   FROM contracts
-  WHERE last_reading_id = $1 AND status = ANY($2::text[])
-    AND ($3::text[] IS NULL OR city_code = ANY($3::text[]))
-  ORDER BY source_code;
+  LEFT JOIN contract_pendencies ON contract_pendencies.contract_id = contracts.id
+  WHERE contracts.last_reading_id = $1 AND contracts.status = ANY($2::text[])
+    AND ($3::text[] IS NULL OR contracts.city_code = ANY($3::text[]))
+  ORDER BY contracts.source_code;
 `;
 
 // $1 is the reading, null for a refresh of one contract
@@ -69,7 +85,7 @@ const SAVE_REFUSAL = `
 const INTERRUPTED = {
   name: "InterruptedError",
   message:
-    "A leitura do chat dos contratos com pendência parou no meio porque o worker foi desligado.",
+    "A leitura do chat dos contratos com pendência parou no meio porque o worker foi desligado ou parado.",
   action:
     "O que já foi lido ficou salvo. Clique em Ler agora para ler os chats de novo.",
 };
@@ -80,22 +96,37 @@ function statusesOf({ onTheirWay = false } = {}) {
 }
 
 // Run by the reading right after it saves the contracts, of the cities it read (cityCodes; null is all).
+// The nightly one reads every chat (everyChat); the others leave a chat read in the last
+// CHAT_KEPT_MINUTES with the status the contract still has, and take it out of the reading's total.
 // The signal stops it between two chats when the worker shuts down; whatever it saved until then stays.
 async function readChats(
   readingId,
   connection,
-  { signal, onTheirWay = false, cityCodes = null } = {},
+  { signal, onTheirWay = false, cityCodes = null, everyChat = false } = {},
 ) {
   let read = 0;
   let failed = 0;
+  let kept;
+  const keptMinutes = chatKeptMinutes();
 
   try {
-    const targets = (
+    const candidates = (
       await database.query({
         text: TARGETS,
-        values: [readingId, statusesOf({ onTheirWay }), cityCodes],
+        values: [
+          readingId,
+          statusesOf({ onTheirWay }),
+          cityCodes,
+          everyChat ? null : keptMinutes,
+        ],
       })
     ).rows;
+    const targets = candidates.filter((candidate) => !candidate.kept);
+    kept = candidates.length - targets.length;
+    await leaveOut(
+      readingId,
+      candidates.filter((candidate) => candidate.kept),
+    );
     let failuresInARow = 0;
 
     for (const [index, target] of targets.entries()) {
@@ -158,7 +189,11 @@ async function readChats(
 
     await finish(readingId, null);
     console.log(
-      `[worker] reading ${readingId}: ${read} chats read, ${failed} refused`,
+      `[worker] reading ${readingId}: ${read} chats read, ${failed} refused${
+        kept > 0
+          ? `, ${kept} left as read in the last ${keptMinutes} minutes with the same status`
+          : ""
+      }`,
     );
   } catch (error) {
     if (signal?.aborted) {
@@ -178,6 +213,33 @@ async function readChats(
 
     const { name, message, action } = publicError.toJSON();
     await finish(readingId, { name, message, action });
+  }
+}
+
+function chatKeptMinutes() {
+  const value = Number(process.env.CHAT_KEPT_MINUTES);
+
+  return process.env.CHAT_KEPT_MINUTES?.trim() &&
+    Number.isSafeInteger(value) &&
+    value >= 0
+    ? value
+    : DEFAULT_CHAT_KEPT_MINUTES;
+}
+
+// The chats left as they were come out of the reading's total, in all and city by city
+async function leaveOut(readingId, keptOnes) {
+  const byCity = Map.groupBy(keptOnes, (candidate) => candidate.city_code);
+
+  for (const [cityCode, ones] of byCity) {
+    await database.query({
+      text: `
+        UPDATE readings
+        SET chat_total = chat_total - $3::int,
+          cities = ${cityCounters.raise("$2", { chat_total: "(-$3::int)" })}
+        WHERE id = $1;
+      `,
+      values: [readingId, cityCode, ones.length],
+    });
   }
 }
 
