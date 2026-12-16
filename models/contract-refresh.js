@@ -68,7 +68,8 @@ const SAVE_CONTRACT = `
 
 const INTERRUPTED = {
   name: "InterruptedError",
-  message: "A atualização do contrato parou porque o worker foi desligado.",
+  message:
+    "A atualização do contrato parou porque o worker foi desligado ou parado.",
   action: "Clique em Atualizar de novo.",
 };
 

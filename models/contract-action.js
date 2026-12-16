@@ -48,7 +48,7 @@ const ACTIVE = "('queued', 'running', 'waiting')";
 
 const INTERRUPTED = {
   name: "InterruptedError",
-  message: "A ação parou porque o worker foi desligado.",
+  message: "A ação parou porque o worker foi desligado ou parado.",
   action:
     "Confira o contrato no sistema de origem e clique em Atualizar antes de pedir de novo.",
 };

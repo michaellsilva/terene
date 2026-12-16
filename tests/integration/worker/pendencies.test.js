@@ -462,7 +462,7 @@ describe("Worker process", () => {
         chat_error: {
           name: "InterruptedError",
           message:
-            "A leitura do chat dos contratos com pendência parou no meio porque o worker foi desligado.",
+            "A leitura do chat dos contratos com pendência parou no meio porque o worker foi desligado ou parado.",
           action:
             "O que já foi lido ficou salvo. Clique em Ler agora para ler os chats de novo.",
         },
@@ -473,6 +473,71 @@ describe("Worker process", () => {
       const read = ids.filter((code) => withPendency[code].items !== null);
 
       expect(read).toHaveLength(reading.chat_read);
+    });
+
+    test("Leaves out a chat read in the last 2 hours with the same status, but not at night", async () => {
+      // A worker with the rule of production on
+      await orchestrator.stopWorker(worker);
+      worker = await orchestrator.startWorker({
+        env: { CHAT_KEPT_MINUTES: "120" },
+      });
+
+      await read([pending(1), pending(2), pending(3)]);
+      expect(source.state.chatRequests).toEqual([1, 2, 3]);
+
+      // 2 changes status, the chat of 3 was read 3 hours ago and 4 comes in
+      await database.query(`
+        UPDATE contract_pendencies SET read_at = now() - interval '3 hours'
+        WHERE contract_id = (SELECT id FROM contracts WHERE source_code = 3);
+      `);
+      source.state.chatRequests.length = 0;
+      const reading = await read([
+        pending(1),
+        sourceContract(2, { review: { status: STATUS.approvedWithPending } }),
+        pending(3),
+        pending(4),
+      ]);
+
+      expect(source.state.chatRequests).toEqual([2, 3, 4]);
+      expect(reading).toMatchObject({
+        chat_total: 3,
+        chat_read: 3,
+        chat_failed: 0,
+        chat_error: null,
+      });
+      expect(reading.cities).toMatchObject([
+        { code: "10", chat_total: 3, chat_read: 3 },
+      ]);
+      expect(worker.readOutput()).toContain(
+        "3 chats read, 0 refused, 1 left as read in the last 120 minutes with the same status",
+      );
+      // What the chat of 1 showed stays
+      expect((await pendencies())[1]).toMatchObject({ error: null });
+
+      // The nightly reading reads every chat again
+      source.state.chatRequests.length = 0;
+      const before = new Date();
+      await orchestrator.sendNightlyJob();
+      const nightly = await retry(async () => {
+        const { rows } = await database.query({
+          text: "SELECT id FROM readings WHERE created_at > $1 ORDER BY created_at DESC LIMIT 1;",
+          values: [before],
+        });
+
+        if (rows.length === 0) {
+          throw new Error("No nightly reading yet");
+        }
+
+        return orchestrator.waitForReading(rows[0].id);
+      }, orchestrator.waitingFor(30));
+
+      expect(nightly.chat_read).toBe(nightly.chat_total);
+      expect(source.state.chatRequests).toEqual(
+        expect.arrayContaining([1, 2, 3, 4]),
+      );
+
+      await orchestrator.stopWorker(worker);
+      worker = await orchestrator.startWorker();
     });
   });
 });

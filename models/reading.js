@@ -203,6 +203,8 @@ async function collect(readingId, { signal, sweepAfter = false } = {}) {
       signal,
       onTheirWay,
       cityCodes: onlyCities,
+      // The nightly reading, of every city, reads every chat again
+      everyChat: sweepAfter && onlyCities === null,
     });
   }
 
@@ -641,7 +643,7 @@ async function recordFailure(readingId, error) {
 async function failInterrupted() {
   const error = {
     name: "InterruptedError",
-    message: "A leitura parou no meio porque o worker foi desligado.",
+    message: "A leitura parou no meio porque o worker foi desligado ou parado.",
     action: 'Clique em "Ler agora" de novo.',
   };
 

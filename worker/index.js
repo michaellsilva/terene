@@ -3,6 +3,7 @@ import { PgBoss } from "pg-boss";
 import database from "#infra/database.js";
 import documents from "#infra/documents.js";
 import queue from "#infra/queue.js";
+import source from "#infra/source.js";
 import vision from "#infra/vision.js";
 import audit from "#models/audit.js";
 import botReview from "#models/bot-review.js";
@@ -13,11 +14,22 @@ import pendency from "#models/pendency.js";
 import reading from "#models/reading.js";
 import review from "#models/review.js";
 import signature from "#models/signature.js";
+import workerPause from "#models/worker-pause.js";
 
 // The worker's queue lives for hours, with its maintenance and schedules: it takes the direct connection
 const boss = new PgBoss(database.directUrl());
 // Long jobs stop between two calls to the external system when the worker shuts down
 const shutdown = new AbortController();
+// The panic button of the status page is looked at this often; while it is pressed, what runs stops
+// before its next request to the source system and nothing new reaches it (models/worker-pause.js)
+const PAUSE_CHECK_MS = 2_000;
+let paused = false;
+let pause = new AbortController();
+// What was asked of the source system is logged this often, when anything was
+const usageLogSeconds = (() => {
+  const value = Number(process.env.SOURCE_USAGE_LOG_SECONDS);
+  return Number.isFinite(value) && value > 0 ? value : 300;
+})();
 
 boss.on("error", (error) => {
   console.error("[worker] pg-boss error:", error);
@@ -25,6 +37,10 @@ boss.on("error", (error) => {
 
 await boss.start();
 await queue.createQueues(boss);
+await checkPause();
+const pauseTimer = setInterval(checkPause, PAUSE_CHECK_MS);
+const usageTimer = setInterval(logUsage, usageLogSeconds * 1_000);
+
 await reading.failInterrupted();
 await pendency.failInterrupted();
 await signature.failInterrupted();
@@ -41,7 +57,7 @@ await boss.work(
   { pollingIntervalSeconds },
   async ([job]) => {
     await reading.collect(job.data.readingId, {
-      signal: AbortSignal.any([job.signal, shutdown.signal]),
+      signal: stopSignal(job),
       sweepAfter: job.data.sweepAfter === true,
     });
   },
@@ -51,7 +67,7 @@ await boss.work(
   queue.names.signatureSweeps,
   { pollingIntervalSeconds },
   async ([job]) => {
-    const signal = AbortSignal.any([job.signal, shutdown.signal]);
+    const signal = stopSignal(job);
     const connection = await signature.run(job.data.sweepId, {
       signal,
       onTheirWay: job.data.onTheirWay === true,
@@ -87,7 +103,7 @@ await boss.work(
   { pollingIntervalSeconds },
   async ([job]) => {
     await contractAction.run(job.data.actionId, {
-      signal: AbortSignal.any([job.signal, shutdown.signal]),
+      signal: stopSignal(job),
     });
   },
 );
@@ -96,7 +112,7 @@ await boss.work(
   queue.names.auditRuns,
   { pollingIntervalSeconds },
   async ([job]) => {
-    const signal = AbortSignal.any([job.signal, shutdown.signal]);
+    const signal = stopSignal(job);
     // Only the worker reads the attached documents: the reader stays out of the app's pages
     await audit.run(job.data.runId, { signal, documents, vision });
 
@@ -113,7 +129,7 @@ await boss.work(
   { pollingIntervalSeconds },
   async ([job]) => {
     await botReview.drain({
-      signal: AbortSignal.any([job.signal, shutdown.signal]),
+      signal: stopSignal(job),
       documents,
       vision,
     });
@@ -131,6 +147,11 @@ await boss.work(
   queue.names.nightlyRefresh,
   { pollingIntervalSeconds },
   async () => {
+    if (paused) {
+      console.log("[worker] nightly reading skipped: the worker is stopped");
+      return;
+    }
+
     await reading.request({ sweepAfter: true });
   },
 );
@@ -147,6 +168,11 @@ await boss.work(
   queue.names.launchRound,
   { pollingIntervalSeconds },
   async () => {
+    if (paused) {
+      console.log("[worker] launch round skipped: the worker is stopped");
+      return;
+    }
+
     try {
       const round = await launchRound.start();
 
@@ -172,8 +198,74 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
   process.once(signal, () => stop(signal));
 }
 
+// A job stops between two requests when the worker shuts down or when the panic button is pressed
+function stopSignal(job) {
+  return AbortSignal.any([job.signal, shutdown.signal, pause.signal]);
+}
+
+// Follows the panic button: pressed, the running jobs are stopped and the source client refuses every
+// request; released, it all goes on with the next job. A database that does not answer keeps things as
+// they were.
+async function checkPause() {
+  let now;
+
+  try {
+    now = await workerPause.isPaused();
+  } catch {
+    return;
+  }
+
+  if (now === paused) {
+    return;
+  }
+
+  paused = now;
+  source.halt(now);
+
+  if (now) {
+    pause.abort();
+    console.log(
+      "[worker] stopped from the status page: nothing more goes to the source system",
+    );
+  } else {
+    pause = new AbortController();
+    console.log("[worker] turned back on from the status page");
+
+    // The contracts left waiting for the bot meanwhile go on
+    try {
+      if (await botReview.hasQueued()) {
+        await boss.send(queue.names.botReviews, {});
+      }
+    } catch (error) {
+      console.error(`[worker] the bot's queue did not wake: ${error.message}`);
+    }
+  }
+}
+
+// "[worker] source system, last 300 s: 75 requests (chat 46, signature 22, list 4, ...)"
+function logUsage() {
+  const { requests, bytes, kinds } = source.takeUsage();
+
+  if (requests === 0) {
+    return;
+  }
+
+  const parts = Object.entries(kinds)
+    .sort(([, first], [, second]) => second - first)
+    .map(([kind, amount]) => `${kind} ${amount}`);
+  const files =
+    bytes > 0 ? ` · ${(bytes / 1_000_000).toFixed(1)} MB of files` : "";
+
+  console.log(
+    `[worker] source system, last ${usageLogSeconds} s: ${requests} requests (${parts.join(", ")})${files}`,
+  );
+}
+
 async function stop(signal) {
   console.log(`[worker] ${signal} received, stopping`);
+  clearInterval(pauseTimer);
+  clearInterval(usageTimer);
+  logUsage();
   shutdown.abort();
   await boss.stop({ graceful: true, timeout: 30_000 });
   console.log("[worker] stopped");

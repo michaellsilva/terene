@@ -658,7 +658,7 @@ describe("Worker process", () => {
         status: "failed",
         error: {
           name: "InterruptedError",
-          message: "A ação parou porque o worker foi desligado.",
+          message: "A ação parou porque o worker foi desligado ou parado.",
         },
       });
       expect(source.state.writes).toEqual([]);

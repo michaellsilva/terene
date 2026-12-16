@@ -28,6 +28,11 @@ const MAX_SIGNATURE_PAGES = 500;
 // The pause between two consultations one by one (a signature detail, a chat), so a long run does not
 // weigh on the system: SOURCE_PAUSE_MS changes it
 const DEFAULT_PAUSE_MS = 500;
+// The panic button of the status page (models/worker-pause.js): while the worker is stopped, no request
+// leaves here. The worker sets it from what the page says (halt).
+let halted = false;
+// What this process asked of the source system, by kind, since the worker last logged it (takeUsage)
+let usage = emptyUsage();
 // A correction request's description past this length is cut: a request says what to fix in a line or two
 const DESCRIPTION_MAX_LENGTH = 300;
 
@@ -689,6 +694,19 @@ async function connect() {
       profile.registration?.attachments.path,
     ].filter(Boolean),
   );
+  // Each path by what it reads, for the count of requests the worker logs
+  const kinds = new Map(
+    [
+      [profile.signIn.path, "sign_in"],
+      [profile.contractList.path, "list"],
+      [profile.signatureList?.path, "signature"],
+      [profile.signatureDetail?.path, "signature"],
+      [profile.chatHistory?.path, "chat"],
+      [profile.registration?.search.path, "registration"],
+      [profile.registration?.detail.path, "registration"],
+      [profile.registration?.attachments.path, "registration"],
+    ].filter(([path]) => Boolean(path)),
+  );
   // Two calls that find the session gone at the same time sign in once
   let renewing = null;
   // The pause between two calls about the same client
@@ -704,6 +722,9 @@ async function connect() {
     }
 
     for (let attempt = 1; ; attempt++) {
+      assertRunning();
+      count(kinds.get(path) ?? "other");
+
       try {
         const target = new URL(path, url);
 
@@ -1515,6 +1536,8 @@ async function connect() {
     }
 
     await sleep(pauseMs, undefined, { signal });
+    assertRunning();
+    count("file");
 
     try {
       const response = await fetch(target, {
@@ -1544,6 +1567,7 @@ async function connect() {
         chunks.push(chunk);
       }
 
+      usage.bytes += size;
       return Buffer.concat(chunks);
     } catch {
       signal?.throwIfAborted();
@@ -1561,6 +1585,8 @@ async function connect() {
     }
 
     await sleep(pauseMs, undefined, { signal });
+    assertRunning();
+    count("file_header");
 
     try {
       const response = await fetch(target, {
@@ -1825,6 +1851,9 @@ async function connect() {
       encodeURIComponent(String(values[key])),
     );
     let response;
+
+    assertRunning();
+    count("action");
 
     try {
       response = await fetch(new URL(path, url), {
@@ -2783,9 +2812,43 @@ function configuredCities() {
   );
 }
 
+function halt(value) {
+  halted = value === true;
+}
+
+function assertRunning() {
+  if (halted) {
+    throw new SourceError({
+      message:
+        'O worker está parado: alguém clicou em "Parar o worker" na tela de status.',
+      action:
+        'Para o Terene voltar a ler o sistema de origem, clique em "Ligar o worker" na tela de status.',
+    });
+  }
+}
+
+function emptyUsage() {
+  return { requests: 0, bytes: 0, kinds: {} };
+}
+
+function count(kind) {
+  usage.requests++;
+  usage.kinds[kind] = (usage.kinds[kind] ?? 0) + 1;
+}
+
+// What this process asked of the source system since the last call: { requests, bytes (of the files
+// read), kinds: { chat: 46, list: 4, ... } }. Each try of a request counts.
+function takeUsage() {
+  const taken = usage;
+  usage = emptyUsage();
+  return taken;
+}
+
 const source = {
   connect,
   configuredCities,
+  halt,
+  takeUsage,
 };
 
 export default source;

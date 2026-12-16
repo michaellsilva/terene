@@ -170,6 +170,8 @@ Em Com pendência e Aprovado com pendência, a lista tem a coluna "Pendência", 
 - Das pessoas, as solicitações de correção ainda abertas ou em andamento: o campo ("Dados pessoais › Estado civil") e a descrição que o conferente escreveu, cortada em 300 caracteres. Quando o mesmo campo é pedido de novo, vale o pedido mais novo.
 - Quem escreveu por último e quando, sem o texto.
 
+Fora da leitura da madrugada (a rodada do lançamento, o "Ler agora"), o chat lido há menos de 2 horas não é lido de novo enquanto o contrato tiver o mesmo status daquela leitura: o pedido de um conferente quase sempre vem com uma mudança de status, e é o chat que mais pesa no sistema de origem. O contrato que mudou de status, o que nunca teve o chat lido e o que teve o chat recusado são lidos sempre; a leitura da madrugada lê todos; o "Atualizar" e o menu de ações leem o chat do contrato na hora. Esses chats saem do total da leitura, e o log do worker conta quantos ficaram de fora. `CHAT_KEPT_MINUTES` muda as 2 horas (120), e 0 lê todos os chats em toda leitura.
+
 Nada pessoal é guardado: nem o texto da conversa, nem o nome de quem falta assinar (só se é corretor ou comprador). O nome do cliente, números (CPF, RG, telefone, datas) e e-mails são mascarados nas listas da conferência automática e nas descrições das solicitações; uma descrição que era só uma data, um número ou o nome do cliente é descartada. Outros nomes escritos na descrição, como o de um cônjuge, não são reconhecidos. Se o sistema recusar um chat, fica o que foi visto na leitura anterior, com o aviso ao lado.
 
 A consulta fica no perfil, em `chatHistory`, com os campos da solicitação em `request` (`field` e `description`) e o formato das mensagens da conferência automática em `automaticState`.
@@ -332,7 +334,10 @@ A barra da conta tem o link da tela de status (`/status`), que se atualiza sozin
 - **Leitura automática**: o horário que o worker agendou (`NIGHTLY_REFRESH_CRON`), ou "Desligada".
 - **Rodada do lançamento**: os horários da rodada (`LAUNCH_ROUND_CRON`), ou "Desligada". As leituras e verificações da rodada mostram, embaixo da hora, a cidade que leram.
 - **Banco de dados**: as conexões abertas; a versão, só para administradores.
+- **Botão de pânico**, só para administradores (`update:worker`): "Parar o worker" (com um segundo clique, "Parar agora") para na hora tudo o que o Terene pede ao sistema de origem. O worker olha o botão a cada 2 segundos; o que estiver rodando (leitura, chats, assinaturas, auditoria, bot, ações) para antes do próximo pedido e termina com falha, guardando o que já leu; as rodadas agendadas são puladas; o que for pedido depois termina com falha, dizendo que o worker está parado. Enquanto isso, a tela mostra a todos quem parou e quando, e o card do worker diz "Parado". "Ligar o worker" volta ao normal a partir do próximo trabalho, e o bot retoma os contratos que esperavam. O worker continua ligado e dando sinal; para desligá-lo de vez na máquina dele, `systemctl --user stop terene-worker`.
 - **Leituras** e **Verificações de assinatura**: as 10 últimas de cada, com a situação (na fila, lendo, concluída ou falhou, com o erro), a duração e os números. Das leituras, os contratos e os chats lidos; das verificações, os contratos, quantos a lista de pedidos resolveu, quantos pedidos foram lidos e quantos o sistema de origem recusou.
+
+A cada 5 minutos em que pediu alguma coisa ao sistema de origem, o worker escreve no log quantos pedidos fez, por tipo (login, lista, chat, assinatura, cadastro, arquivo, cabeçalho de arquivo, ação) e quantos MB de anexos baixou: `[worker] source system, last 300 s: 75 requests (chat 46, signature 22, list 4, sign_in 3)`. `SOURCE_USAGE_LOG_SECONDS` muda os 5 minutos.
 
 ## Produção
 
