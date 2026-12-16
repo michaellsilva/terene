@@ -1,0 +1,728 @@
+import Head from "next/head";
+import { useMemo, useState } from "react";
+import AccountBar from "#components/account-bar.js";
+import {
+  ActiveState,
+  Dot,
+  isActive,
+  queueText,
+  sendToBot,
+  unitOf,
+  useBotQueue,
+  WorkerWarning,
+} from "#components/bot-queue.js";
+import BotHeader from "#components/bot-tabs.js";
+import ChipRow from "#components/chip-row.js";
+import ForbiddenPage from "#components/forbidden-page.js";
+import { countOf, formatMoment } from "#components/format.js";
+import NoCities from "#components/no-cities.js";
+import { Notice } from "#components/notice.js";
+import { PlaceFilters } from "#components/report-parts.js";
+import controller from "#infra/controller.js";
+import { ServiceError, ValidationError } from "#infra/errors.js";
+import authorization from "#models/authorization.js";
+import botReview from "#models/bot-review.js";
+import contractSearch from "#models/contract-search.js";
+import contractStatus from "#models/contract-status.js";
+import reviewRules from "#models/review-rules.js";
+import review from "#models/review.js";
+import styles from "../../styles/bot.module.css";
+import contracts from "../../styles/contracts.module.css";
+import layout from "../../styles/layout.module.css";
+import report from "../../styles/report.module.css";
+
+// The "Conferir" tab of the review bot's page (components/bot-tabs.js), for administrators while its
+// opinions are measured: choose contracts on their way and send them to the bot, which reads each one
+// again, audits its registration and gives its opinion now instead of at the nightly round; follow the
+// queue; and say whether each opinion is right.
+const ALL = reviewRules.allVerdicts;
+
+export const getServerSideProps = controller.guardPage(
+  "read:audit",
+  loadProps,
+  { list: null },
+);
+
+async function loadProps({ query }, user) {
+  try {
+    const statusFilter = single(query.status) ?? null;
+    const verdictFilter = single(query.parecer) ?? ALL;
+
+    if (
+      (statusFilter !== null && !reviewRules.statuses.includes(statusFilter)) ||
+      (verdictFilter !== ALL &&
+        !reviewRules.verdicts.some(({ id }) => id === verdictFilter))
+    ) {
+      throw new ValidationError({ message: "Filtro desconhecido." });
+    }
+
+    const place = {
+      user,
+      city: single(query.cidade),
+      development: single(query.empreendimento),
+    };
+    const opinions = review.listLatest({ ...place, verdict: ALL });
+    const [list, reviews, overview] = await Promise.all([
+      opinions,
+      botReview.listRecent(user),
+      botReview.overview({ ...place, opinions }),
+    ]);
+
+    return {
+      props: {
+        list: narrow(list, statusFilter, verdictFilter),
+        reviews,
+        overview,
+        maxPerRequest: botReview.maxPerRequest,
+        databaseError: null,
+      },
+    };
+  } catch (error) {
+    // A filter that does not exist goes back to the page without filters
+    if (error instanceof ValidationError) {
+      return { redirect: { destination: "/bot/conferir", permanent: false } };
+    }
+
+    if (!(error instanceof ServiceError)) {
+      throw error;
+    }
+
+    return {
+      props: {
+        list: null,
+        databaseError: { message: error.message, action: error.action },
+      },
+    };
+  }
+}
+
+// The contracts of the place chosen, by status and by the bot's last opinion. The counts of each row of
+// filters go with the choice made in the other one.
+function narrow(list, statusFilter, verdictFilter) {
+  const ofVerdict = (verdict) => (item) =>
+    verdict === ALL || item.verdict === verdict;
+  const ofStatus = (wanted) => (item) =>
+    wanted === null || item.status === wanted;
+  const byVerdict = list.contracts.filter(ofVerdict(verdictFilter));
+  const byStatus = list.contracts.filter(ofStatus(statusFilter));
+
+  return {
+    latestReading: list.latestReading,
+    cities: list.cities,
+    city: list.city,
+    developments: list.developments,
+    development: list.development,
+    status: statusFilter,
+    verdict: verdictFilter,
+    status_counts: Object.fromEntries([
+      [ALL, byVerdict.length],
+      ...reviewRules.statuses.map((id) => [
+        id,
+        byVerdict.filter(ofStatus(id)).length,
+      ]),
+    ]),
+    verdict_counts: Object.fromEntries([
+      [ALL, byStatus.length],
+      ...reviewRules.verdicts.map(({ id }) => [
+        id,
+        byStatus.filter(ofVerdict(id)).length,
+      ]),
+    ]),
+    contracts: byStatus.filter(ofVerdict(verdictFilter)).map((item) => ({
+      source_code: item.source_code,
+      city: item.city,
+      development: item.development,
+      identifier: item.identifier,
+      block: item.block,
+      lot: item.lot,
+      broker: item.broker,
+      reviewer: item.reviewer,
+      status: item.status,
+      verdict: item.verdict,
+    })),
+  };
+}
+
+export default function CheckPage(props) {
+  if (props.forbidden) {
+    return <ForbiddenPage user={props.user} title="Bot de conferência" />;
+  }
+
+  return <Check {...props} />;
+}
+
+function Check({
+  user,
+  list,
+  reviews,
+  overview = null,
+  maxPerRequest = 0,
+  databaseError,
+}) {
+  const { queue, setQueue, reload } = useBotQueue(reviews, overview?.summary);
+  const [search, setSearch] = useState("");
+  const [selected, setSelected] = useState([]);
+  const [sending, setSending] = useState(false);
+  const [notice, setNotice] = useState(null);
+  const seesNoCity = authorization.visibleCities(user)?.length === 0;
+  const canSend = authorization.can(user, "create:bot_review");
+  const canJudge = authorization.can(user, "create:review_feedback");
+  const shown = useMemo(
+    () => (list ? contractSearch.filter(list.contracts, search) : []),
+    [list, search],
+  );
+
+  function toggle(code) {
+    setSelected((codes) =>
+      codes.includes(code)
+        ? codes.filter((other) => other !== code)
+        : [...codes, code],
+    );
+  }
+
+  const shownCodes = shown.map(({ source_code: code }) => code);
+  const allShownSelected =
+    shownCodes.length > 0 &&
+    shownCodes.every((code) => selected.includes(code));
+
+  function toggleShown() {
+    setSelected((codes) =>
+      allShownSelected
+        ? codes.filter((code) => !shownCodes.includes(code))
+        : [...new Set([...codes, ...shownCodes])],
+    );
+  }
+
+  async function send() {
+    setSending(true);
+    setNotice(null);
+
+    const { sent, notice: line } = await sendToBot(selected);
+    setNotice(line);
+
+    if (sent) {
+      setSelected([]);
+      await reload();
+    }
+
+    setSending(false);
+  }
+
+  function judged(reviewId, feedback) {
+    setQueue((current) => ({
+      ...current,
+      reviews: current.reviews.map((item) =>
+        item.review_id === reviewId ? { ...item, feedback } : item,
+      ),
+    }));
+  }
+
+  const tooMany = selected.length > maxPerRequest;
+
+  return (
+    <>
+      <Head>
+        <title>Terene · Conferir com o bot</title>
+      </Head>
+      <main className={`${layout.page} ${layout.wide}`}>
+        <AccountBar user={user} />
+        <BotHeader
+          current="check"
+          overview={list?.latestReading && !seesNoCity ? overview : null}
+          summary={queue.summary}
+          place={list}
+        />
+
+        {databaseError && (
+          <Notice tone="critical">
+            {`${databaseError.message} ${databaseError.action}`}
+          </Notice>
+        )}
+
+        {list && seesNoCity && <NoCities />}
+
+        {list && !seesNoCity && !list.latestReading && (
+          <div className={layout.empty}>
+            <p>
+              Nenhuma leitura concluída ainda. A leitura roda toda madrugada.
+            </p>
+          </div>
+        )}
+
+        {list?.latestReading && !seesNoCity && (
+          <>
+            <WorkerWarning state={overview?.worker_state} />
+            {notice && <Notice tone={notice.tone}>{notice.text}</Notice>}
+            <div className={styles.columns}>
+              <section className={styles.picker} aria-labelledby="pick-title">
+                <div className={report.filters}>
+                  <PlaceFilters
+                    data={list}
+                    hrefFor={(place) =>
+                      hrefFor({
+                        ...place,
+                        status: list.status,
+                        verdict: list.verdict,
+                      })
+                    }
+                  />
+                  <StatusFilter list={list} />
+                  <VerdictFilter list={list} />
+                </div>
+                <div className={contracts.listHeader}>
+                  <h2 id="pick-title" className={contracts.listTitle}>
+                    Escolher contratos
+                    <span className={contracts.listCount}>
+                      {countOf(shown.length, "contrato", "contratos")}
+                    </span>
+                  </h2>
+                  <input
+                    type="search"
+                    className={contracts.search}
+                    aria-label="Buscar na lista"
+                    placeholder="QD, LT, corretor ou atendente"
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                  />
+                </div>
+                {canSend && (
+                  <div className={styles.toolbar}>
+                    <span className={styles.selectionCount}>
+                      {countOf(selected.length, "selecionado", "selecionados")}
+                    </span>
+                    <button
+                      type="button"
+                      className={layout.button}
+                      onClick={send}
+                      disabled={selected.length === 0 || tooMany || sending}
+                    >
+                      {sending ? "Mandando…" : "Conferir agora"}
+                    </button>
+                  </div>
+                )}
+                {tooMany && (
+                  <p className={styles.hint}>
+                    {`Mande no máximo ${maxPerRequest} contratos de cada vez.`}
+                  </p>
+                )}
+                <PickTable
+                  list={list}
+                  shown={shown}
+                  canSend={canSend}
+                  selected={selected}
+                  allShownSelected={allShownSelected}
+                  onToggle={toggle}
+                  onToggleShown={toggleShown}
+                />
+              </section>
+              <Queue
+                reviews={queue.reviews}
+                summary={queue.summary}
+                canJudge={canJudge}
+                onJudged={judged}
+              />
+            </div>
+          </>
+        )}
+      </main>
+    </>
+  );
+}
+
+function StatusFilter({ list }) {
+  return (
+    <ChipRow
+      label="Status"
+      items={[
+        { key: ALL, label: "Em andamento", value: null },
+        ...reviewRules.statuses
+          .filter((id) => list.status_counts[id] > 0 || list.status === id)
+          .map((id) => ({
+            key: id,
+            label: contractStatus.find(id).label,
+            color: contractStatus.find(id).color,
+            value: id,
+          })),
+      ].map((item) => ({
+        key: item.key,
+        label: item.label,
+        color: item.color,
+        count: list.status_counts[item.key],
+        href: hrefFor({
+          city: list.city,
+          development: list.development,
+          status: item.value,
+          verdict: list.verdict,
+        }),
+        current: list.status === item.value,
+      }))}
+    />
+  );
+}
+
+function VerdictFilter({ list }) {
+  return (
+    <ChipRow
+      label="Último parecer"
+      items={[
+        { key: ALL, label: "Todos" },
+        ...reviewRules.verdicts.map((verdict) => ({
+          key: verdict.id,
+          label: verdict.label,
+          color: verdict.color,
+        })),
+      ].map((item) => ({
+        ...item,
+        count: list.verdict_counts[item.key],
+        href: hrefFor({
+          city: list.city,
+          development: list.development,
+          status: list.status,
+          verdict: item.key,
+        }),
+        current: list.verdict === item.key,
+      }))}
+    />
+  );
+}
+
+function PickTable({
+  list,
+  shown,
+  canSend,
+  selected,
+  allShownSelected,
+  onToggle,
+  onToggleShown,
+}) {
+  if (shown.length === 0) {
+    return <p className={contracts.listEmpty}>Nenhum contrato neste filtro.</p>;
+  }
+
+  const showCity = list.city === null && list.cities.length > 1;
+  const showDevelopment = list.development === null;
+
+  return (
+    <div className={contracts.tableScroll}>
+      <table className={contracts.table}>
+        <thead>
+          <tr>
+            {canSend && (
+              <th scope="col" className={styles.checkCell}>
+                <label className={styles.checkLabel}>
+                  <input
+                    type="checkbox"
+                    checked={allShownSelected}
+                    onChange={onToggleShown}
+                    aria-label="Selecionar todos os da lista"
+                  />
+                </label>
+              </th>
+            )}
+            <th scope="col" className={contracts.unit}>
+              Código
+            </th>
+            <th scope="col" className={contracts.unit}>
+              Identificador
+            </th>
+            <th scope="col">Corretor</th>
+            <th scope="col">Atendente</th>
+            <th scope="col">Status</th>
+            <th scope="col">Último parecer</th>
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map((item) => (
+            <tr key={item.source_code}>
+              {canSend && (
+                <td className={styles.checkCell}>
+                  <label className={styles.checkLabel}>
+                    <input
+                      type="checkbox"
+                      checked={selected.includes(item.source_code)}
+                      onChange={() => onToggle(item.source_code)}
+                      aria-label={`Selecionar ${unitOf(item)}`}
+                    />
+                  </label>
+                </td>
+              )}
+              <td className={contracts.unit}>{item.source_code}</td>
+              <td>
+                <span className={contracts.unit}>{unitOf(item)}</span>
+                {(showCity || showDevelopment) && (
+                  <span className={styles.place}>
+                    {[
+                      showCity && item.city,
+                      showDevelopment && item.development,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                )}
+              </td>
+              <td>{item.broker ?? "–"}</td>
+              <td>{item.reviewer ?? "–"}</td>
+              <td>{contractStatus.find(item.status).label}</td>
+              <td>
+                <Verdict id={item.verdict} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// The contracts sent to the bot: waiting, being checked, and the ones checked in the last days with the
+// opinion it gave
+function Queue({ reviews, summary, canJudge, onJudged }) {
+  return (
+    <section className={styles.queue} aria-labelledby="queue-title">
+      <div className={styles.queueHeader}>
+        <h2 id="queue-title" className={styles.queueTitle}>
+          Fila do bot
+        </h2>
+        {summary && (
+          <span className={styles.queueCount}>{queueText(summary)}</span>
+        )}
+      </div>
+      {reviews.length === 0 ? (
+        <p className={styles.empty}>
+          Nenhum contrato mandado para o bot nos últimos 7 dias.
+        </p>
+      ) : (
+        <ul className={styles.items}>
+          {reviews.map((item) => (
+            <QueueItem
+              key={item.id}
+              item={item}
+              canJudge={canJudge}
+              onJudged={onJudged}
+            />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function QueueItem({ item, canJudge, onJudged }) {
+  const [disagreeing, setDisagreeing] = useState(false);
+  const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [failure, setFailure] = useState(null);
+
+  async function judge(agrees, text = null) {
+    setSaving(true);
+    setFailure(null);
+
+    try {
+      const response = await fetch(
+        `/api/v1/reviews/${item.review_id}/feedback`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ agrees, note: text }),
+        },
+      );
+      const body = await response.json();
+
+      if (!response.ok) {
+        setFailure(`${body.message} ${body.action}`);
+        return;
+      }
+
+      onJudged(item.review_id, { agrees: body.agrees, note: body.note });
+      setDisagreeing(false);
+      setNote("");
+    } catch {
+      setFailure("Não deu para falar com o Terene. Tente de novo.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <li className={styles.item}>
+      <div className={styles.itemHead}>
+        <span className={styles.unit}>{unitOf(item)}</span>
+        <span className={styles.muted}>{timeOf(item)}</span>
+      </div>
+      <State item={item} />
+      {item.status === "done" && item.reasons?.length > 0 && (
+        <ul className={styles.reasons}>
+          {item.reasons.map((reason) => (
+            <li key={reviewRules.keyOf(reason)}>
+              {reviewRules.describe(reason)}
+            </li>
+          ))}
+        </ul>
+      )}
+      {item.status === "done" && item.status_before !== item.status_after && (
+        <span className={styles.muted}>
+          {`Mudou de ${contractStatus.find(item.status_before).label} para ${contractStatus.find(item.status_after).label}`}
+        </span>
+      )}
+      {item.error && (
+        <span
+          className={item.status === "failed" ? styles.error : styles.muted}
+        >
+          {[item.error.message, item.error.action].filter(Boolean).join(" ")}
+        </span>
+      )}
+      {item.status === "done" && item.review_id && canJudge && (
+        <Feedback
+          item={item}
+          disagreeing={disagreeing}
+          note={note}
+          saving={saving}
+          onAgree={() => judge(true)}
+          onDisagree={() => setDisagreeing(true)}
+          onNote={setNote}
+          onSend={() => judge(false, note)}
+          onCancel={() => setDisagreeing(false)}
+        />
+      )}
+      {failure && <span className={styles.error}>{failure}</span>}
+    </li>
+  );
+}
+
+function State({ item }) {
+  if (isActive(item)) {
+    return <ActiveState item={item} />;
+  }
+
+  if (item.status === "failed") {
+    return <Dot color="#dc3c3d" label="Não deu para conferir" />;
+  }
+
+  if (item.verdict === null) {
+    return (
+      <Dot
+        color="#9ba6a2"
+        label={`Saiu dos em andamento: ${contractStatus.find(item.status_after).label}`}
+      />
+    );
+  }
+
+  const verdict = reviewRules.findVerdict(item.verdict);
+
+  return <Dot color={verdict.color} label={verdict.label} strong />;
+}
+
+function Feedback({
+  item,
+  disagreeing,
+  note,
+  saving,
+  onAgree,
+  onDisagree,
+  onNote,
+  onSend,
+  onCancel,
+}) {
+  if (disagreeing) {
+    const field = `note-${item.id}`;
+
+    return (
+      <div className={styles.noteForm}>
+        <label htmlFor={field} className={styles.muted}>
+          O que o bot errou? (opcional)
+        </label>
+        <input
+          id={field}
+          className={styles.noteInput}
+          value={note}
+          maxLength={300}
+          onChange={(event) => onNote(event.target.value)}
+        />
+        <div className={styles.feedback}>
+          <button
+            type="button"
+            className={styles.feedbackButton}
+            onClick={onSend}
+            disabled={saving}
+          >
+            Enviar
+          </button>
+          <button
+            type="button"
+            className={styles.feedbackButton}
+            onClick={onCancel}
+            disabled={saving}
+          >
+            Cancelar
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={styles.feedback}>
+      {item.feedback && (
+        <span className={styles.muted}>
+          {item.feedback.agrees
+            ? "Você concordou."
+            : `Você discordou${item.feedback.note ? `: ${item.feedback.note}` : "."}`}
+        </span>
+      )}
+      <button
+        type="button"
+        className={styles.feedbackButton}
+        onClick={onAgree}
+        disabled={saving}
+        aria-pressed={item.feedback?.agrees === true}
+      >
+        Concordo
+      </button>
+      <button
+        type="button"
+        className={styles.feedbackButton}
+        onClick={onDisagree}
+        disabled={saving}
+        aria-pressed={item.feedback?.agrees === false}
+      >
+        Discordo
+      </button>
+    </div>
+  );
+}
+
+function Verdict({ id }) {
+  const verdict = reviewRules.findVerdict(id);
+
+  return <Dot color={verdict.color} label={verdict.label} />;
+}
+
+function timeOf(item) {
+  if (item.finished_at) {
+    return `às ${formatMoment(item.finished_at).split(" às ")[1]}`;
+  }
+
+  return `pedido às ${formatMoment(item.created_at).split(" às ")[1]}`;
+}
+
+function hrefFor({
+  city = null,
+  development = null,
+  status: wanted = null,
+  verdict = ALL,
+}) {
+  const query = new URLSearchParams(
+    Object.entries({
+      cidade: city,
+      empreendimento: development,
+      status: wanted,
+      parecer: verdict === ALL ? null : verdict,
+    }).filter(([, value]) => value),
+  ).toString();
+
+  return query ? `/bot/conferir?${query}` : "/bot/conferir";
+}
+
+function single(value) {
+  return (Array.isArray(value) ? value[0] : value) || undefined;
+}

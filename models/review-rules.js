@@ -60,6 +60,7 @@ const REQUEST_STATES = ["request", "new_file", "answered"];
 
 const verdictsById = new Map(VERDICTS.map((verdict) => [verdict.id, verdict]));
 const kindRank = new Map(KINDS.map(({ id }, index) => [id, index]));
+const verdictOfKind = new Map(KINDS.map(({ id, verdict }) => [id, verdict]));
 
 // contract: { audit, items, signature }.
 // - audit: { verdict, findings, facts } as the audit saved them, or null when it never read the
@@ -251,6 +252,39 @@ function describe(reason) {
   }
 }
 
+// The reasons that decided the opinion: the ones of the kinds that ask for it
+function decisive({ verdict, reasons }) {
+  return reasons.filter((reason) => verdictOfKind.get(reason.kind) === verdict);
+}
+
+// The reason in a few words, for a line under its opinion, which already says the rest: "comprovante de
+// endereço" of a request to check again, "falta o comprador" of a signature
+function describeBriefly(reason) {
+  switch (reason.kind) {
+    case "answered":
+    case "new_file":
+      return lowerFirst(pendencySubject.find(reason.subject).label);
+    case "signature":
+      return lowerFirst(signatureStatus.find(reason.state).label);
+    default:
+      return lowerFirst(describe(reason));
+  }
+}
+
+// What a contract lacks, by the name to count the contracts by. A request of a reviewer and a finding of
+// the audit about the same subject are the same thing to fix; a finding the reviewers have no subject
+// for goes by its own name.
+function lackOf(reason) {
+  const subject =
+    reason.kind === "request"
+      ? reason.subject
+      : auditRules.subjectOf(reason.finding);
+
+  return subject
+    ? pendencySubject.find(subject).label
+    : (reason.finding.label ?? auditRules.describeKind(reason.finding));
+}
+
 // "Endereço secundário" in the middle of a sentence; "CEP" stays as it is
 function lowerFirst(label) {
   return /^\p{Lu}\p{Ll}/u.test(label)
@@ -269,6 +303,9 @@ const reviewRules = {
   opine,
   keyOf,
   describe,
+  decisive,
+  describeBriefly,
+  lackOf,
 };
 
 export default reviewRules;

@@ -18,6 +18,7 @@ import reviewRules from "#models/review-rules.js";
 import review from "#models/review.js";
 import status from "#models/status.js";
 import visionCost from "#models/vision-cost.js";
+import workerPause from "#models/worker-pause.js";
 
 // The review bot's queue: contracts on their way that someone sent to the bot from its page, to be
 // checked now instead of at the nightly round. The worker takes them one at a time: it reads the
@@ -338,9 +339,10 @@ async function overview({
   opinions = null,
   audits = null,
 }) {
-  const [summary, worker, opinionList, auditList] = await Promise.all([
+  const [summary, worker, paused, opinionList, auditList] = await Promise.all([
     summarize(user),
     status.getWorker(),
+    workerPause.isPaused(),
     opinions ??
       review.listLatest({
         user,
@@ -361,7 +363,8 @@ async function overview({
   return {
     summary,
     nightly: worker.nightly,
-    worker_state: worker.state,
+    // Stopped by the panic button, the worker refuses what is sent, whether it is on or not
+    worker_state: paused ? "paused" : worker.state,
     ready: opinionList.verdict_counts.approve,
     findings: auditList.verdict_counts.findings,
   };

@@ -421,11 +421,11 @@ describe("Worker process", () => {
         responseBody.contracts.map(({ source_code: code }) => code),
       ).toEqual([2]);
       expect(responseBody.shadow.verdicts).toEqual([
-        { verdict: "approve", approved: 0, turned_pendency: 0 },
-        { verdict: "signature", approved: 1, turned_pendency: 0 },
-        { verdict: "recheck", approved: 0, turned_pendency: 0 },
-        { verdict: "pendency", approved: 0, turned_pendency: 0 },
-        { verdict: "unknown", approved: 0, turned_pendency: 0 },
+        { verdict: "approve", approved: 0, turned_pendency: 0, decided: 0 },
+        { verdict: "signature", approved: 1, turned_pendency: 0, decided: 1 },
+        { verdict: "recheck", approved: 0, turned_pendency: 0, decided: 0 },
+        { verdict: "pendency", approved: 0, turned_pendency: 0, decided: 0 },
+        { verdict: "unknown", approved: 0, turned_pendency: 0, decided: 0 },
       ]);
     });
   });

@@ -289,10 +289,11 @@ function toContract(row, reading) {
 }
 
 // What became of the contracts the bot gave an opinion of: { since, verdicts: [{ verdict, approved,
-// turned_pendency }] }, or null before the first opinion was kept. approved: contracts approved since,
-// by the last opinion the bot had of each; turned_pendency: contracts the bot had this opinion of and
-// where a reviewer later asked for something that was not in the chat then, which for "approve" is
-// the mistake that costs most. What the bot itself came to see later (an audit that ran, a chat it
+// turned_pendency, decided }] }, or null before the first opinion was kept. approved: contracts approved
+// since, by the last opinion the bot had of each; turned_pendency: contracts the bot had this opinion of
+// and where a reviewer later asked for something that was not in the chat then, which for "approve" is
+// the mistake that costs most; decided: the contracts in one or the other, each once, the ones the share
+// of mistakes is of. What the bot itself came to see later (an audit that ran, a chat it
 // had not read) is not a reviewer disagreeing.
 function summarizeShadow(history) {
   if (history.length === 0) {
@@ -303,15 +304,19 @@ function summarizeShadow(history) {
     verdict: id,
     approved: 0,
     turned_pendency: 0,
+    decided: 0,
   }));
   const byId = new Map(verdicts.map((counts) => [counts.verdict, counts]));
 
   for (const row of history) {
+    const decided = new Set();
+
     if (APPROVED_STATUSES.includes(row.status)) {
       const last = byId.get(row.opinions.at(-1).verdict);
 
       if (last) {
         last.approved++;
+        decided.add(last);
       }
     }
 
@@ -329,7 +334,12 @@ function summarizeShadow(history) {
 
       if (counts) {
         counts.turned_pendency++;
+        decided.add(counts);
       }
+    }
+
+    for (const counts of decided) {
+      counts.decided++;
     }
   }
 

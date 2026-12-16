@@ -406,11 +406,21 @@ describe("GET /api/v1/reviews", () => {
         shadow: {
           since: "2026-12-02T06:30:00.000Z",
           verdicts: [
-            { verdict: "approve", approved: 1, turned_pendency: 1 },
-            { verdict: "signature", approved: 1, turned_pendency: 0 },
-            { verdict: "recheck", approved: 0, turned_pendency: 0 },
-            { verdict: "pendency", approved: 0, turned_pendency: 0 },
-            { verdict: "unknown", approved: 0, turned_pendency: 0 },
+            { verdict: "approve", approved: 1, turned_pendency: 1, decided: 2 },
+            {
+              verdict: "signature",
+              approved: 1,
+              turned_pendency: 0,
+              decided: 1,
+            },
+            { verdict: "recheck", approved: 0, turned_pendency: 0, decided: 0 },
+            {
+              verdict: "pendency",
+              approved: 0,
+              turned_pendency: 0,
+              decided: 0,
+            },
+            { verdict: "unknown", approved: 0, turned_pendency: 0, decided: 0 },
           ],
         },
         contracts: [

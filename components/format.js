@@ -7,6 +7,10 @@ const percentFormat = new Intl.NumberFormat("pt-BR", {
   minimumFractionDigits: 1,
   maximumFractionDigits: 1,
 });
+const dollarFormat = new Intl.NumberFormat("pt-BR", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
 const WEEKDAYS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 const momentFormat = new Intl.DateTimeFormat("pt-BR", {
   timeZone: DISPLAY_TIME_ZONE,
@@ -26,6 +30,11 @@ const dateFormat = new Intl.DateTimeFormat("pt-BR", {
 
 export function formatInteger(value) {
   return integerFormat.format(value);
+}
+
+// "US$ 0,55"
+export function formatDollars(value) {
+  return `US$ ${dollarFormat.format(value)}`;
 }
 
 // "05/12 às 16h00"
