@@ -34,6 +34,9 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  // A test that fails halfway leaves no stop behind for the next file of its lane
+  await database.query("TRUNCATE worker_pauses;");
+
   if (worker) {
     await orchestrator.stopWorker(worker);
     worker = null;
@@ -67,7 +70,8 @@ describe("Worker process", () => {
       worker = await orchestrator.startWorker();
       const ids = [1, 2, 3, 4, 5, 6, 7, 8];
       source.setContracts(ids.map((id) => pending(id)));
-      source.state.chatDelay = 300;
+      // Each chat takes longer than the worker takes to see the button (every 2 seconds)
+      source.state.chatDelay = 1_000;
 
       const { id } = await orchestrator.requestReading();
       await retry(
