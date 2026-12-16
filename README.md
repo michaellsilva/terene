@@ -198,7 +198,7 @@ Cada tela tem dois botões:
 
 ## Auditoria dos cadastros
 
-A página inicial tem, para administradores, o link do bot de conferência (`/bot`), que tem três abas: "Conferir", "Parecer" e "Auditoria dos aprovados" (`/bot/auditoria`). O Terene lê o cadastro do cliente de cada contrato e diz o que falta nele. A aba da auditoria mostra só os aprovados: é o controle de qualidade da conferência, porque um achado num aprovado é algo que passou. Os achados dos contratos em andamento aparecem no parecer de cada um, na aba "Parecer".
+A página inicial tem, para administradores, o link do bot de conferência (`/bot`), que tem quatro abas: "Painel", "Conferir" (`/bot/conferir`), "Parecer" (`/bot/parecer`) e "Auditoria dos aprovados" (`/bot/auditoria`). O Terene lê o cadastro do cliente de cada contrato e diz o que falta nele. A aba da auditoria mostra só os aprovados: é o controle de qualidade da conferência, porque um achado num aprovado é algo que passou. Os achados dos contratos em andamento aparecem no parecer de cada um, na aba "Parecer".
 
 "Auditar cadastros" põe na fila uma rodada dos aprovados; a rodada da madrugada audita também os em andamento. Para cada contrato da última leitura, um de cada vez e com a pausa de `SOURCE_PAUSE_MS`, o worker:
 
@@ -313,14 +313,24 @@ O parecer está em sombra: só administradores veem. Toda vez que uma rodada da 
 
 A rota é `GET /api/v1/reviews` (`city`, `development` e `verdict`).
 
+### Painel do bot
+
+A aba "Painel" (`/bot`), a primeira da página do bot, junta o que fazer agora e como o bot está indo, na cidade e no empreendimento escolhidos. Ela só usa o que o Terene já guarda (`models/bot-dashboard.js`):
+
+- **Números**: quantos contratos em andamento podem ser aprovados, quantos o bot conferiu hoje, o "Pode aprovar" errado (dos contratos que o bot disse que podiam ser aprovados e que os conferentes já decidiram, em quantos eles pediram algo depois), quantas respostas "Concordo" o bot teve e o custo do modelo com visão no mês. O que o bot conferiu e o custo são de todas as cidades da conta, e a tela diz isso quando há filtro.
+- **Pode aprovar, Conferir de novo e Só falta assinatura**: os 5 contratos enviados há mais tempo em cada parecer, com o corretor e o motivo. O botão de cada quadro abre a lista inteira na aba "Parecer".
+- **Tem pendência, por corretor** e **O que mais falta**: de quem são os contratos com pendência e o que falta neles. Um pedido do conferente e um achado da auditoria sobre o mesmo assunto contam uma vez só em cada contrato.
+- **Não sei**: por que o bot não sabe dizer. "Conferir agora" manda esses contratos para a fila do bot, até 50 de cada vez, depois de um segundo clique: cada um é lido de novo no sistema de origem.
+- **Parecer por empreendimento**, **Contratos conferidos por dia** (os últimos 7 dias, a pedido e nas rodadas da auditoria) e a **Fila do bot**, que se atualiza sozinha enquanto houver contrato esperando.
+
 ### Bot de conferência
 
-A aba "Conferir" da página do bot (`/bot`) manda contratos para o bot conferir agora, em vez de esperar a rodada das 3h:
+A aba "Conferir" da página do bot (`/bot/conferir`) manda contratos para o bot conferir agora, em vez de esperar a rodada das 3h:
 
 - **Escolher contratos**: os em andamento da última leitura, com os filtros de cidade, empreendimento, status e último parecer, a busca da lista e uma caixa em cada linha. "Conferir agora" manda os marcados, até 50 de cada vez.
 - **Fila do bot**: os que esperam, o que está sendo conferido e os conferidos nos últimos 7 dias, cada um com o parecer e os motivos. A fila se atualiza sozinha enquanto houver contrato esperando.
 - **Concordo / Discordo**: o que a pessoa acha do parecer, com uma nota opcional de até 300 caracteres sobre o que o bot errou. Uma resposta por pessoa para cada parecer, que ela pode trocar. Não muda nada no contrato nem no sistema de origem: fica guardado ao lado do parecer (`review_feedback`), para medir o bot.
-- **Números**: em cima das três abas, quantos esperam, quantos o bot conferiu hoje (a pedido e nas rodadas da auditoria), o horário da rodada da madrugada e o modelo com visão do mês, com o custo (`models/vision-cost.js`, que tem o preço de cada modelo; um modelo nesta máquina não custa nada).
+- **Números**: em cima das abas, menos no "Painel", que os tem nos quadros, quantos esperam, quantos o bot conferiu hoje (a pedido e nas rodadas da auditoria), o horário da rodada da madrugada e o modelo com visão do mês, com o custo (`models/vision-cost.js`, que tem o preço de cada modelo; um modelo nesta máquina não custa nada).
 
 O worker confere um contrato de cada vez (`models/bot-review.js`), com um só login no sistema de origem para a fila toda: lê o contrato de novo (a linha da lista, o chat e as assinaturas, qualquer que seja o status, como a rodada da madrugada), audita o cadastro do cliente (com os anexos e o modelo com visão, se estiver ligado) e guarda o parecer. Um contrato aprovado enquanto esperava não ganha parecer. A fila guarda no máximo 100 contratos, e um contrato não entra duas vezes enquanto espera. Se o worker parar no meio, o que estava sendo conferido fica como falha e o resto continua quando ele voltar. Se o login do robô for recusado, ou se 5 contratos seguidos não puderem ser conferidos, a fila para e os que esperavam terminam com o motivo: o bot não insiste com o sistema de origem.
 

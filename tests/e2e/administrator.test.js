@@ -70,7 +70,7 @@ test.beforeAll(async () => {
         null,
         { verdict: "clear" },
       ],
-      // Two contracts still on their way: one with nothing left to do, one with something to fix
+      // Contracts still on their way: one with nothing left to do, one with something to fix
       [
         3,
         "Residencial Alfa",
@@ -95,6 +95,15 @@ test.beforeAll(async () => {
           verdict: "findings",
           findings: [{ kind: "second_address", state: "blank" }],
         },
+      ],
+      // One the bot knows nothing of yet
+      [
+        5,
+        "Residencial Alfa",
+        "QD 02 LT 03",
+        "Corretor Um",
+        "Atendente Ana",
+        "in_review",
       ],
     ],
     // Their chats and signatures were seen just now: older than a day, the bot would not count them
@@ -214,14 +223,38 @@ test.describe("An administrator", () => {
       ).toHaveCount(2);
     });
 
-    await test.step("The administrator opens the audit of the approved ones and sees what is missing in a registration", async () => {
+    await test.step("The administrator opens the bot's dashboard, sees what to do now and sends the bot what it cannot tell", async () => {
       await adminPage.goto("/");
       await adminPage.getByRole("link", { name: "Bot de conferência" }).click();
 
       await expect(
         adminPage.getByRole("heading", { name: "Bot de conferência" }),
       ).toBeVisible();
+      await expect(
+        adminPage.getByRole("region", { name: "Pode aprovar" }),
+      ).toContainText("QD 02 LT 01");
+      await expect(
+        adminPage.getByRole("region", { name: "Tem pendência, por corretor" }),
+      ).toContainText("Endereço secundário");
 
+      const unknown = adminPage.getByRole("region", { name: "Não sei" });
+
+      await unknown.getByRole("button", { name: "Conferir 1 agora" }).click();
+      await expect(unknown).toContainText(
+        "O bot vai ler 1 contrato no sistema de origem.",
+      );
+      await unknown.getByRole("button", { name: "Mandar para a fila" }).click();
+
+      await expect(
+        adminPage.getByText("1 contrato foi para a fila do bot."),
+      ).toBeVisible();
+      await expect(
+        adminPage.getByRole("region", { name: "Fila do bot" }),
+      ).toContainText("QD 02 LT 03");
+      await expect(unknown.getByRole("button")).toHaveCount(0);
+    });
+
+    await test.step("The administrator opens the audit of the approved ones and sees what is missing in a registration", async () => {
       await adminPage
         .getByRole("link", { name: /^Auditoria dos aprovados/ })
         .click();

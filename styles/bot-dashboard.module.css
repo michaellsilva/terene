@@ -1,0 +1,290 @@
+/* The dashboard of the review bot's page (pages/bot/index.js): cards in rows of three equal ones or of a
+   wide and a narrow one, under the numbers of the bot */
+.thirds,
+.twoAndOne {
+  display: grid;
+  gap: 16px;
+  margin: 0 0 16px;
+}
+
+.thirds {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.twoAndOne {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 18px 20px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--surface);
+  font-size: 14px;
+}
+
+.cardHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 28px;
+  margin-bottom: 10px;
+}
+
+.cardTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.detail {
+  color: var(--ink-secondary);
+  font-size: 13px;
+  text-align: right;
+}
+
+.total {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.empty {
+  margin: 0;
+  color: var(--ink-secondary);
+}
+
+.items,
+.places,
+.days {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item,
+.reason,
+.lack {
+  padding: 9px 0;
+  border-top: 1px solid var(--gridline);
+}
+
+.item:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.itemHead,
+.note,
+.question {
+  margin: 0;
+}
+
+.itemHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+}
+
+.unit {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.muted {
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+
+.note,
+.question {
+  font-size: 13px;
+}
+
+/* A label on the left and its number or state on the right */
+.reason {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+/* The button of a card stays at its bottom, whatever the height of its neighbors */
+.foot {
+  width: 100%;
+  margin-top: auto;
+  text-align: center;
+  text-decoration: none;
+}
+
+.items:not(:last-child),
+.empty:not(:last-child) {
+  margin-bottom: 14px;
+}
+
+.question {
+  margin-bottom: 8px;
+  color: var(--ink-secondary);
+  text-align: left;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.table {
+  width: 100%;
+  margin-bottom: 12px;
+  border-collapse: collapse;
+}
+
+.table th {
+  padding: 0 12px 6px 0;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 400;
+  text-align: left;
+}
+
+.table td {
+  padding: 8px 12px 8px 0;
+  border-top: 1px solid var(--gridline);
+}
+
+.table th:last-child,
+.table td:last-child {
+  padding-right: 0;
+}
+
+.table .barCell {
+  width: 30%;
+}
+
+.barLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* A bar is as long as its share of the longest one, which leaves 32px for the gap and the number */
+.barLine .count {
+  flex: none;
+  min-width: 24px;
+}
+
+.bar {
+  flex: none;
+  min-width: 2px;
+  height: 12px;
+  border-radius: 0 4px 4px 0;
+}
+
+.lack {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.places {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.place {
+  display: grid;
+  grid-template-columns: minmax(0, 200px) minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 12px;
+}
+
+.place .count {
+  text-align: right;
+}
+
+.days {
+  display: flex;
+  margin-top: auto;
+}
+
+.day {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.column,
+.today {
+  width: 24px;
+  margin-top: 4px;
+  border-radius: 4px 4px 0 0;
+}
+
+.column {
+  background: #8fb0a4;
+}
+
+.today {
+  background: #0b4a38;
+}
+
+.dayLabel {
+  width: 100%;
+  padding-top: 6px;
+  border-top: 1px solid #cfcfcf;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  text-align: center;
+}
+
+@media (max-width: 960px) {
+  .thirds,
+  .twoAndOne {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .card {
+    padding: 16px;
+  }
+
+  /* The name over its bar */
+  .place {
+    grid-template-columns: minmax(0, 1fr) 44px;
+    gap: 4px 12px;
+  }
+
+  .place > :first-child {
+    grid-column: 1 / -1;
+  }
+
+  .table .barCell {
+    width: 64px;
+  }
+
+  .table .bar {
+    display: none;
+  }
+}

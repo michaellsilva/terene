@@ -27,6 +27,14 @@ const nextConfig = {
     return [
       { source: "/parecer", destination: "/bot/parecer", permanent: false },
       { source: "/auditoria", destination: "/bot/auditoria", permanent: false },
+      // Sending contracts was the bot's first tab, with filters of its own, until the dashboard took the
+      // place: a link with one of them still opens the list it was made from
+      ...["status", "parecer"].map((key) => ({
+        source: "/bot",
+        has: [{ type: "query", key }],
+        destination: "/bot/conferir",
+        permanent: false,
+      })),
       // The same with the reports, tabs of one page
       { source: "/relatorio", destination: "/relatorios", permanent: false },
       {
