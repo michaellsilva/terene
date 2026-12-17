@@ -163,27 +163,26 @@ describe("Worker process", () => {
       const { id } = await orchestrator.requestReading();
       await orchestrator.waitForReading(id);
 
-      await retry(() => {
-        const output = worker.readOutput();
-        const logged = output.match(
-          /\[worker\] source system, last 1 s: (\d+) requests \(([^)]*)\)/g,
-        );
+      // The sum of every line: the two chats may be in different seconds of the log
+      const total = (kind) =>
+        worker
+          .readOutput()
+          .split("\n")
+          .filter((line) =>
+            line.startsWith("[worker] source system, last 1 s:"),
+          )
+          .reduce(
+            (sum, line) =>
+              sum +
+              Number(line.match(new RegExp(`\\b${kind} (\\d+)`))?.[1] ?? 0),
+            0,
+          );
 
-        if (!logged?.some((line) => line.includes("chat"))) {
-          throw new Error("No count of the chats in the log yet");
+      await retry(() => {
+        if (total("chat") < 2) {
+          throw new Error("The two chats are not in the log yet");
         }
       }, orchestrator.waitingFor(15));
-
-      const lines = worker
-        .readOutput()
-        .split("\n")
-        .filter((line) => line.startsWith("[worker] source system, last 1 s:"));
-      const total = (kind) =>
-        lines.reduce(
-          (sum, line) =>
-            sum + Number(line.match(new RegExp(`\\b${kind} (\\d+)`))?.[1] ?? 0),
-          0,
-        );
 
       expect(total("chat")).toBe(2);
       expect(total("sign_in")).toBeGreaterThan(0);
