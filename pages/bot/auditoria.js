@@ -1,7 +1,6 @@
 import Head from "next/head";
 import { useRouter } from "next/router";
 import { useEffect, useState } from "react";
-import AccountBar from "#components/account-bar.js";
 import BotHeader from "#components/bot-tabs.js";
 import ChipRow from "#components/chip-row.js";
 import ForbiddenPage from "#components/forbidden-page.js";
@@ -14,13 +13,14 @@ import {
 import NoCities from "#components/no-cities.js";
 import { Notice } from "#components/notice.js";
 import { Cards, PlaceFilters } from "#components/report-parts.js";
+import TopBar from "#components/top-bar.js";
 import controller from "#infra/controller.js";
 import { ServiceError, ValidationError } from "#infra/errors.js";
 import auditRules from "#models/audit-rules.js";
 import audit from "#models/audit.js";
 import authorization from "#models/authorization.js";
 import botReview from "#models/bot-review.js";
-import contracts from "../../styles/contracts.module.css";
+import lists from "../../styles/list.module.css";
 import layout from "../../styles/layout.module.css";
 import styles from "../../styles/report.module.css";
 
@@ -193,8 +193,8 @@ function AuditContent({ user, list, overview = null, databaseError }) {
       <Head>
         <title>Terene · Auditoria dos aprovados</title>
       </Head>
+      <TopBar user={user} />
       <main className={`${layout.page} ${layout.wide}`}>
-        <AccountBar user={user} />
         <BotHeader
           current="audit"
           overview={list?.latestReading && !seesNoCity ? overview : null}
@@ -463,29 +463,29 @@ function ContractTable({ list }) {
       : auditRules.findVerdict(list.verdict);
 
   return (
-    <section className={contracts.list} aria-labelledby="list-title">
-      <div className={contracts.listHeader}>
-        <h2 id="list-title" className={contracts.listTitle}>
+    <section className={lists.list} aria-labelledby="list-title">
+      <div className={lists.listHeader}>
+        <h2 id="list-title" className={lists.listTitle}>
           {verdict?.label ?? "Todos os contratos"}
-          <span className={contracts.listCount}>
+          <span className={lists.listCount}>
             {countOf(list.contracts.length, "contrato", "contratos")}
           </span>
         </h2>
       </div>
 
       {list.contracts.length === 0 ? (
-        <p className={contracts.listEmpty}>Nenhum contrato neste filtro.</p>
+        <p className={lists.listEmpty}>Nenhum contrato neste filtro.</p>
       ) : (
-        <div className={contracts.tableScroll}>
-          <table className={contracts.table}>
+        <div className={lists.tableScroll}>
+          <table className={lists.table}>
             <thead>
               <tr>
-                <th scope="col" className={contracts.unit}>
+                <th scope="col" className={lists.unit}>
                   Código
                 </th>
                 {showCity && <th scope="col">Cidade</th>}
                 {showDevelopment && <th scope="col">Empreendimento</th>}
-                <th scope="col" className={contracts.unit}>
+                <th scope="col" className={lists.unit}>
                   Identificador
                 </th>
                 <th scope="col">Corretor</th>
@@ -496,10 +496,10 @@ function ContractTable({ list }) {
             <tbody>
               {list.contracts.map((item) => (
                 <tr key={item.source_code}>
-                  <td className={contracts.unit}>{item.source_code}</td>
+                  <td className={lists.unit}>{item.source_code}</td>
                   {showCity && <td>{item.city ?? "–"}</td>}
                   {showDevelopment && <td>{item.development}</td>}
-                  <td className={contracts.unit}>
+                  <td className={lists.unit}>
                     {item.block !== null
                       ? `QD ${item.block} LT ${item.lot}`
                       : item.identifier}
@@ -527,7 +527,7 @@ function AuditCell({ item }) {
 
   if (item.verdict === "unaudited") {
     return (
-      <span className={contracts.muted}>
+      <span className={lists.muted}>
         {item.error ?? auditRules.findVerdict("unaudited").label}
       </span>
     );
@@ -535,7 +535,7 @@ function AuditCell({ item }) {
 
   if (item.findings.length === 0) {
     return (
-      <span className={contracts.muted} title={title}>
+      <span className={lists.muted} title={title}>
         {item.verdict === "clear"
           ? auditRules.findVerdict("clear").label
           : (auditRules.unknownReasons[item.facts?.person] ??
@@ -545,7 +545,7 @@ function AuditCell({ item }) {
   }
 
   return (
-    <ul className={contracts.pendencies} title={title}>
+    <ul className={lists.pendencies} title={title}>
       {item.findings.map((finding) => (
         <li key={auditRules.keyOf(finding)}>{auditRules.describe(finding)}</li>
       ))}

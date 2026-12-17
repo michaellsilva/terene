@@ -1,5 +1,4 @@
 import Head from "next/head";
-import AccountBar from "#components/account-bar.js";
 import ChipRow from "#components/chip-row.js";
 import ForbiddenPage from "#components/forbidden-page.js";
 import {
@@ -23,6 +22,7 @@ import {
   ReportTabs,
   StackedBar,
 } from "#components/report-parts.js";
+import TopBar from "#components/top-bar.js";
 import controller from "#infra/controller.js";
 import { ServiceError } from "#infra/errors.js";
 import authorization from "#models/authorization.js";
@@ -80,8 +80,8 @@ function ReportContent({ user, summary, databaseError }) {
       <Head>
         <title>{documentTitle(summary)}</title>
       </Head>
+      <TopBar user={user} />
       <main className={`${layout.page} ${layout.wide}`}>
-        <AccountBar user={user} />
         <ReportTabs
           current="summary"
           place={summary}

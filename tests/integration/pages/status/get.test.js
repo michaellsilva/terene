@@ -75,7 +75,7 @@ describe("GET /status", () => {
       expect(text).not.toContain("Postgres");
       expect(text).toContain("Nenhuma leitura ainda.");
       expect(text).toContain("Nenhuma verificação ainda.");
-      // Every screen links here from the account bar
+      // Every screen links here from the bar on top
       expect(html).toContain('href="/status"');
     });
 

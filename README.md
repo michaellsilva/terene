@@ -144,7 +144,9 @@ A ação termina feita, recusada (nada mudou) ou com falha, com o motivo na tela
 
 Na página inicial, cada status de cada empreendimento abre a página `/contratos`, com os contratos daquele status: o código do contrato no sistema de origem (para buscar por ele lá), o identificador ("QD 150 LT 048"), corretor e atendente, por quadra e lote. O nome do cliente e os outros dados pessoais ficam fora da lista.
 
-Com mais de uma cidade, as duas páginas têm o filtro "Cidade" (`?cidade=` no endereço), e escolher uma cidade deixa só os empreendimentos dela. Sem cidade escolhida, cada empreendimento aparece com o nome da sua cidade, e a lista de contratos ganha a coluna Cidade.
+Com mais de uma cidade, as duas páginas têm o filtro "Cidade" (`?cidade=` no endereço), e escolher uma cidade deixa só os empreendimentos dela. Sem cidade escolhida, cada empreendimento aparece com o nome da sua cidade.
+
+A lista de contratos vem agrupada por empreendimento, com quantos contratos cada um tem. A cidade e o empreendimento são escolhidos em listas suspensas, e os status são abas. Numa tela pequena, cada contrato vira um cartão.
 
 A lista de contratos tem um campo de busca, como o da conferência do sistema de origem. Ele filtra enquanto se digita e acha a palavra em qualquer coluna: código, cidade, empreendimento, identificador, corretor, atendente, pendência e assinatura.
 
@@ -153,7 +155,7 @@ A lista de contratos tem um campo de busca, como o da conferência do sistema de
 - "QD 74" e "LT 8" acham exatamente aquela quadra e lote, com ou sem os zeros da lista.
 - A busca fica no endereço (`?busca=`) e continua valendo quando se troca de filtro. Os números dos chips continuam sendo os da lista inteira, e o título da lista diz quantos a busca achou ("4 de 120 contratos").
 
-Nos aprovados (Aprovado e Aprovado com pendência) e em Com pendência, a lista mostra também como estão as assinaturas, com filtros: falta o corretor, falta o comprador, só falta a empresa, assinados e sem verificação. "Verificar assinaturas" põe na fila uma varredura, que o worker faz em duas etapas, só leitura:
+Nos aprovados (Aprovado e Aprovado com pendência) e em Com pendência, a lista mostra também como estão as assinaturas, com filtros, só os que têm contratos: falta o corretor, falta o comprador, só falta a empresa, assinados e sem verificação. "Verificar assinaturas" põe na fila uma varredura, que o worker faz em duas etapas, só leitura:
 
 1. Lê a lista de pedidos de assinatura do sistema de origem (uma consulta paginada para todos os contratos). Ela já diz quais contratos foram finalizados e quais nunca foram enviados.
 2. Lê o detalhe de cada pedido aberto, dois de cada vez, com uma pausa entre eles, e grava cada contrato assim que o detalhe chega. Do detalhe, só sai o lado de cada signatário (corretor, comprador, empresa) e se ele assinou; nomes, e-mails e telefones ficam para trás. O serviço de assinatura segue a ordem da estrutura de assinatura: o corretor, depois os compradores e cônjuges, depois a empresa (testemunha, vendedora e a segunda testemunha). Por isso, se algum comprador já assinou, o corretor conta como assinado, e se alguém da empresa já assinou, os compradores também contam, mesmo que o pedido mostre alguém como "Não encontrado" ou "Aguardando": quando o link não chega a uma pessoa, a equipe corrige o contato ou marca a assinatura direto no serviço de assinatura, e o pedido continua desatualizado.
@@ -164,7 +166,7 @@ As consultas de assinatura ficam no mesmo perfil do sistema de origem (`signatur
 
 ### Pendências
 
-Em Com pendência e Aprovado com pendência, a lista tem a coluna "Pendência", lida no chat de cada contrato, em linhas curtas. Cada solicitação de correção mostra o campo e o que o conferente pediu ("Estado civil: Anexar certidão de nascimento"); o resto vem resumido: "Corrigir: nome e CEP", "Falta: 4 itens", "Falta assinar: comprador". Com mais de três campos ou itens, a linha só conta ("11 campos de dados pessoais") e "ver itens" abre a lista inteira. Depois de cada leitura, o worker lê o histórico do chat desses contratos, um de cada vez, com a mesma consulta do painel do chat, mas sem marcar nada como lido. De cada chat fica:
+Em Com pendência e Aprovado com pendência, a lista tem a coluna "Pendência", lida no chat de cada contrato, em linhas curtas, e a coluna "Última mensagem", com quem escreveu por último no chat e o dia. Cada solicitação de correção mostra o campo e o que o conferente pediu ("Estado civil: Anexar certidão de nascimento"); o resto vem resumido: "Corrigir: nome e CEP", "Falta: 4 itens", "Falta assinar: comprador". Com mais de três campos ou itens, a linha só conta ("11 campos de dados pessoais") e "ver itens" abre a lista inteira. Depois de cada leitura, o worker lê o histórico do chat desses contratos, um de cada vez, com a mesma consulta do painel do chat, mas sem marcar nada como lido. De cada chat fica:
 
 - Da conferência automática, a última mensagem de estado, separada nas listas "Falta", "Corrigir" e "Falta assinar". Os cards que ela repete a cada rodada ficam de fora.
 - Das pessoas, as solicitações de correção ainda abertas ou em andamento: o campo ("Dados pessoais › Estado civil") e a descrição que o conferente escreveu, cortada em 300 caracteres. Quando o mesmo campo é pedido de novo, vale o pedido mais novo.
@@ -178,7 +180,7 @@ A consulta fica no perfil, em `chatHistory`, com os campos da solicitação em `
 
 ## Relatórios
 
-A página inicial tem o link dos relatórios (`/relatorios`), uma página com três abas, uma para cada relatório. As três usam a última leitura, só das cidades que a conta vê, e têm os filtros de cidade e empreendimento. Cada cidade começa no dia do seu lançamento (`SOURCE_LAUNCH_DATES`): os contratos enviados antes ficam de fora. A cidade e o empreendimento escolhidos passam de uma aba para a outra. No PDF, as abas ficam de fora e o título é o do relatório. Os endereços antigos (`/relatorio`, `/pendencias` e `/assinaturas`) levam à aba.
+A barra do topo tem o link dos relatórios (`/relatorios`), uma página com três abas, uma para cada relatório. As três usam a última leitura, só das cidades que a conta vê, e têm os filtros de cidade e empreendimento. Cada cidade começa no dia do seu lançamento (`SOURCE_LAUNCH_DATES`): os contratos enviados antes ficam de fora. A cidade e o empreendimento escolhidos passam de uma aba para a outra. No PDF, as abas ficam de fora e o título é o do relatório. Os endereços antigos (`/relatorio`, `/pendencias` e `/assinaturas`) levam à aba.
 
 - **Resumo** (`/relatorios`): os contratos por status, os envios dos últimos dias, e as tabelas por atendente e por corretor, com uma coluna para cada status. O filtro "Envio" (`?envio=2026-12-01`) deixa só os contratos enviados naquele dia (dia de Brasília).
 - **Pendências por corretor** (`/relatorios/pendencias`): os contratos em Com pendência e Aprovado com pendência, divididos pelo que o chat diz que falta.
@@ -198,7 +200,7 @@ Cada tela tem dois botões:
 
 ## Auditoria dos cadastros
 
-A página inicial tem, para administradores, o link do bot de conferência (`/bot`), que tem quatro abas: "Painel", "Conferir" (`/bot/conferir`), "Parecer" (`/bot/parecer`) e "Auditoria dos aprovados" (`/bot/auditoria`). O Terene lê o cadastro do cliente de cada contrato e diz o que falta nele. A aba da auditoria mostra só os aprovados: é o controle de qualidade da conferência, porque um achado num aprovado é algo que passou. Os achados dos contratos em andamento aparecem no parecer de cada um, na aba "Parecer".
+A barra do topo tem, para administradores, o link do bot de conferência (`/bot`), que tem quatro abas: "Painel", "Conferir" (`/bot/conferir`), "Parecer" (`/bot/parecer`) e "Auditoria dos aprovados" (`/bot/auditoria`). O Terene lê o cadastro do cliente de cada contrato e diz o que falta nele. A aba da auditoria mostra só os aprovados: é o controle de qualidade da conferência, porque um achado num aprovado é algo que passou. Os achados dos contratos em andamento aparecem no parecer de cada um, na aba "Parecer".
 
 "Auditar cadastros" põe na fila uma rodada dos aprovados; a rodada da madrugada audita também os em andamento. Para cada contrato da última leitura, um de cada vez e com a pausa de `SOURCE_PAUSE_MS`, o worker:
 
@@ -338,7 +340,7 @@ As rotas são `GET` e `POST /api/v1/bot-reviews` (`{ "source_codes": [1234, 1235
 
 ## Status
 
-A barra da conta tem o link da tela de status (`/status`), que se atualiza sozinha a cada 10 segundos:
+A barra do topo tem o link da tela de status (`/status`), que se atualiza sozinha a cada 10 segundos:
 
 - **Worker**: ligado, sem sinal ou desligado. O worker se registra na fila (pg-boss) e dá sinal a cada 30 segundos. Sem sinal há mais de 90 segundos, ele caiu ou a máquina dele desligou ou perdeu a internet. Enquanto ele estiver fora, as leituras e verificações pedidas esperam na fila.
 - **Leitura automática**: o horário que o worker agendou (`NIGHTLY_REFRESH_CRON`), ou "Desligada".
@@ -398,9 +400,10 @@ O bot usa o app como uma pessoa, num navegador de verdade (Chromium, com o Playw
 - **Operadora** (`tests/e2e/operator.test.js`):
   - clica em "Ler agora";
   - abre os contratos com pendência, com o que o chat de cada um diz;
-  - busca por corretor;
+  - busca por corretor, também numa tela de celular;
   - verifica as assinaturas dos aprovados;
   - atualiza um contrato que mudou no sistema de origem;
+  - troca de empreendimento na lista suspensa;
   - abre os três relatórios e baixa a imagem do primeiro;
   - confere o worker na tela de status.
 - **Aprovadora** (`tests/e2e/approver.test.js`), com a escrita ligada só contra o sistema falso: abre a confirmação e desiste, aprova um contrato assinado, espera uma assinatura que não vem e manda um aprovado para assinatura.

@@ -1,6 +1,116 @@
-/* The rows of links that filter the list (components/chip-row.js) */
-.filters {
+/* The title, the filters of the place and the search box, in one row while they fit */
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
+.heading {
+  margin-right: auto;
+}
+
+.position {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+
+.city {
+  width: 184px;
+}
+
+.development {
+  width: 252px;
+}
+
+.searchBox {
+  position: relative;
+  width: 300px;
+}
+
+.searchBox svg {
+  position: absolute;
+  top: 50%;
+  left: 12px;
+  color: var(--ink-secondary);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.search {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px 0 36px;
+  border: 1px solid #cfcfcf;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+}
+
+.search::placeholder {
+  color: #757575;
+  opacity: 1;
+}
+
+.search:focus-visible {
+  border-color: var(--focus);
+  outline: 1px solid var(--focus);
+}
+
+/* The statuses */
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
   margin: 0 0 16px;
+  border-bottom: 1px solid var(--gridline);
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: -1px;
+  padding: 10px 0 11px;
+  border-bottom: 3px solid transparent;
+  color: var(--ink-secondary);
+  font-size: 14px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.tab:hover {
+  color: var(--ink);
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.tab[aria-current="page"] {
+  border-bottom-color: var(--ink);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.tabCount {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #ececec;
+  color: #595959;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+
+.tab[aria-current="page"] .tabCount {
+  background: var(--ink);
+  color: #ffffff;
 }
 
 .dot {
@@ -10,103 +120,80 @@
   border-radius: 50%;
 }
 
-/* The signature panel of the approved contracts */
-.signatures {
-  margin: 0 0 16px;
-  padding: 16px 20px 6px;
-  border: 1px solid var(--hairline);
-  border-radius: 12px;
-  background: var(--surface);
-}
-
-.signaturesHeader {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
-  margin: 0 0 12px;
-}
-
-.signaturesTitle {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.signaturesNote {
-  margin: 2px 0 0;
-  color: var(--ink-secondary);
-  font-size: 13px;
-}
-
-/* The list itself */
+/* The list itself, with the filters of the signature on top */
 .list {
-  padding: 16px 20px 8px;
   border: 1px solid var(--hairline);
   border-radius: 12px;
   background: var(--surface);
 }
 
-/* The title of the list, and its search box on the right */
-.listHeader {
+.signatures {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 16px;
-  margin: 0 0 8px;
+  gap: 16px;
+  padding: 12px 20px;
 }
 
-.listTitle {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
+/* The row of chips of the other pages, with its label as wide as the word */
+.signatureChips nav {
+  align-items: center;
   margin: 0;
-  font-size: 15px;
-  font-weight: 600;
 }
 
-.search {
-  width: min(320px, 100%);
-  height: 32px;
-  padding: 0 10px;
-  border: 1px solid var(--hairline);
+.signatureChips nav > span {
+  width: auto;
+}
+
+.signaturePicker {
+  display: none;
+}
+
+.sweepButton {
+  flex: none;
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid #cfcfcf;
   border-radius: 8px;
   background: var(--surface);
   color: var(--ink);
   font: inherit;
   font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
 }
 
-.search::placeholder {
-  color: #8a8a8a;
+.sweepButton:hover:not(:disabled) {
+  background: #f3f3f3;
 }
 
-.search:focus-visible {
+.sweepButton:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
-.listCount {
+.sweepButton:disabled {
   color: var(--ink-secondary);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  font-weight: 400;
+  cursor: progress;
 }
 
 .listEmpty {
   margin: 0;
-  padding: 12px 0;
-  border-top: 1px solid var(--gridline);
+  padding: 16px 20px;
   color: var(--ink-secondary);
   font-size: 14px;
+}
+
+.signatures + .listEmpty {
+  border-top: 1px solid var(--gridline);
 }
 
 /* Positioned, so a visually hidden text of the table stays in it instead of widening the page */
 .tableScroll {
   position: relative;
   overflow-x: auto;
+  border-radius: 0 0 12px 12px;
 }
 
 .table {
@@ -117,35 +204,88 @@
 
 .table th,
 .table td {
-  padding: 7px 12px 7px 0;
+  padding: 9px 16px 9px 0;
   border-top: 1px solid var(--gridline);
   font-weight: 400;
   text-align: left;
   vertical-align: top;
 }
 
+.table th:first-child,
+.table td:first-child {
+  padding-left: 20px;
+}
+
 .table thead th {
-  padding-bottom: 4px;
-  border-top: 0;
+  padding-top: 6px;
+  padding-bottom: 6px;
   color: var(--ink-secondary);
   font-size: 12px;
   white-space: nowrap;
 }
 
-.table tbody tr:hover {
+/* A list without the filters of the signature starts on the table */
+.tableScroll:nth-child(2) thead th {
+  border-top: 0;
+}
+
+/* The development of the contracts below it */
+.table .group th {
+  padding-top: 8px;
+  padding-bottom: 8px;
+  background: #f4f4f4;
+  color: #595959;
+  font-size: 13px;
+}
+
+.group strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.groupCity::before,
+.groupCount::before {
+  content: "· ";
+}
+
+.contract:hover {
   background: #fafafa;
 }
 
 /* Block and lot read like numbers, lined up */
+.code,
 .unit {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
+.code {
+  color: var(--ink-secondary);
+}
+
+.table .unit {
+  font-weight: 600;
+}
+
+/* Two names in one line */
+.broker,
+.reviewer {
+  min-width: 132px;
+}
+
+.pendency {
+  min-width: 240px;
+}
+
+.lastMessage {
+  min-width: 140px;
+}
+
 .state {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
+  vertical-align: top;
   white-space: nowrap;
 }
 
@@ -172,10 +312,6 @@
 }
 
 /* What the chat says is still open */
-.pendencyColumn {
-  min-width: 260px;
-}
-
 .pendencies {
   margin: 0;
   padding: 0;
@@ -183,7 +319,7 @@
 }
 
 .pendencies li + li {
-  margin-top: 2px;
+  margin-top: 3px;
 }
 
 .pendencyLabel {
@@ -223,16 +359,17 @@
   color: var(--ink-secondary);
 }
 
-/* Reads one contract again */
-.refreshCell {
+.table .actions {
   width: 46px;
+  padding-top: 4px;
+  padding-bottom: 4px;
   text-align: right;
 }
 
 /* The contract's menu and "Atualizar", side by side */
 .rowActions {
   display: inline-flex;
-  gap: 6px;
+  gap: 4px;
   align-items: center;
   justify-content: flex-end;
   white-space: nowrap;
@@ -243,10 +380,10 @@
   font-size: 13px;
 }
 
-/* Fixed on the screen: the page places it next to the row's buttons */
+/* Fixed on the screen, over the top bar too: the page places it next to the row's buttons */
 .menu {
   position: fixed;
-  z-index: 5;
+  z-index: 20;
   width: 300px;
   padding: 6px;
   border: 1px solid var(--hairline);
@@ -393,10 +530,10 @@
   width: 30px;
   height: 30px;
   padding: 0;
-  border: 1px solid var(--hairline);
+  border: 0;
   border-radius: 6px;
-  background: var(--surface);
-  color: var(--ink);
+  background: transparent;
+  color: #444444;
   cursor: pointer;
 }
 
@@ -487,10 +624,275 @@
   white-space: nowrap;
 }
 
-@media (max-width: 640px) {
-  .signatures,
+/* A smaller computer screen: the names may take two lines */
+@media (max-width: 1250px) {
+  .broker,
+  .reviewer {
+    min-width: 0;
+  }
+}
+
+/* Where the columns do not fit, so the buttons of a row would be out of sight: each contract in a card,
+   with the ones of a development one under the other */
+@media (max-width: 1140px) {
+  .searchBox {
+    width: 100%;
+  }
+
   .list {
-    padding-right: 12px;
-    padding-left: 12px;
+    border: 0;
+    background: none;
+  }
+
+  .signatures {
+    padding: 0;
+  }
+
+  .listEmpty,
+  .signatures + .listEmpty {
+    margin-top: 12px;
+    border: 1px solid var(--hairline);
+    border-radius: 12px;
+    background: var(--surface);
+  }
+
+  .tableScroll {
+    overflow: visible;
+    border-radius: 0;
+  }
+
+  .table,
+  .table tbody {
+    display: block;
+  }
+
+  /* Said by what each card shows */
+  .table thead {
+    position: absolute;
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+
+  .table tbody {
+    margin-top: 20px;
+  }
+
+  .table .group {
+    display: block;
+  }
+
+  .table .group th {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    margin-bottom: 8px;
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: 14px;
+  }
+
+  .groupCity::before,
+  .groupCount::before {
+    content: none;
+  }
+
+  .groupCity {
+    flex: none;
+  }
+
+  .groupCount {
+    flex: none;
+    margin-left: auto;
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: #ececec;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .groupWord {
+    display: none;
+  }
+
+  .contract {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 8px;
+    padding: 8px 8px 12px 14px;
+    border: 1px solid var(--hairline);
+    border-bottom: 0;
+    background: var(--surface);
+  }
+
+  .group + .contract {
+    border-radius: 12px 12px 0 0;
+  }
+
+  .contract:last-child {
+    border-bottom: 1px solid var(--hairline);
+    border-radius: 0 0 12px 12px;
+  }
+
+  .group + .contract:last-child {
+    border-radius: 12px;
+  }
+
+  .table .contract td {
+    padding: 0;
+    border: 0;
+  }
+
+  /* The lines of the card: the unit, the code and the buttons; the broker and the attendant; what is
+     open; the signature and who wrote last. ::before and ::after break the line between them. */
+  .contract::before,
+  .contract::after {
+    content: "";
+    flex-basis: 100%;
+  }
+
+  .unit {
+    order: 1;
+    font-size: 15px;
+  }
+
+  .code {
+    order: 2;
+  }
+
+  .table .actions {
+    order: 3;
+    width: auto;
+    margin-left: auto;
+  }
+
+  .contract::before {
+    order: 4;
+  }
+
+  .broker,
+  .reviewer {
+    order: 5;
+    color: var(--ink-secondary);
+    font-size: 13px;
+  }
+
+  .reviewer {
+    margin-left: -4px;
+  }
+
+  .reviewer::before {
+    content: "· atendente ";
+  }
+
+  .nobody {
+    display: none;
+  }
+
+  .contract::after {
+    order: 6;
+    height: 6px;
+  }
+
+  .pendency {
+    order: 7;
+    flex-basis: 100%;
+    min-width: 0;
+    margin: 0 6px 8px 0;
+  }
+
+  .signature {
+    order: 8;
+    font-size: 13px;
+  }
+
+  .lastMessage {
+    order: 9;
+    min-width: 0;
+    margin-left: auto;
+  }
+
+  .table .contract .lastMessage {
+    padding-right: 6px;
+    font-size: 13px;
+  }
+
+  .refreshButton {
+    width: 40px;
+    height: 40px;
+  }
+}
+
+/* A phone: the filters in a grid and the tabs in a strip that scrolls sideways */
+@media (max-width: 860px) {
+  .header {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .heading,
+  .searchBox {
+    order: -1;
+    grid-column: 1 / -1;
+  }
+
+  .heading {
+    margin: 0 0 4px;
+  }
+
+  .city,
+  .development {
+    width: auto;
+  }
+
+  /* The only filter takes the whole row, and the second list opens to the left */
+  .heading + .city:nth-last-child(2),
+  .heading + .development {
+    grid-column: 1 / -1;
+  }
+
+  .city + .development > nav {
+    right: 0;
+    left: auto;
+  }
+
+  .search {
+    height: 44px;
+    font-size: 16px;
+  }
+
+  .tabs {
+    position: relative;
+    flex-wrap: nowrap;
+    gap: 0 20px;
+    overflow-x: auto;
+    margin: 0 -16px 12px;
+    padding: 0 16px;
+    scrollbar-width: none;
+  }
+
+  .tab {
+    margin: 0;
+    padding: 12px 2px;
+  }
+
+  .signatures {
+    gap: 8px;
+  }
+
+  .signatureChips {
+    display: none;
+  }
+
+  .signaturePicker {
+    display: block;
+    flex: 1;
+  }
+
+  .sweepButton {
+    height: 44px;
   }
 }

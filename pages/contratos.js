@@ -3,12 +3,16 @@ import Link from "next/link";
 import { useRouter } from "next/router";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { countOf, formatInteger, formatMoment } from "#components/format.js";
-import AccountBar from "#components/account-bar.js";
 import ChipRow from "#components/chip-row.js";
 import ForbiddenPage from "#components/forbidden-page.js";
 import NoCities from "#components/no-cities.js";
 import { AlertIcon, Notice } from "#components/notice.js";
-import PendencyCell, { pendencyLine } from "#components/pendency-cell.js";
+import PendencyCell, {
+  LastMessage,
+  pendencyLine,
+} from "#components/pendency-cell.js";
+import Picker from "#components/picker.js";
+import TopBar from "#components/top-bar.js";
 import controller from "#infra/controller.js";
 import { ServiceError, ValidationError } from "#infra/errors.js";
 import authorization from "#models/authorization.js";
@@ -598,18 +602,23 @@ function ContractsContent({ user, list, databaseError }) {
       <Head>
         <title>{`Terene · ${status.label}`}</title>
       </Head>
+      <TopBar user={user} />
       <main className={`${layout.page} ${layout.wide}`}>
-        <AccountBar user={user} />
-        <header className={layout.header}>
-          <div>
-            <p className={layout.back}>
-              <Link href="/">Conferência de contratos</Link>
-            </p>
-            <h1 className={layout.title}>
-              {list?.development ?? list?.city ?? "Todos os empreendimentos"}
-            </h1>
-            <p className={layout.position}>{describePosition(list)}</p>
+        <header className={styles.header}>
+          <div className={styles.heading}>
+            <h1 className={layout.title}>Contratos</h1>
+            <p className={styles.position}>{describePosition(list)}</p>
           </div>
+          {list?.latestReading && !seesNoCity && (
+            <>
+              <PlacePickers list={list} search={search} />
+              <SearchBox
+                search={search}
+                onSearch={setSearch}
+                showReviewer={authorization.canSeeReviewers(user)}
+              />
+            </>
+          )}
         </header>
 
         {databaseError && (
@@ -632,17 +641,15 @@ function ContractsContent({ user, list, databaseError }) {
 
         {list?.latestReading && !seesNoCity && (
           <>
-            <Filters list={list} search={search} />
+            <StatusTabs list={list} search={search} />
 
             {list.signature && (
-              <Signatures
+              <SweepNotices
                 list={list}
-                search={search}
                 activeSweep={activeSweep}
                 queueHint={queueHint}
-                busy={requesting || refreshing || sweepRunning}
                 requestError={requestError}
-                onSweep={canSweep ? startSweep : null}
+                canSweep={canSweep}
               />
             )}
 
@@ -658,8 +665,10 @@ function ContractsContent({ user, list, databaseError }) {
               list={list}
               showReviewer={authorization.canSeeReviewers(user)}
               search={search}
-              onSearch={setSearch}
               status={status}
+              sweeping={activeSweep !== null}
+              busy={requesting || refreshing || sweepRunning}
+              onSweep={canSweep ? startSweep : null}
               refreshing={refreshingContracts}
               justRefreshed={justRefreshed}
               onRefresh={canRefresh ? refreshContract : null}
@@ -694,30 +703,26 @@ function ContractsContent({ user, list, databaseError }) {
   );
 }
 
-// City, development and status: each choice is a link, so a filtered list can be shared and reloaded.
-// Choosing a city shows only its developments. The search of the list goes along.
-function Filters({ list, search }) {
-  const counts = list.status_counts;
-  const statuses = contractStatus.list.filter(
-    (status) => !status.outOfTotals && (status.main || counts[status.id] > 0),
-  );
-  const sum = (items) => items.reduce((total, item) => total + item.total, 0);
-
+// City and development: each choice is a link, so a filtered list can be shared and reloaded. Choosing a
+// city leaves only its developments. The search of the list goes along.
+function PlacePickers({ list, search }) {
   return (
-    <div className={styles.filters}>
+    <>
       {list.cities.length > 1 && (
-        <ChipRow
+        <Picker
           label="Cidade"
+          short="Cidades"
+          className={styles.city}
           items={[
             {
               key: "all",
-              label: "Todas",
-              count: sum(list.cities),
+              label: "Todas as cidades",
+              count: sumTotals(list.cities),
               href: hrefFor({ search, status: list.status }),
               current: list.city === null,
             },
             ...list.cities.map((city) => ({
-              key: city.name,
+              key: `city ${city.name}`,
               label: city.name,
               count: city.total,
               href: hrefFor({ search, city: city.name, status: list.status }),
@@ -727,18 +732,20 @@ function Filters({ list, search }) {
         />
       )}
       {list.developments.length > 1 && (
-        <ChipRow
+        <Picker
           label="Empreendimento"
+          short="Empreendimentos"
+          className={styles.development}
           items={[
             {
               key: "all",
-              label: "Todos",
-              count: sum(list.developments),
+              label: "Todos os empreendimentos",
+              count: sumTotals(list.developments),
               href: hrefFor({ search, city: list.city, status: list.status }),
               current: list.development === null,
             },
             ...list.developments.map((development) => ({
-              key: development.name,
+              key: `development ${development.name}`,
               label: development.name,
               count: development.total,
               href: hrefFor({
@@ -752,69 +759,121 @@ function Filters({ list, search }) {
           ]}
         />
       )}
-      <ChipRow
-        label="Status"
-        items={statuses.map((status) => ({
-          key: status.id,
-          label: status.label,
-          count: counts[status.id] ?? 0,
-          color: status.color,
-          href: hrefFor({
-            search,
-            city: list.city,
-            development: list.development,
-            status: status.id,
-          }),
-          current: list.status === status.id,
-        }))}
+    </>
+  );
+}
+
+// Finds a word in any column (models/contract-search.js)
+function SearchBox({ search, onSearch, showReviewer }) {
+  return (
+    <div className={styles.searchBox}>
+      <svg
+        width="16"
+        height="16"
+        viewBox="0 0 16 16"
+        aria-hidden="true"
+        focusable="false"
+      >
+        <circle
+          cx="7"
+          cy="7"
+          r="4.5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+        />
+        <path
+          d="M10.5 10.5L14 14"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+        />
+      </svg>
+      <input
+        type="search"
+        className={styles.search}
+        value={search}
+        onChange={(event) => onSearch(event.target.value)}
+        placeholder={
+          showReviewer
+            ? "Corretor, atendente, QD 12, código"
+            : "Corretor, QD 12, código"
+        }
+        aria-label="Buscar na lista"
+        autoComplete="off"
+        spellCheck={false}
       />
     </div>
   );
 }
 
-// Approved contracts: where their signatures stand, and the button that looks again, for whoever may
-// search (onSweep)
-function Signatures({
+// The statuses as tabs, each with its count. On a small screen they scroll sideways, with the one open
+// in sight.
+function StatusTabs({ list, search }) {
+  const strip = useRef(null);
+  const counts = list.status_counts;
+  const statuses = contractStatus.list.filter(
+    (status) =>
+      !status.outOfTotals &&
+      (status.main || counts[status.id] > 0 || status.id === list.status),
+  );
+
+  useEffect(() => {
+    const tab = strip.current?.querySelector('[aria-current="page"]');
+
+    if (tab) {
+      strip.current.scrollLeft =
+        tab.offsetLeft - (strip.current.clientWidth - tab.offsetWidth) / 2;
+    }
+  }, [list.status]);
+
+  return (
+    <nav ref={strip} className={styles.tabs} aria-label="Status">
+      {statuses.map((status) => (
+        <Link
+          key={status.id}
+          href={hrefFor({
+            search,
+            city: list.city,
+            development: list.development,
+            status: status.id,
+          })}
+          scroll={false}
+          className={styles.tab}
+          aria-current={list.status === status.id ? "page" : undefined}
+        >
+          <span
+            className={styles.dot}
+            style={{ backgroundColor: status.color }}
+            aria-hidden="true"
+          />
+          {status.label}
+          <span className={styles.tabCount}>
+            {formatInteger(counts[status.id] ?? 0)}
+          </span>
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+// What there is to say about the check of the signatures: the one in progress, the one that stopped and
+// the first one still to come
+function SweepNotices({
   list,
-  search,
   activeSweep,
   queueHint,
-  busy,
   requestError,
-  onSweep,
+  canSweep,
 }) {
-  const counts = list.signature_counts;
   const latestSweep = list.latestSweep;
   const done = list.latestDoneSweep;
   // No sweep ever finished. A list of contracts none of which was checked is not enough: a new contract
   // or a search can show one even after many sweeps.
-  const neverChecked = !done && counts.all > 0;
+  const neverChecked = !done && list.signature_counts.all > 0;
 
   return (
-    <section className={styles.signatures} aria-labelledby="signatures-title">
-      <div className={styles.signaturesHeader}>
-        <div>
-          <h2 id="signatures-title" className={styles.signaturesTitle}>
-            Assinaturas
-          </h2>
-          <p className={styles.signaturesNote}>
-            {done
-              ? `Verificadas em ${formatMoment(done.finished_at)}, com a leitura de ${formatMoment(done.reading_finished_at)}`
-              : "Ainda não verificadas"}
-          </p>
-        </div>
-        {onSweep && (
-          <button
-            type="button"
-            className={layout.secondaryButton}
-            onClick={onSweep}
-            disabled={busy}
-          >
-            {activeSweep ? "Verificando…" : "Verificar assinaturas"}
-          </button>
-        )}
-      </div>
-
+    <>
       {requestError && (
         <Notice tone="critical">
           {`Não deu para pedir a verificação. ${requestError.message} ${requestError.action}`}
@@ -833,7 +892,7 @@ function Signatures({
 
       {!activeSweep && neverChecked && (
         <Notice tone="warning">
-          {onSweep
+          {canSweep
             ? "Clique em Verificar assinaturas. A primeira verificação leva uns 20 minutos, e a lista vai se preenchendo enquanto isso."
             : "As assinaturas ainda não foram verificadas. A verificação roda toda madrugada, depois da leitura."}
         </Notice>
@@ -844,24 +903,58 @@ function Signatures({
           {`${countOf(done.unknown_signers, "signatário veio", "signatários vieram")} com grupo ou status que o perfil não conhece. Eles contam como assinatura pendente até o perfil apontado por SOURCE_PROFILE ser atualizado.`}
         </Notice>
       )}
+    </>
+  );
+}
 
-      <ChipRow
+// Where the signatures stand, above the list: the filters that have contracts (chips, or a list to open
+// on a small screen) and the button that looks again, for whoever may search (onSweep)
+function SignatureFilters({ list, search, sweeping, busy, onSweep }) {
+  const counts = list.signature_counts;
+  const all = signatureStatus.findFilter("all");
+  const items = [
+    all,
+    ...signatureStatus.filters.filter(
+      (filter) =>
+        filter !== all &&
+        (counts[filter.id] > 0 || filter.id === list.signature),
+    ),
+  ].map((filter) => ({
+    key: filter.id,
+    label: filter.label,
+    count: counts[filter.id] ?? 0,
+    href: hrefFor({
+      search,
+      city: list.city,
+      development: list.development,
+      status: list.status,
+      signature: filter.id,
+    }),
+    current: list.signature === filter.id,
+  }));
+
+  return (
+    <div className={styles.signatures}>
+      <div className={styles.signatureChips}>
+        <ChipRow label="Assinatura" items={items} />
+      </div>
+      <Picker
         label="Assinatura"
-        items={signatureStatus.filters.map((filter) => ({
-          key: filter.id,
-          label: filter.label,
-          count: counts[filter.id] ?? 0,
-          href: hrefFor({
-            search,
-            city: list.city,
-            development: list.development,
-            status: list.status,
-            signature: filter.id,
-          }),
-          current: list.signature === filter.id,
-        }))}
+        short="Assinatura: todas"
+        className={styles.signaturePicker}
+        items={items}
       />
-    </section>
+      {onSweep && (
+        <button
+          type="button"
+          className={styles.sweepButton}
+          onClick={onSweep}
+          disabled={busy}
+        >
+          {sweeping ? "Verificando…" : "Verificar assinaturas"}
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -924,15 +1017,19 @@ function ChatProgress({ reading }) {
   return null;
 }
 
-// The refresh button of each row is there for whoever may search (onRefresh), and the buttons that
-// change the contract in the source system for whoever may (onAction), in the statuses that have them.
-// The search box finds a word in any column (models/contract-search.js).
+// The contracts by development, the filters of the signature above them. Each development says its city
+// while every city shows, and how many contracts it has, or how many the search found. The refresh
+// button of each row is there for whoever may search (onRefresh), and the menu of the changes in the
+// source system for whoever may (onMenu), in the statuses that have them. On a small screen each row
+// turns into a card (styles/contracts.module.css).
 function ContractTable({
   list,
   showReviewer,
   search,
-  onSearch,
   status,
+  sweeping,
+  busy,
+  onSweep,
   refreshing,
   justRefreshed,
   onRefresh,
@@ -944,8 +1041,14 @@ function ContractTable({
 }) {
   const searching = contractSearch.isActive(search);
   const contracts = contractSearch.filter(list.contracts, search);
+  const groups = groupByDevelopment(contracts);
+  const totals = new Map(
+    groupByDevelopment(list.contracts).map((group) => [
+      group.key,
+      group.contracts.length,
+    ]),
+  );
   const showCity = list.city === null && list.cities.length > 1;
-  const showDevelopment = list.development === null;
   const showPendency = status.withChat === true;
   const showSignature = list.signature !== null;
   const filter = showSignature
@@ -960,33 +1063,39 @@ function ContractTable({
         action.statuses.includes(status.id) ||
         action.elsewhere?.statuses.includes(status.id),
     );
+  const showActions = onRefresh !== null || showMenu;
+  const columnCount =
+    3 +
+    [
+      showReviewer,
+      showPendency,
+      showPendency,
+      showSignature,
+      showActions,
+    ].filter(Boolean).length;
+  // "18", or "2 de 18" while searching
+  const countOfFound = (found, total) =>
+    searching
+      ? `${formatInteger(found)} de ${formatInteger(total)}`
+      : formatInteger(total);
 
   return (
     <section className={styles.list} aria-labelledby="list-title">
-      <div className={styles.listHeader}>
-        <h2 id="list-title" className={styles.listTitle}>
-          {title}
-          <span className={styles.listCount}>
-            {searching
-              ? `${formatInteger(contracts.length)} de ${countOf(list.contracts.length, "contrato", "contratos")}`
-              : countOf(contracts.length, "contrato", "contratos")}
-          </span>
-        </h2>
-        <input
-          type="search"
-          className={styles.search}
-          value={search}
-          onChange={(event) => onSearch(event.target.value)}
-          placeholder={
-            showReviewer
-              ? "Buscar: corretor, atendente, QD 12, código…"
-              : "Buscar: corretor, QD 12, código…"
-          }
-          aria-label="Buscar na lista"
-          autoComplete="off"
-          spellCheck={false}
+      {/* The tab and the filter chosen say it on the screen */}
+      <h2 id="list-title" className={styles.visuallyHidden}>
+        {title}{" "}
+        {`${countOfFound(contracts.length, list.contracts.length)} ${list.contracts.length === 1 ? "contrato" : "contratos"}`}
+      </h2>
+
+      {showSignature && (
+        <SignatureFilters
+          list={list}
+          search={search}
+          sweeping={sweeping}
+          busy={busy}
+          onSweep={onSweep}
         />
-      </div>
+      )}
 
       {contracts.length === 0 ? (
         <p className={styles.listEmpty}>
@@ -999,23 +1108,14 @@ function ContractTable({
           <table className={styles.table}>
             <thead>
               <tr>
-                <th scope="col" className={styles.unit}>
-                  Código
-                </th>
-                {showCity && <th scope="col">Cidade</th>}
-                {showDevelopment && <th scope="col">Empreendimento</th>}
-                <th scope="col" className={styles.unit}>
-                  Identificador
-                </th>
+                <th scope="col">Código</th>
+                <th scope="col">Identificador</th>
                 <th scope="col">Corretor</th>
                 {showReviewer && <th scope="col">Atendente</th>}
-                {showPendency && (
-                  <th scope="col" className={styles.pendencyColumn}>
-                    Pendência
-                  </th>
-                )}
+                {showPendency && <th scope="col">Pendência</th>}
+                {showPendency && <th scope="col">Última mensagem</th>}
                 {showSignature && <th scope="col">Assinatura</th>}
-                {(onRefresh || showMenu) && (
+                {showActions && (
                   <th scope="col">
                     <span className={styles.visuallyHidden}>
                       {showMenu ? "Ações" : "Atualizar"}
@@ -1024,69 +1124,126 @@ function ContractTable({
                 )}
               </tr>
             </thead>
-            <tbody>
-              {contracts.map((item) => (
-                <tr key={item.source_code}>
-                  {/* The contract's code in the source system, to search for it there */}
-                  <td className={styles.unit}>{item.source_code}</td>
-                  {showCity && <td>{item.city ?? "–"}</td>}
-                  {showDevelopment && <td>{item.development}</td>}
-                  <td className={styles.unit}>{describeUnit(item)}</td>
-                  <td>{item.broker ?? "–"}</td>
-                  {showReviewer && <td>{item.reviewer ?? "–"}</td>}
-                  {showPendency && (
-                    <td>
-                      <PendencyCell pendency={item.pendency} />
-                    </td>
-                  )}
-                  {showSignature && (
-                    <td>
-                      <SignatureCell signature={item.signature} />
-                    </td>
-                  )}
-                  {(onRefresh || showMenu) && (
-                    <td className={styles.refreshCell}>
-                      <div className={styles.rowActions}>
-                        {showMenu &&
-                          (acting.has(item.source_code) ? (
-                            <span className={styles.acting} role="status">
-                              {acting.get(item.source_code)}
-                            </span>
-                          ) : (
-                            <MenuButton
-                              item={item}
-                              open={menu?.code === item.source_code}
-                              onMenu={onMenu}
-                            />
-                          ))}
-                        {onRefresh && (
-                          <RefreshButton
-                            item={item}
-                            busy={refreshing.has(item.source_code)}
-                            animate={justRefreshed.has(item.source_code)}
-                            readingAt={list.latestReading.finished_at}
-                            onRefresh={onRefresh}
-                          />
-                        )}
-                        {showMenu && menu?.code === item.source_code && (
-                          <ActionsMenu
-                            item={item}
-                            menu={menu}
-                            onPick={onPick}
-                            onClose={onCloseMenu}
-                          />
-                        )}
-                      </div>
-                    </td>
-                  )}
+            {groups.map((group) => (
+              <tbody key={group.key}>
+                <tr className={styles.group}>
+                  <th scope="rowgroup" colSpan={columnCount}>
+                    <strong>{group.development}</strong>{" "}
+                    {showCity && group.city && (
+                      <span className={styles.groupCity}>{group.city}</span>
+                    )}{" "}
+                    <span className={styles.groupCount}>
+                      {countOfFound(
+                        group.contracts.length,
+                        totals.get(group.key),
+                      )}
+                      <span className={styles.groupWord}>
+                        {totals.get(group.key) === 1
+                          ? " contrato"
+                          : " contratos"}
+                      </span>
+                    </span>
+                  </th>
                 </tr>
-              ))}
-            </tbody>
+                {group.contracts.map((item) => (
+                  <tr key={item.source_code} className={styles.contract}>
+                    {/* The contract's code in the source system, to search for it there */}
+                    <td className={styles.code}>{item.source_code}</td>
+                    <td className={styles.unit}>{describeUnit(item)}</td>
+                    <td className={styles.broker}>{item.broker ?? "–"}</td>
+                    {showReviewer && (
+                      <td
+                        className={
+                          item.reviewer
+                            ? styles.reviewer
+                            : `${styles.reviewer} ${styles.nobody}`
+                        }
+                      >
+                        {item.reviewer ?? "–"}
+                      </td>
+                    )}
+                    {showPendency && (
+                      <td className={styles.pendency}>
+                        <PendencyCell
+                          pendency={item.pendency}
+                          lastMessage={false}
+                        />
+                      </td>
+                    )}
+                    {showPendency && (
+                      <td className={styles.lastMessage}>
+                        <LastMessage pendency={item.pendency} />
+                      </td>
+                    )}
+                    {showSignature && (
+                      <td className={styles.signature}>
+                        <SignatureCell signature={item.signature} />
+                      </td>
+                    )}
+                    {showActions && (
+                      <td className={styles.actions}>
+                        <div className={styles.rowActions}>
+                          {showMenu &&
+                            (acting.has(item.source_code) ? (
+                              <span className={styles.acting} role="status">
+                                {acting.get(item.source_code)}
+                              </span>
+                            ) : (
+                              <MenuButton
+                                item={item}
+                                open={menu?.code === item.source_code}
+                                onMenu={onMenu}
+                              />
+                            ))}
+                          {onRefresh && (
+                            <RefreshButton
+                              item={item}
+                              busy={refreshing.has(item.source_code)}
+                              animate={justRefreshed.has(item.source_code)}
+                              readingAt={list.latestReading.finished_at}
+                              onRefresh={onRefresh}
+                            />
+                          )}
+                          {showMenu && menu?.code === item.source_code && (
+                            <ActionsMenu
+                              item={item}
+                              menu={menu}
+                              onPick={onPick}
+                              onClose={onCloseMenu}
+                            />
+                          )}
+                        </div>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            ))}
           </table>
         </div>
       )}
     </section>
   );
+}
+
+// The list comes by city and development (models/contract.js): one group for each. A development's name
+// may repeat in another city, so the city is part of the key.
+function groupByDevelopment(contracts) {
+  const groups = new Map();
+
+  for (const item of contracts) {
+    const key = JSON.stringify([item.city, item.development]);
+    const group = groups.get(key) ?? {
+      key,
+      city: item.city,
+      development: item.development,
+      contracts: [],
+    };
+    group.contracts.push(item);
+    groups.set(key, group);
+  }
+
+  return [...groups.values()];
 }
 
 // Reads this one contract again. It spins while it works and turns into a check mark once the contract
@@ -1523,7 +1680,14 @@ function SignatureCell({ signature }) {
 
   return (
     <>
-      <span className={styles.state}>
+      <span
+        className={styles.state}
+        title={
+          signature.checked_at
+            ? `Verificada em ${formatMoment(signature.checked_at)}`
+            : undefined
+        }
+      >
         <span
           className={styles.dot}
           style={{ backgroundColor: state.color }}
@@ -1531,11 +1695,6 @@ function SignatureCell({ signature }) {
         />
         {state.label}
       </span>
-      {signature.checked_at && (
-        <span className={styles.checked}>
-          {`verificado em ${formatMoment(signature.checked_at)}`}
-        </span>
-      )}
       {signature.error && (
         <span className={styles.checkError}>
           <AlertIcon tone="warning" className={styles.checkErrorIcon} />
@@ -1548,22 +1707,25 @@ function SignatureCell({ signature }) {
   );
 }
 
+// "Posição de 15/12 às 20h19 · assinaturas de 15/12 às 20h33", the second in the statuses that have them
 function describePosition(list) {
   if (!list?.latestReading) {
     return "Nenhuma leitura concluída ainda.";
   }
 
-  const total = Object.values(list.status_counts).reduce(
-    (sum, count) => sum + count,
-    0,
-  );
+  const position = `Posição de ${formatMoment(list.latestReading.position_at)}`;
 
-  const position = `Posição de ${formatMoment(list.latestReading.position_at)} · ${countOf(total, "contrato", "contratos")}`;
+  if (!list.signature) {
+    return position;
+  }
 
-  // The title names the development, so the city goes here
-  return list.city && list.development
-    ? `${list.city} · ${position}`
-    : position;
+  return list.latestDoneSweep
+    ? `${position} · assinaturas de ${formatMoment(list.latestDoneSweep.finished_at)}`
+    : `${position} · assinaturas ainda não verificadas`;
+}
+
+function sumTotals(items) {
+  return items.reduce((total, item) => total + item.total, 0);
 }
 
 function hrefFor({

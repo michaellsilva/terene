@@ -21,9 +21,6 @@ export default function PageTabs({
     <>
       <header className={layout.header}>
         <div>
-          <p className={layout.back}>
-            <Link href="/">Conferência de contratos</Link>
-          </p>
           <h1 className={layout.title}>
             {printTitle ? (
               <>

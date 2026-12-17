@@ -1,10 +1,9 @@
 import Head from "next/head";
-import Link from "next/link";
 import { useState } from "react";
 import { countOf } from "#components/format.js";
-import AccountBar from "#components/account-bar.js";
 import ForbiddenPage from "#components/forbidden-page.js";
 import { Notice } from "#components/notice.js";
+import TopBar from "#components/top-bar.js";
 import controller from "#infra/controller.js";
 import { ServiceError } from "#infra/errors.js";
 import authorization from "#models/authorization.js";
@@ -87,13 +86,10 @@ function UsersContent({ viewer, accounts, cities, databaseError }) {
       <Head>
         <title>Terene · Usuários</title>
       </Head>
+      <TopBar user={viewer} />
       <main className={`${layout.page} ${layout.wide}`}>
-        <AccountBar user={viewer} />
         <header className={layout.header}>
           <div>
-            <p className={layout.back}>
-              <Link href="/">Conferência de contratos</Link>
-            </p>
             <h1 className={layout.title}>Usuários</h1>
             {!databaseError && (
               <p className={layout.position}>

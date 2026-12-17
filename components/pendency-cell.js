@@ -43,8 +43,13 @@ const SENDERS = {
 // What the chat says is still open. A reviewer's request gets a line of its own with what was asked
 // ("Estado civil: Anexar certidão de nascimento"); the rest is one short line per kind ("Corrigir: nome
 // e CEP", "Falta: 9 itens", "Falta assinar: comprador"), with the whole list a click away. Expanded, as
-// on paper, where nothing opens, the whole list comes right below the lines.
-export default function PendencyCell({ pendency, expanded = false }) {
+// on paper, where nothing opens, the whole list comes right below the lines. Without lastMessage, who
+// wrote last is in a column of its own (LastMessage).
+export default function PendencyCell({
+  pendency,
+  expanded = false,
+  lastMessage = true,
+}) {
   if (pendency.items === null) {
     return (
       <span className={styles.muted}>
@@ -62,7 +67,7 @@ export default function PendencyCell({ pendency, expanded = false }) {
       {summary.lines.length === 0 ? (
         <span className={styles.muted}>
           {pendency.automatic?.clear
-            ? "A conferência automática disse que não falta nada."
+            ? "Conferência automática: não falta nada"
             : "Nada em aberto no chat."}
         </span>
       ) : (
@@ -84,7 +89,7 @@ export default function PendencyCell({ pendency, expanded = false }) {
             <Details details={summary.details} />
           </details>
         ))}
-      {pendency.last_message && (
+      {lastMessage && pendency.last_message && (
         <span className={styles.checked}>
           {`Última mensagem: ${SENDERS[pendency.last_message.from] ?? SENDERS.other}, ${formatDay(pendency.last_message.at)}`}
         </span>
@@ -99,6 +104,23 @@ export default function PendencyCell({ pendency, expanded = false }) {
   );
 }
 
+// "Corretor, 02/12": who wrote last in the chat. The broker's stand out: it is the team's turn.
+export function LastMessage({ pendency }) {
+  const message = pendency.last_message;
+
+  if (!message) {
+    return null;
+  }
+
+  const text = `${capitalize(SENDERS[message.from] ?? SENDERS.other)}, ${formatDay(message.at)}`;
+
+  return message.from === "broker" ? (
+    text
+  ) : (
+    <span className={styles.muted}>{text}</span>
+  );
+}
+
 // What the chat says is open, in one line: the first line of the summary and how many more. Null when
 // the chat was never read.
 export function pendencyLine(pendency) {
@@ -110,7 +132,7 @@ export function pendencyLine(pendency) {
 
   if (lines.length === 0) {
     return pendency.automatic?.clear
-      ? "A conferência automática disse que não falta nada"
+      ? "Conferência automática: não falta nada"
       : "Nada em aberto no chat";
   }
 

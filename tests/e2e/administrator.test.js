@@ -314,6 +314,18 @@ test.describe("An administrator", () => {
       ).toContainText("Endereço secundário em branco");
     });
 
+    await test.step("The pages of the bot fit the administrator's phone", async () => {
+      for (const path of [
+        "/bot",
+        "/bot/conferir",
+        "/bot/parecer",
+        "/bot/auditoria",
+      ]) {
+        await adminPage.goto(path);
+        await person.expectToFitPhone(adminPage);
+      }
+    });
+
     await test.step("The colleague may not open the users page or the audit", async () => {
       await expect(
         colleaguePage.getByRole("link", { name: "Usuários" }),

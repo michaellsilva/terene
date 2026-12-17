@@ -1,0 +1,183 @@
+/* The top of every screen behind the login (components/top-bar.js). It stays there while the page
+   scrolls; globals.css leaves its height free when the browser scrolls to something. */
+.bar {
+  position: sticky;
+  z-index: 10;
+  top: 0;
+  border-bottom: 1px solid var(--gridline);
+  background: var(--surface);
+}
+
+.inner {
+  display: flex;
+  align-items: center;
+  gap: 32px;
+  max-width: 1360px;
+  height: 56px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+.brand {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.menu,
+.links,
+.account {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  gap: 24px;
+  font-size: 14px;
+}
+
+.menu {
+  flex: 1;
+}
+
+.account {
+  gap: 20px;
+  margin-left: auto;
+}
+
+.link {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  border-top: 3px solid transparent;
+  border-bottom: 3px solid transparent;
+  color: var(--ink-secondary);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.link:hover,
+.leave:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+.link[aria-current="page"] {
+  border-bottom-color: var(--ink);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.link:focus-visible,
+.leave:focus-visible,
+.toggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.user {
+  position: relative;
+  overflow: hidden;
+  max-width: 220px;
+  padding-left: 20px;
+  border-left: 1px solid var(--gridline);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user strong {
+  font-weight: 600;
+}
+
+.leave {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.leave:disabled {
+  cursor: progress;
+}
+
+.toggle {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin: 0 -11px 0 auto;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+/* A small screen: everything behind the button, in one column under the bar */
+@media (max-width: 860px) {
+  .inner {
+    padding: 0 16px;
+  }
+
+  .toggle {
+    display: flex;
+  }
+
+  .menu {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    left: 0;
+    display: none;
+    overflow-y: auto;
+    max-height: calc(100vh - 56px);
+    padding: 8px 16px 16px;
+    border-bottom: 1px solid var(--gridline);
+    background: var(--surface);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+    font-size: 16px;
+  }
+
+  .menu.open {
+    display: block;
+  }
+
+  .links,
+  .account {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    font-size: inherit;
+  }
+
+  .account {
+    margin: 8px 0 0;
+    padding-top: 8px;
+    border-top: 1px solid var(--gridline);
+  }
+
+  .link,
+  .user,
+  .leave {
+    align-self: auto;
+    max-width: none;
+    padding: 12px 0;
+    border: 0;
+    text-align: left;
+  }
+
+  .link[aria-current="page"]::after {
+    content: "";
+    width: 8px;
+    height: 8px;
+    margin-left: auto;
+    border-radius: 50%;
+    background: var(--ink);
+  }
+}
+
+@media print {
+  .bar {
+    display: none;
+  }
+}
