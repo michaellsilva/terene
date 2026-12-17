@@ -1,6 +1,5 @@
 import Head from "next/head";
 import { useMemo, useState } from "react";
-import AccountBar from "#components/account-bar.js";
 import {
   ActiveState,
   Dot,
@@ -18,6 +17,7 @@ import { countOf, formatMoment } from "#components/format.js";
 import NoCities from "#components/no-cities.js";
 import { Notice } from "#components/notice.js";
 import { PlaceFilters } from "#components/report-parts.js";
+import TopBar from "#components/top-bar.js";
 import controller from "#infra/controller.js";
 import { ServiceError, ValidationError } from "#infra/errors.js";
 import authorization from "#models/authorization.js";
@@ -27,7 +27,7 @@ import contractStatus from "#models/contract-status.js";
 import reviewRules from "#models/review-rules.js";
 import review from "#models/review.js";
 import styles from "../../styles/bot.module.css";
-import contracts from "../../styles/contracts.module.css";
+import lists from "../../styles/list.module.css";
 import layout from "../../styles/layout.module.css";
 import report from "../../styles/report.module.css";
 
@@ -224,8 +224,8 @@ function Check({
       <Head>
         <title>Terene · Conferir com o bot</title>
       </Head>
+      <TopBar user={user} />
       <main className={`${layout.page} ${layout.wide}`}>
-        <AccountBar user={user} />
         <BotHeader
           current="check"
           overview={list?.latestReading && !seesNoCity ? overview : null}
@@ -269,16 +269,16 @@ function Check({
                   <StatusFilter list={list} />
                   <VerdictFilter list={list} />
                 </div>
-                <div className={contracts.listHeader}>
-                  <h2 id="pick-title" className={contracts.listTitle}>
+                <div className={lists.listHeader}>
+                  <h2 id="pick-title" className={lists.listTitle}>
                     Escolher contratos
-                    <span className={contracts.listCount}>
+                    <span className={lists.listCount}>
                       {countOf(shown.length, "contrato", "contratos")}
                     </span>
                   </h2>
                   <input
                     type="search"
-                    className={contracts.search}
+                    className={lists.search}
                     aria-label="Buscar na lista"
                     placeholder="QD, LT, corretor ou atendente"
                     value={search}
@@ -396,15 +396,15 @@ function PickTable({
   onToggleShown,
 }) {
   if (shown.length === 0) {
-    return <p className={contracts.listEmpty}>Nenhum contrato neste filtro.</p>;
+    return <p className={lists.listEmpty}>Nenhum contrato neste filtro.</p>;
   }
 
   const showCity = list.city === null && list.cities.length > 1;
   const showDevelopment = list.development === null;
 
   return (
-    <div className={contracts.tableScroll}>
-      <table className={contracts.table}>
+    <div className={lists.tableScroll}>
+      <table className={lists.table}>
         <thead>
           <tr>
             {canSend && (
@@ -419,10 +419,10 @@ function PickTable({
                 </label>
               </th>
             )}
-            <th scope="col" className={contracts.unit}>
+            <th scope="col" className={lists.unit}>
               Código
             </th>
-            <th scope="col" className={contracts.unit}>
+            <th scope="col" className={lists.unit}>
               Identificador
             </th>
             <th scope="col">Corretor</th>
@@ -446,9 +446,9 @@ function PickTable({
                   </label>
                 </td>
               )}
-              <td className={contracts.unit}>{item.source_code}</td>
+              <td className={lists.unit}>{item.source_code}</td>
               <td>
-                <span className={contracts.unit}>{unitOf(item)}</span>
+                <span className={lists.unit}>{unitOf(item)}</span>
                 {(showCity || showDevelopment) && (
                   <span className={styles.place}>
                     {[

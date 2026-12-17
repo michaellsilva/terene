@@ -1,5 +1,4 @@
 import Head from "next/head";
-import AccountBar from "#components/account-bar.js";
 import BrokerSheets, {
   PrintBrokerButton,
   usePrintBroker,
@@ -24,6 +23,7 @@ import {
   ReportTabs,
   StackedBar,
 } from "#components/report-parts.js";
+import TopBar from "#components/top-bar.js";
 import controller from "#infra/controller.js";
 import { ServiceError } from "#infra/errors.js";
 import authorization from "#models/authorization.js";
@@ -95,8 +95,8 @@ function SignaturesContent({ user, signatures, databaseError }) {
       <Head>
         <title>{documentTitle(signatures, printing)}</title>
       </Head>
+      <TopBar user={user} />
       <main className={`${layout.page} ${layout.wide} ${className}`}>
-        <AccountBar user={user} />
         <ReportTabs
           current="signatures"
           place={signatures}

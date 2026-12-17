@@ -1,11 +1,10 @@
 import Head from "next/head";
-import Link from "next/link";
 import { useRouter } from "next/router";
 import { useEffect, useState } from "react";
-import AccountBar from "#components/account-bar.js";
 import ForbiddenPage from "#components/forbidden-page.js";
 import { countOf, formatInteger, formatMoment } from "#components/format.js";
 import { Notice } from "#components/notice.js";
+import TopBar from "#components/top-bar.js";
 import controller from "#infra/controller.js";
 import { ServiceError } from "#infra/errors.js";
 import authorization from "#models/authorization.js";
@@ -101,13 +100,10 @@ function StatusContent({ user, system, databaseError }) {
       <Head>
         <title>Status</title>
       </Head>
+      <TopBar user={user} />
       <main className={`${layout.page} ${layout.wide}`}>
-        <AccountBar user={user} />
         <header className={layout.header}>
           <div>
-            <p className={layout.back}>
-              <Link href="/">Conferência de contratos</Link>
-            </p>
             <h1 className={layout.title}>Status</h1>
             {system && (
               <p className={layout.position}>

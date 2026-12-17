@@ -104,9 +104,11 @@ async function getPage(path) {
   return response.text();
 }
 
-// The rows of the list, as text
+// The rows of the list, as text, with the name of each development above its contracts
 function rowsOf(html) {
-  return textOf(html.slice(html.indexOf("<tbody"), html.indexOf("</tbody>")));
+  return textOf(
+    html.slice(html.indexOf("<tbody"), html.lastIndexOf("</tbody>")),
+  );
 }
 
 // The text a person reads, without tags and the markers React leaves between pieces of text
@@ -234,8 +236,14 @@ describe("GET /contratos", () => {
           "/contratos?empreendimento=Residencial+Alfa",
         );
 
-        expect(html).toContain(">Residencial Alfa</h1>");
-        expect(html).toContain("Posição de 01/12 às 13h00 · 3 contratos");
+        expect(html).toContain(">Contratos</h1>");
+        expect(html).toContain('aria-label="Empreendimento: Residencial Alfa"');
+        expect(html).toContain(
+          "Posição de 01/12 às 13h00 · assinaturas ainda não verificadas",
+        );
+        // The development once, above its contracts, instead of a column of it
+        expect(rowsOf(html)).toContain("Residencial Alfa 1 contrato 1 QD 10");
+        expect(html).not.toContain(">Empreendimento</th>");
         expect(html).toContain("Verificar assinaturas");
         // The contract's code first, then block and lot together as the identifier, and no sending date
         expect(html).toContain(">Código</th>");
@@ -248,7 +256,7 @@ describe("GET /contratos", () => {
         expect(html).toContain("Ana Corretora");
         expect(html).toContain("Bia Atendente");
         expect(html).toContain("Falta o corretor");
-        expect(html).toContain("verificado em 01/12 às 12h30");
+        expect(html).toContain('title="Verificada em 01/12 às 12h30"');
         // Only the contract lacking a signature, and never the client's name
         expect(html).not.toContain("Caio Corretor");
         expect(html).not.toContain("Fabi Corretora");
@@ -277,7 +285,8 @@ describe("GET /contratos", () => {
           "Falta: comprovante de endereço, documento de identidade e certidão de casamento",
         );
         expect(text).toContain("Falta assinar: comprador");
-        expect(text).toContain("Última mensagem: corretor, 02/12");
+        expect(html).toContain(">Última mensagem</th>");
+        expect(rowsOf(html)).toContain("Corretor, 02/12");
         expect(text).not.toContain("ver itens");
 
         // The signature too, with its filters and the button to check them
@@ -285,6 +294,26 @@ describe("GET /contratos", () => {
         expect(text).toContain("Ainda não verificado");
         expect(text).toContain("Verificar assinaturas");
         expect(html).toContain('aria-label="Atualizar QD 1 LT 1"');
+      });
+
+      test("Shows only the signature filters that have contracts, and all of them first", async () => {
+        const html = await getPage(
+          "/contratos?empreendimento=Residencial+Alfa&assinatura=all",
+        );
+        const text = textOf(html);
+
+        expect(text).toContain(
+          "Assinatura Todos 2 Falta corretor ou comprador 1 Falta o corretor 1 Só falta a empresa 1 ",
+        );
+        expect(text).not.toContain("Sem verificação");
+        expect(text).not.toContain("Assinados");
+
+        // The one chosen stays, even without contracts
+        const none = await getPage(
+          "/contratos?empreendimento=Residencial+Alfa&assinatura=signed",
+        );
+        expect(textOf(none)).toContain("Assinados 0");
+        expect(none).toContain("Nenhum contrato neste filtro.");
       });
 
       test("Counts the fields and items of a long pendência, with the whole list a click away", async () => {
@@ -417,16 +446,23 @@ describe("GET /contratos", () => {
         );
       });
 
-      test("Filters by city, with a column for the city while every city shows", async () => {
+      test("Filters by city, and says the city of each development while every city shows", async () => {
         const all = await getPage("/contratos");
 
-        expect(all).toContain('aria-label="Cidade"');
-        expect(all).toContain(">Cidade</th>");
-        expect(textOf(all)).toContain(
-          "31 Cidade Alfa Residencial Alfa QD 1 LT 1 Ana Corretora",
+        expect(all).toContain('aria-label="Cidade: Todas as cidades"');
+        expect(all).toContain(
+          'aria-label="Empreendimento: Todos os empreendimentos"',
         );
+        // Each choice with its contracts, of every status
         expect(textOf(all)).toContain(
-          "41 Cidade Beta Jardim Delta QD 2 LT 1 Caio Corretor",
+          "Todas as cidades 3 Cidade Alfa 1 Cidade Beta 2",
+        );
+        expect(all).not.toContain(">Cidade</th>");
+        expect(rowsOf(all)).toContain(
+          "Residencial Alfa Cidade Alfa 1 contrato 31 QD 1 LT 1 Ana Corretora",
+        );
+        expect(rowsOf(all)).toContain(
+          "Jardim Delta Cidade Beta 1 contrato 41 QD 2 LT 1 Caio Corretor",
         );
         expect(all).toContain(
           'href="/contratos?cidade=Cidade+Beta&amp;status=approved"',
@@ -434,25 +470,31 @@ describe("GET /contratos", () => {
 
         const city = await getPage("/contratos?cidade=Cidade+Beta");
 
-        // The city is the title; one development, so no development filter
-        expect(city).toContain(">Cidade Beta</h1>");
-        expect(city).not.toContain(">Cidade</th>");
-        expect(city).not.toContain('aria-label="Empreendimento"');
-        expect(city).toContain("Posição de 01/12 às 15h00 · 2 contratos");
+        expect(city).toContain('aria-label="Cidade: Cidade Beta"');
+        // One development, so no list of them to choose from
+        expect(city).not.toContain('aria-label="Empreendimento');
+        expect(city).toContain("Posição de 01/12 às 15h00");
         expect(city).toContain(
           'href="/contratos?cidade=Cidade+Beta&amp;status=pending"',
         );
-        expect(textOf(city)).toContain("41 Jardim Delta QD 2 LT 1");
+        expect(rowsOf(city)).toContain("Jardim Delta 1 contrato 41 QD 2 LT 1");
         expect(city).not.toContain("Ana Corretora");
+      });
 
-        const development = await getPage(
-          "/contratos?cidade=Cidade+Beta&empreendimento=Jardim+Delta",
+      test("Takes the city and the development to the other parts of the app", async () => {
+        const html = await getPage(
+          "/contratos?cidade=Cidade+Beta&empreendimento=Jardim+Delta&status=pending",
         );
 
-        expect(development).toContain(">Jardim Delta</h1>");
-        expect(development).toContain(
-          "Cidade Beta · Posição de 01/12 às 15h00 · 2 contratos",
+        expect(html).toMatch(
+          /<a(?=[^>]*aria-current="page")[^>]*href="\/contratos\?cidade=Cidade\+Beta&amp;empreendimento=Jardim\+Delta"[^>]*>Contratos</,
         );
+        expect(html).toContain(
+          'href="/relatorios?cidade=Cidade+Beta&amp;empreendimento=Jardim+Delta"',
+        );
+        expect(html).toContain('href="/?cidade=Cidade+Beta"');
+        // The review bot is for administrators
+        expect(html).not.toContain('href="/bot');
       });
 
       test("Keeps the city when the status in the address is unknown", async () => {
@@ -493,12 +535,14 @@ describe("GET /contratos", () => {
       const html = await getAs(cookie, "/contratos?cidade=Cidade+Alfa");
 
       // A city it does not see in the address shows its own
-      expect(textOf(html)).toContain("41 Jardim Delta QD 2 LT 1 Caio Corretor");
+      expect(rowsOf(html)).toContain(
+        "Jardim Delta 1 contrato 41 QD 2 LT 1 Caio Corretor",
+      );
       expect(textOf(html)).not.toContain("Cidade Alfa");
       expect(html).not.toContain("Ana Corretora");
       expect(html).not.toContain("Residencial Alfa");
-      expect(html).not.toContain('aria-label="Cidade"');
-      expect(html).toContain(">Assinaturas</h2>");
+      expect(html).not.toContain('aria-label="Cidade');
+      expect(html).toContain('aria-label="Assinatura"');
       expect(html).not.toContain("Verificar assinaturas");
       expect(html).not.toContain("Atualizar");
     });
@@ -584,22 +628,22 @@ describe("GET /contratos", () => {
     test("Finds a word in any column, whatever its capitals and accents", async () => {
       const attendant = await getPage("/contratos?status=pending&busca=LUCIA");
 
-      expect(rowsOf(attendant)).toContain("71 Residencial Alfa QD 069 LT 030");
-      expect(rowsOf(attendant)).not.toContain("72 Residencial Alfa");
-      expect(attendant).toContain(">1 de 3 contratos<");
+      expect(rowsOf(attendant)).toContain("71 QD 069 LT 030");
+      expect(rowsOf(attendant)).not.toContain("72 QD 069 LT 031");
+      expect(rowsOf(attendant)).toContain("Residencial Alfa 1 de 3 contratos");
       expect(attendant).toMatch(
         /<input(?=[^>]*type="search")(?=[^>]*value="LUCIA")/,
       );
 
       // What the reviewer asked, without the accent
       const asked = await getPage("/contratos?status=pending&busca=certidao");
-      expect(rowsOf(asked)).toContain("71 Residencial Alfa");
-      expect(rowsOf(asked)).not.toContain("73 Residencial Alfa");
+      expect(rowsOf(asked)).toContain("71 QD 069 LT 030");
+      expect(rowsOf(asked)).not.toContain("73 QD 069 LT 300");
 
       // Every word must be in the row: the broker and a number of the unit
       const words = await getPage("/contratos?status=pending&busca=ana+300");
-      expect(rowsOf(words)).toContain("73 Residencial Alfa QD 069 LT 300");
-      expect(rowsOf(words)).not.toContain("71 Residencial Alfa");
+      expect(rowsOf(words)).toContain("73 QD 069 LT 300");
+      expect(rowsOf(words)).not.toContain("71 QD 069 LT 030");
     });
 
     test("Finds no attendant for an account that may not see them, and shows none", async () => {
@@ -615,7 +659,7 @@ describe("GET /contratos", () => {
       const html = await response.text();
 
       expect(html).toContain("Nenhum contrato da lista tem o que foi buscado.");
-      expect(html).toContain(">0 de 3 contratos<");
+      expect(html).toContain("0 de 3 contratos");
 
       const all = await (
         await fetch(`${orchestrator.origin}/contratos?status=pending`, {
@@ -623,9 +667,9 @@ describe("GET /contratos", () => {
         })
       ).text();
 
-      expect(rowsOf(all)).toContain("71 Residencial Alfa QD 069 LT 030");
+      expect(rowsOf(all)).toContain("71 QD 069 LT 030");
       expect(all).not.toContain(">Atendente</th>");
-      expect(all).toContain('placeholder="Buscar: corretor, QD 12, código…"');
+      expect(all).toContain('placeholder="Corretor, QD 12, código"');
       // Not on the screen nor in the data the page carries
       expect(all).not.toContain("Lúcia Atendente");
       expect(all).not.toContain("Bia Atendente");
@@ -634,7 +678,7 @@ describe("GET /contratos", () => {
     test("Finds a block and lot exactly, with or without their zeros", async () => {
       const html = await getPage("/contratos?status=pending&busca=qd69+lt+30");
 
-      expect(rowsOf(html)).toContain("71 Residencial Alfa QD 069 LT 030");
+      expect(rowsOf(html)).toContain("71 QD 069 LT 030");
       expect(rowsOf(html)).not.toContain("QD 069 LT 300");
       expect(rowsOf(html)).not.toContain("QD 069 LT 031");
     });
@@ -643,7 +687,7 @@ describe("GET /contratos", () => {
       const html = await getPage("/contratos?status=pending&busca=zzz");
 
       expect(html).toContain("Nenhum contrato da lista tem o que foi buscado.");
-      expect(html).toContain(">0 de 3 contratos<");
+      expect(html).toContain("0 de 3 contratos");
       expect(html).toContain('href="/contratos?status=approved&amp;busca=zzz"');
 
       const response = await fetch(
@@ -811,10 +855,10 @@ describe("GET /contratos", () => {
       );
       const both = textOf(await getPage("/contratos?status=pending"));
 
-      expect(beta).toContain("Posição de 20/12 às 10h30 · 1 contrato");
-      expect(alfa).toContain("Posição de 20/12 às 03h05 · 1 contrato");
+      expect(beta).toContain("Posição de 20/12 às 10h30");
+      expect(alfa).toContain("Posição de 20/12 às 03h05");
       // Of both cities, the oldest time
-      expect(both).toContain("Posição de 20/12 às 03h05 · 2 contratos");
+      expect(both).toContain("Posição de 20/12 às 03h05");
       expect(beta).toContain("QD 92 LT 1");
       expect(alfa).toContain("QD 91 LT 1");
     });

@@ -7,11 +7,11 @@ import {
   formatMoment,
   formatShare,
 } from "#components/format.js";
-import AccountBar from "#components/account-bar.js";
 import ChipRow from "#components/chip-row.js";
 import ForbiddenPage from "#components/forbidden-page.js";
 import NoCities from "#components/no-cities.js";
 import { AlertIcon, Notice } from "#components/notice.js";
+import TopBar from "#components/top-bar.js";
 import controller from "#infra/controller.js";
 import { ServiceError } from "#infra/errors.js";
 import authorization from "#models/authorization.js";
@@ -168,8 +168,8 @@ function HomeContent({ user, summary, pendingSignatures, databaseError }) {
       <Head>
         <title>Terene · Conferência de contratos</title>
       </Head>
+      <TopBar user={user} />
       <main className={layout.page}>
-        <AccountBar user={user} />
         <header className={layout.header}>
           <div>
             <h1 className={layout.title}>Conferência de contratos</h1>
@@ -177,16 +177,6 @@ function HomeContent({ user, summary, pendingSignatures, databaseError }) {
               <p className={layout.position}>
                 {describePosition(latestDone, developments, city)}
               </p>
-            )}
-            {!seesNoCity && latestDone && (
-              <nav className={styles.reports} aria-label="Relatórios">
-                <Link href={reportHref("/relatorios", city)}>Relatórios</Link>
-                {authorization.can(user, "read:audit") && (
-                  <Link href={reportHref("/bot", city)}>
-                    Bot de conferência
-                  </Link>
-                )}
-              </nav>
             )}
           </div>
           {canRead && (
@@ -580,11 +570,6 @@ function contractsHref(development, status, signature) {
   }
 
   return `/contratos?${query}`;
-}
-
-// The reports of the city chosen here, or of all of them
-function reportHref(path, city) {
-  return city ? `${path}?${new URLSearchParams({ cidade: city })}` : path;
 }
 
 function single(value) {

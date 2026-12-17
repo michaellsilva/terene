@@ -24,6 +24,11 @@
   box-sizing: border-box;
 }
 
+/* What the browser scrolls to, like a field reached with Tab, stops below the fixed top bar */
+html {
+  scroll-padding-top: 72px;
+}
+
 body {
   margin: 0;
   background: var(--page);

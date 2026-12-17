@@ -67,6 +67,18 @@ function chip(href, label, count, { current = false } = {}) {
   );
 }
 
+// A link of the bar on top of every screen, whatever the order of its attributes
+function partLink(href, label, { current = false } = {}) {
+  const escape = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+  const selected = current
+    ? '(?=[^>]*aria-current="page")'
+    : "(?![^>]*aria-current)";
+
+  return new RegExp(
+    `<a(?=[^>]*href="${escape(href)}")${selected}[^>]*>${escape(label)}</a>`,
+  );
+}
+
 async function getHome(path = "/") {
   const response = await fetch(
     `${orchestrator.origin}${path}`,
@@ -88,6 +100,35 @@ describe("GET /", () => {
     });
   });
 
+  describe("The bar on top of the screens", () => {
+    test("Has the parts the account may open, and who is logged in", async () => {
+      const operator = await getHome();
+
+      expect(operator).toMatch(partLink("/", "Início", { current: true }));
+      expect(operator).toMatch(partLink("/contratos", "Contratos"));
+      expect(operator).toMatch(partLink("/relatorios", "Relatórios"));
+      expect(operator).toMatch(partLink("/status", "Status"));
+      expect(operator).not.toContain('href="/bot"');
+      expect(operator).not.toContain('href="/usuarios"');
+      expect(operator).toContain("Conectado como ");
+      expect(operator).toContain(">Sair</button>");
+
+      const administrator = await (
+        await fetch(
+          `${orchestrator.origin}/bot/parecer`,
+          await orchestrator.asAdministrator(),
+        )
+      ).text();
+
+      // A tab of the bot is inside its part
+      expect(administrator).toMatch(
+        partLink("/bot", "Bot de conferência", { current: true }),
+      );
+      expect(administrator).toMatch(partLink("/usuarios", "Usuários"));
+      expect(administrator).toMatch(partLink("/", "Início"));
+    });
+  });
+
   describe("Default user", () => {
     describe("Opening the summary", () => {
       test("With no readings yet", async () => {
@@ -104,8 +145,6 @@ describe("GET /", () => {
         expect(html).toContain(
           "Nenhuma leitura ainda. Clique em Ler agora para fazer a primeira.",
         );
-        // The reports wait for a finished reading
-        expect(html).not.toContain('aria-label="Relatórios"');
       });
 
       test("With a finished reading", async () => {
@@ -141,7 +180,7 @@ describe("GET /", () => {
           html.indexOf(">Jardim Beta</h2>"),
         );
         // One link for the reports, which are tabs of one page
-        expect(html).toContain('<a href="/relatorios">Relatórios</a>');
+        expect(html).toMatch(partLink("/relatorios", "Relatórios"));
         expect(html).not.toContain('href="/pendencias"');
         expect(html).not.toContain('href="/assinaturas"');
       });
@@ -299,9 +338,12 @@ describe("GET /", () => {
         expect(filtered).toMatch(chip("/", "Todas", 7));
         expect(filtered).toContain(">Jardim Delta</h2>");
         expect(filtered).not.toContain(">Residencial Alfa</h2>");
-        // The reports of the city chosen here
-        expect(filtered).toContain(
-          '<a href="/relatorios?cidade=Cidade+Beta">Relatórios</a>',
+        // The other parts of the app open on the city chosen here
+        expect(filtered).toMatch(
+          partLink("/contratos?cidade=Cidade+Beta", "Contratos"),
+        );
+        expect(filtered).toMatch(
+          partLink("/relatorios?cidade=Cidade+Beta", "Relatórios"),
         );
 
         // A city the reading does not have shows all of them

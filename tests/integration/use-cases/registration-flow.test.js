@@ -114,7 +114,9 @@ describe("Use case: registration flow", () => {
 
     const html = await response.text();
 
-    expect(html).toContain("Conectado como <strong>nova.pessoa</strong>");
+    expect(html).toMatch(
+      /Conectado como <\/span><strong>nova\.pessoa<\/strong>/,
+    );
   });
 
   test("Log out", async () => {

@@ -141,10 +141,13 @@ test.describe("An operator who may search", () => {
 
       await expect(page).toHaveURL(/\/contratos\?.*status=pending/);
       await expect(
-        page.getByRole("heading", { level: 1, name: "Residencial Alfa" }),
+        page.getByRole("heading", { level: 1, name: "Contratos" }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Empreendimento: Residencial Alfa" }),
       ).toBeVisible();
 
-      const rows = page.locator("tbody tr");
+      const rows = contractsOf(page);
       await expect(rows).toHaveCount(2);
       // The chats are read right after the list; the screen fills them in by itself
       await expect(rows.filter({ hasText: OTHER_BROKER.name })).toContainText(
@@ -158,14 +161,34 @@ test.describe("An operator who may search", () => {
     await test.step("Searches the list for a broker", async () => {
       await page.getByLabel("Buscar na lista").fill("exemplo");
 
-      const rows = page.locator("tbody tr");
+      const rows = contractsOf(page);
       await expect(rows).toHaveCount(1);
       await expect(rows).toContainText(OTHER_BROKER.name);
-      await expect(page.getByText("1 de 2 contratos")).toBeVisible();
+      await expect(
+        page.getByRole("rowheader", { name: "1 de 2 contratos" }),
+      ).toBeVisible();
       // The address keeps the search, so a reload or a shared link finds the same
       await expect(page).toHaveURL(/busca=exemplo/);
 
       await person.expectToFitPhone(page);
+    });
+
+    await test.step("On a phone, finds the button of a contract in its card and the other parts behind the menu", async () => {
+      await person.onPhone(page, async () => {
+        const refresh = page.getByRole("button", {
+          name: "Atualizar QD 01 LT 04",
+        });
+        await expect(refresh).toBeInViewport({ ratio: 1 });
+
+        const parts = page.getByRole("navigation", { name: "Principal" });
+        await expect(parts).toBeHidden();
+        await page.getByRole("button", { name: "Menu" }).click();
+        await expect(
+          parts.getByRole("link", { name: "Relatórios" }),
+        ).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(parts).toBeHidden();
+      });
     });
 
     await test.step("Switches to the approved contracts right after clearing the search, and checks their signatures", async () => {
@@ -188,11 +211,15 @@ test.describe("An operator who may search", () => {
 
       await expect(page).toHaveURL(/status=approved(&|$)/);
       await expect(page).not.toHaveURL(/busca=/);
-      await expect(page.getByText("Ainda não verificadas")).toBeVisible();
+      await expect(
+        page.getByText(/assinaturas ainda não verificadas$/),
+      ).toBeVisible();
 
       await page.getByRole("button", { name: "Verificar assinaturas" }).click();
 
-      await expect(page.getByText(/^Verificadas em /)).toBeVisible();
+      await expect(
+        page.getByText(/^Posição de .+ · assinaturas de \d\d\/\d\d às /),
+      ).toBeVisible();
       const filters = page.getByRole("navigation", { name: "Assinatura" });
       for (const chip of [
         "Falta o corretor 1",
@@ -204,7 +231,7 @@ test.describe("An operator who may search", () => {
 
       await filters.getByRole("link", { name: /^Falta o corretor/ }).click();
 
-      const rows = page.locator("tbody tr");
+      const rows = contractsOf(page);
       await expect(rows).toHaveCount(1);
       await expect(rows).toContainText("Falta corretor e comprador");
     });
@@ -229,13 +256,34 @@ test.describe("An operator who may search", () => {
       ).toBeVisible();
     });
 
+    await test.step("Chooses another development from the list, which keeps the status", async () => {
+      const development = page.getByRole("button", { name: /^Empreendimento/ });
+      const choices = page.getByRole("navigation", { name: "Empreendimento" });
+      await expect(choices).toBeHidden();
+      await development.click();
+      await choices.getByRole("link", { name: "Jardim Beta 1" }).click();
+
+      await expect(page).toHaveURL(/empreendimento=Jardim\+Beta/);
+      await expect(page).toHaveURL(/status=approved(&|$)/);
+      await expect(development).toHaveAccessibleName(
+        "Empreendimento: Jardim Beta",
+      );
+      await expect(choices).toBeHidden();
+
+      // Back to all of them, so the reports open on every development
+      await development.click();
+      await choices.getByRole("link", { name: /^Todos/ }).click();
+      await expect(development).toHaveAccessibleName(
+        "Empreendimento: Todos os empreendimentos",
+      );
+    });
+
     await test.step("Opens the reports and downloads the summary's image", async () => {
+      // The bar on top stays there at the end of a long page
+      await page.mouse.wheel(0, 5_000);
       await page
-        .getByRole("link", { name: "Conferência de contratos" })
-        .click();
-      await page
-        .getByRole("navigation", { name: "Relatórios" })
-        .getByRole("link", { name: "Relatórios", exact: true })
+        .getByRole("navigation", { name: "Principal" })
+        .getByRole("link", { name: "Relatórios" })
         .click();
 
       await expect(
@@ -262,7 +310,10 @@ test.describe("An operator who may search", () => {
         .getByRole("link", { name: "Pendências por corretor" })
         .click();
 
-      await expect(page).toHaveURL(/\/relatorios\/pendencias$/);
+      // The city chosen in the contracts came along
+      await expect(page).toHaveURL(
+        /\/relatorios\/pendencias\?cidade=Cidade\+Alfa$/,
+      );
       await expect(
         page.getByRole("link", { name: "Pendências por corretor" }),
       ).toHaveAttribute("aria-current", "page");
@@ -342,7 +393,9 @@ test.describe("An operator who may search", () => {
         .getByRole("link", { name: "Aprovados sem assinatura" })
         .click();
 
-      await expect(page).toHaveURL(/\/relatorios\/assinaturas$/);
+      await expect(page).toHaveURL(
+        /\/relatorios\/assinaturas\?cidade=Cidade\+Alfa$/,
+      );
       await expect(
         page.getByRole("link", { name: "Aprovados sem assinatura" }),
       ).toHaveAttribute("aria-current", "page");
@@ -392,6 +445,14 @@ test.describe("An operator who may search", () => {
     });
   });
 });
+
+// The rows of the list of contracts, without the ones that name each development
+function contractsOf(page) {
+  return page
+    .locator("tbody")
+    .getByRole("row")
+    .filter({ has: page.getByRole("cell") });
+}
 
 // The sheets of the PDF the browser prints from the page: one page object each
 async function sheetsOf(page) {

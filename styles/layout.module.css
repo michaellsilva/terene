@@ -2,50 +2,12 @@
 .page {
   max-width: 960px;
   margin: 0 auto;
-  padding: 40px 24px 64px;
+  padding: 24px 24px 64px;
 }
 
-/* Lists with many columns use more of a wide screen */
+/* Lists with many columns use more of a wide screen, as much as the top bar */
 .wide {
-  max-width: 1280px;
-}
-
-/* Who is logged in, above the header */
-.account {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 12px;
-  margin: -24px 0 16px;
-  color: var(--ink-secondary);
-  font-size: 13px;
-}
-
-.account strong {
-  color: var(--ink);
-  font-weight: 600;
-}
-
-/* A button that reads as a link, for small actions like "Sair" */
-.linkButton {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--ink);
-  font: inherit;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
-
-.linkButton:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-
-.linkButton:disabled {
-  color: var(--ink-secondary);
-  cursor: progress;
+  max-width: 1360px;
 }
 
 .header {
@@ -54,26 +16,6 @@
   justify-content: space-between;
   gap: 24px;
   margin-bottom: 24px;
-}
-
-/* The way back to the home page, above the title of the other screens */
-.back {
-  margin: 0 0 6px;
-  font-size: 14px;
-}
-
-.back a {
-  color: var(--ink-secondary);
-  text-underline-offset: 3px;
-}
-
-.back a::before {
-  content: "← ";
-}
-
-.back a:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
 }
 
 .title {
@@ -159,23 +101,20 @@
   outline-offset: 2px;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 860px) {
   .page {
-    padding: 24px 16px 48px;
+    padding: 16px 16px 48px;
   }
+}
 
+@media (max-width: 640px) {
   .header {
     flex-direction: column;
   }
 }
 
-/* On paper: no account bar nor way back, and the page takes the whole sheet */
+/* On paper the page takes the whole sheet */
 @media print {
-  .account,
-  .back {
-    display: none;
-  }
-
   .page {
     max-width: none;
     padding: 0;

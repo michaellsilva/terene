@@ -1,7 +1,6 @@
 import Head from "next/head";
 import Link from "next/link";
 import { useId, useState } from "react";
-import AccountBar from "#components/account-bar.js";
 import {
   ActiveState,
   isActive,
@@ -31,6 +30,7 @@ import {
   PlaceFilters,
   StackedBar,
 } from "#components/report-parts.js";
+import TopBar from "#components/top-bar.js";
 import controller from "#infra/controller.js";
 import { ServiceError } from "#infra/errors.js";
 import authorization from "#models/authorization.js";
@@ -129,8 +129,8 @@ function Dashboard({
       <Head>
         <title>Terene · Bot de conferência</title>
       </Head>
+      <TopBar user={user} />
       <main className={`${layout.page} ${layout.wide}`}>
-        <AccountBar user={user} />
         <BotHeader
           current="dashboard"
           overview={hasReading ? overview : null}

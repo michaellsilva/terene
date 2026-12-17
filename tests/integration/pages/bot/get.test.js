@@ -414,7 +414,7 @@ describe("GET /bot", () => {
         expect(textOf(await getPage("/bot"))).not.toContain(warning);
       });
 
-      test("Is linked from the home page, for administrators only", async () => {
+      test("Is linked from the bar on top, for administrators only", async () => {
         const home = await getPage("/");
 
         // One link for the bot: the other pages are tabs of it

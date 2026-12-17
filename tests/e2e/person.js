@@ -28,17 +28,24 @@ async function openLinkInEmail(page, { to, subject }) {
   return link;
 }
 
-// On a phone a wide table scrolls inside its own box, and the page itself never goes past the screen
-async function expectToFitPhone(page) {
+// What the person does with the page on the screen of a phone
+async function onPhone(page, act) {
   const computer = page.viewportSize();
   await page.setViewportSize({ width: 390, height: 844 });
-
-  const width = await page.evaluate(() => document.documentElement.scrollWidth);
-  expect(width).toBe(390);
-
+  await act();
   await page.setViewportSize(computer);
 }
 
-const person = { logIn, openLinkInEmail, expectToFitPhone };
+// On a phone a wide table scrolls inside its own box, and the page itself never goes past the screen
+async function expectToFitPhone(page) {
+  await onPhone(page, async () => {
+    const width = await page.evaluate(
+      () => document.documentElement.scrollWidth,
+    );
+    expect(width).toBe(390);
+  });
+}
+
+const person = { logIn, openLinkInEmail, onPhone, expectToFitPhone };
 
 export default person;
