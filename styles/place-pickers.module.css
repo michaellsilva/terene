@@ -1,0 +1,42 @@
+/* The city and the development of a page, on the right of its title (components/place-pickers.js) */
+.places {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
+.city {
+  width: 184px;
+}
+
+.development {
+  width: 252px;
+}
+
+/* The list on the right end opens to the left, so a long name stays on the screen */
+.development > nav {
+  right: 0;
+  left: auto;
+}
+
+/* A phone: the two share the row, and an only one takes it whole */
+@media (max-width: 860px) {
+  .places {
+    display: grid;
+    flex: 0 1 auto;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    width: 100%;
+  }
+
+  .city,
+  .development {
+    width: auto;
+  }
+}
+
+/* On paper the line under the title says the place */
+@media print {
+  .places {
+    display: none;
+  }
+}

@@ -24,12 +24,8 @@ import {
 } from "#components/format.js";
 import NoCities from "#components/no-cities.js";
 import { Notice } from "#components/notice.js";
-import {
-  Cards,
-  Legend,
-  PlaceFilters,
-  StackedBar,
-} from "#components/report-parts.js";
+import { Cards, Legend, StackedBar } from "#components/report-parts.js";
+import PlacePickers from "#components/place-pickers.js";
 import TopBar from "#components/top-bar.js";
 import controller from "#infra/controller.js";
 import { ServiceError } from "#infra/errors.js";
@@ -141,6 +137,9 @@ function Dashboard({
               : null
           }
           place={dashboard}
+          pickers={
+            hasReading && <PlacePickers data={dashboard} hrefFor={placeHref} />
+          }
         />
 
         {databaseError && (
@@ -163,9 +162,6 @@ function Dashboard({
           <>
             <WorkerWarning state={overview.worker_state} />
             {notice && <Notice tone={notice.tone}>{notice.text}</Notice>}
-            <div className={report.filters}>
-              <PlaceFilters data={dashboard} hrefFor={placeHref} />
-            </div>
             <Cards cards={cardsOf(dashboard, queue.summary)} />
             <div className={styles.thirds}>
               <ContractList

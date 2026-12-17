@@ -7,10 +7,10 @@ import {
   formatMoment,
   formatShare,
 } from "#components/format.js";
-import ChipRow from "#components/chip-row.js";
 import ForbiddenPage from "#components/forbidden-page.js";
 import NoCities from "#components/no-cities.js";
 import { AlertIcon, Notice } from "#components/notice.js";
+import PlacePickers from "#components/place-pickers.js";
 import TopBar from "#components/top-bar.js";
 import controller from "#infra/controller.js";
 import { ServiceError } from "#infra/errors.js";
@@ -179,16 +179,26 @@ function HomeContent({ user, summary, pendingSignatures, databaseError }) {
               </p>
             )}
           </div>
-          {canRead && (
-            <button
-              type="button"
-              className={layout.button}
-              onClick={startReading}
-              disabled={busy}
-            >
-              {busy ? "Lendo…" : "Ler agora"}
-            </button>
-          )}
+          <div className={styles.actions}>
+            <PlacePickers
+              data={{ cities, city }}
+              hrefFor={(place) =>
+                place.city
+                  ? `/?${new URLSearchParams({ cidade: place.city })}`
+                  : "/"
+              }
+            />
+            {canRead && (
+              <button
+                type="button"
+                className={layout.button}
+                onClick={startReading}
+                disabled={busy}
+              >
+                {busy ? "Lendo…" : "Ler agora"}
+              </button>
+            )}
+          </div>
         </header>
 
         {databaseError && (
@@ -213,30 +223,6 @@ function HomeContent({ user, summary, pendingSignatures, databaseError }) {
           <Notice tone="warning">
             {`A última leitura trouxe status que o perfil não conhece (códigos ${latestDone.unknown_statuses.join(", ")}). Esses contratos aparecem como Status desconhecido até os códigos entrarem no perfil apontado por SOURCE_PROFILE.`}
           </Notice>
-        )}
-
-        {cities.length > 1 && (
-          <div className={styles.filters}>
-            <ChipRow
-              label="Cidade"
-              items={[
-                {
-                  key: "all",
-                  label: "Todas",
-                  count: sumTotals(cities),
-                  href: "/",
-                  current: city === null,
-                },
-                ...cities.map((candidate) => ({
-                  key: candidate.name,
-                  label: candidate.name,
-                  count: candidate.total,
-                  href: `/?${new URLSearchParams({ cidade: candidate.name })}`,
-                  current: city === candidate.name,
-                })),
-              ]}
-            />
-          </div>
         )}
 
         {seesNoCity ? (
@@ -552,10 +538,6 @@ function summarizeCities(developments) {
   return [...cities.values()].sort((first, second) =>
     first.name.localeCompare(second.name, "pt-BR"),
   );
-}
-
-function sumTotals(items) {
-  return items.reduce((sum, item) => sum + item.total, 0);
 }
 
 function contractsHref(development, status, signature) {

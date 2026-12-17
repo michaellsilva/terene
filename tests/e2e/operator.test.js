@@ -304,6 +304,33 @@ test.describe("An operator who may search", () => {
       expect(image.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
     });
 
+    await test.step("Chooses a development in the summary, which goes along to the other reports", async () => {
+      const development = page.getByRole("button", { name: /^Empreendimento/ });
+      const choices = page.getByRole("navigation", { name: "Empreendimento" });
+      const signatures = page
+        .getByRole("navigation", { name: "Relatórios" })
+        .getByRole("link", { name: "Aprovados sem assinatura" });
+      await development.click();
+      await choices.getByRole("link", { name: "Jardim Beta 1" }).click();
+
+      await expect(page.getByText(/^Jardim Beta · todos/)).toBeVisible();
+      await expect(development).toHaveAccessibleName(
+        "Empreendimento: Jardim Beta",
+      );
+      await expect(choices).toBeHidden();
+      await expect(signatures).toHaveAttribute(
+        "href",
+        "/relatorios/assinaturas?cidade=Cidade+Alfa&empreendimento=Jardim+Beta",
+      );
+
+      // Back to all of them, with the keyboard
+      await development.press("Enter");
+      await choices.getByRole("link", { name: /^Todos/ }).press("Enter");
+      await expect(development).toHaveAccessibleName(
+        "Empreendimento: Todos os empreendimentos",
+      );
+    });
+
     await test.step("Opens the pendências by broker and the contracts of one of them", async () => {
       await page
         .getByRole("navigation", { name: "Relatórios" })
@@ -382,9 +409,9 @@ test.describe("An operator who may search", () => {
       );
       expect(await sheetsOf(page)).toBe(1);
 
-      // Once printed, "Baixar PDF" prints every sheet again
-      expect(await sheetsOf(page)).toBe(3);
+      // Once printed, the page goes back to its title, and "Baixar PDF" prints every sheet again
       await expect(page).toHaveTitle(title);
+      expect(await sheetsOf(page)).toBe(3);
     });
 
     await test.step("Opens the approved contracts without a signature", async () => {
