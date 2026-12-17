@@ -14,10 +14,9 @@ export default router.handler(controller.errorHandlers);
 // The bot's queue and what it checked lately, of the cities the user sees, with the numbers of the page
 async function getHandler(request, response) {
   const { user } = request.context;
-  const [reviews, summary] = await Promise.all([
-    botReview.listRecent(user),
-    botReview.summarize(user),
-  ]);
+  // The numbers come after the list: once nothing waits in it, they say so too
+  const reviews = await botReview.listRecent(user);
+  const summary = await botReview.summarize(user);
   response.setHeader("Cache-Control", "no-store");
   return response.status(200).json({ reviews, summary });
 }

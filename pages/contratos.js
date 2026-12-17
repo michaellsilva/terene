@@ -147,6 +147,30 @@ function ContractsContent({ user, list, databaseError }) {
   const [confirming, setConfirming] = useState(null);
   const seesNoCity = authorization.visibleCities(user)?.length === 0;
 
+  // A change of address cancels one that is still on its way: while the list the person clicked on is
+  // coming, nothing on this page changes the address by itself. `router` is new once it comes, so the
+  // effects below run again.
+  const leaving = useRef(false);
+
+  useEffect(() => {
+    const start = () => {
+      leaving.current = true;
+    };
+    const end = () => {
+      leaving.current = false;
+    };
+
+    router.events.on("routeChangeStart", start);
+    router.events.on("routeChangeComplete", end);
+    router.events.on("routeChangeError", end);
+
+    return () => {
+      router.events.off("routeChangeStart", start);
+      router.events.off("routeChangeComplete", end);
+      router.events.off("routeChangeError", end);
+    };
+  }, [router.events]);
+
   // The address follows the search box without loading the list again, so a reload or a shared link
   // keeps it
   useEffect(() => {
@@ -157,6 +181,10 @@ function ContractsContent({ user, list, databaseError }) {
     }
 
     const timer = setTimeout(() => {
+      if (leaving.current) {
+        return;
+      }
+
       const query = { ...router.query, busca: wanted };
 
       if (!wanted) {
@@ -238,7 +266,9 @@ function ContractsContent({ user, list, databaseError }) {
     }
 
     const timer = setInterval(() => {
-      router.replace(router.asPath, undefined, { scroll: false });
+      if (!leaving.current) {
+        router.replace(router.asPath, undefined, { scroll: false });
+      }
     }, REFRESH_INTERVAL_MS);
 
     return () => clearInterval(timer);

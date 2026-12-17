@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { expect, test } from "@playwright/test";
 import authorization from "#models/authorization.js";
 import person from "#tests/e2e/person.js";
@@ -164,11 +165,21 @@ test.describe("An operator who may search", () => {
       // The address keeps the search, so a reload or a shared link finds the same
       await expect(page).toHaveURL(/busca=exemplo/);
 
-      await page.getByLabel("Buscar na lista").clear();
-      await expect(rows).toHaveCount(2);
+      await person.expectToFitPhone(page);
     });
 
-    await test.step("Switches to the approved contracts and checks their signatures", async () => {
+    await test.step("Switches to the approved contracts right after clearing the search, and checks their signatures", async () => {
+      // The list comes after the moment the search box waits to change the address: the box must not
+      // take the person back
+      await page.route(
+        /\/contratos\.json\?.*status=approved(&|$)/,
+        async (route) => {
+          await sleep(1_000);
+          await route.continue();
+        },
+        { times: 1 },
+      );
+      await page.getByLabel("Buscar na lista").clear();
       // Each chip reads its label and its count
       await page
         .getByRole("navigation", { name: "Status" })
@@ -176,6 +187,7 @@ test.describe("An operator who may search", () => {
         .click();
 
       await expect(page).toHaveURL(/status=approved(&|$)/);
+      await expect(page).not.toHaveURL(/busca=/);
       await expect(page.getByText("Ainda não verificadas")).toBeVisible();
 
       await page.getByRole("button", { name: "Verificar assinaturas" }).click();
@@ -232,6 +244,7 @@ test.describe("An operator who may search", () => {
       await expect(
         page.getByRole("link", { name: "Resumo", exact: true }),
       ).toHaveAttribute("aria-current", "page");
+      await person.expectToFitPhone(page);
 
       const downloading = page.waitForEvent("download");
       await page.getByRole("link", { name: "Baixar imagem" }).click();

@@ -104,18 +104,22 @@ describe("GET /status", () => {
         expect(text).not.toContain("O worker não está respondendo");
       });
 
-      test("Says when the launch round runs", async () => {
-        await orchestrator.stopWorker(worker);
-        worker = await orchestrator.startWorker({
-          env: { LAUNCH_ROUND_CRON: "0,30 7-21 * * *" },
-        });
+      // Two ways to write the same times
+      test.each(["0,30 7-21 * * *", "*/30 7-21 * * *"])(
+        "Says when the launch round runs (%s)",
+        async (cron) => {
+          await orchestrator.stopWorker(worker);
+          worker = await orchestrator.startWorker({
+            env: { LAUNCH_ROUND_CRON: cron },
+          });
 
-        const text = textOf(await getPage());
+          const text = textOf(await getPage());
 
-        expect(text).toContain(
-          "Rodada do lançamento A cada 30 min das 7h às 21h30 · só as cidades em lançamento · horário de Brasília",
-        );
-      });
+          expect(text).toContain(
+            "Rodada do lançamento A cada 30 min das 7h às 21h30 · só as cidades em lançamento · horário de Brasília",
+          );
+        },
+      );
 
       test("Says when it was shut down", async () => {
         await orchestrator.stopWorker(worker);

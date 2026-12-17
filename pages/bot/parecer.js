@@ -300,9 +300,9 @@ function OpinionCell({ item }) {
         </ul>
       )}
       {item.last_message?.from === "broker" && (
-        <span className={contracts.muted}>
+        <div className={contracts.muted}>
           {`Corretor respondeu em ${formatMoment(item.last_message.at)}`}
-        </span>
+        </div>
       )}
     </div>
   );

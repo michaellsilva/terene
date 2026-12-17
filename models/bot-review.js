@@ -234,31 +234,36 @@ function codesOf(value) {
 }
 
 // The contracts waiting or being checked, in the order they will be, then the ones checked in the last
-// days, the latest first
+// days, the latest first. One query for both: between two, a contract the bot finishes would be in
+// neither.
 async function listRecent(user) {
-  const values = [authorization.visibleCities(user), user.id];
-  const [active, finished] = await Promise.all([
-    database.query({
-      text: `
-        SELECT ${COLUMNS} ${FROM}
-          AND bot_reviews.status IN ('queued', 'running')
-        ORDER BY bot_reviews.status = 'queued', bot_reviews.created_at, bot_reviews.id;
-      `,
-      values,
-    }),
-    database.query({
-      text: `
-        SELECT ${COLUMNS} ${FROM}
-          AND bot_reviews.status IN ('done', 'failed')
-          AND bot_reviews.finished_at >= now() - $3::int * interval '1 day'
-        ORDER BY bot_reviews.finished_at DESC, bot_reviews.id
-        LIMIT $4;
-      `,
-      values: [...values, RECENT_DAYS, RECENT_LIMIT],
-    }),
-  ]);
+  const { rows } = await database.query({
+    text: `
+      SELECT * FROM (
+        (
+          SELECT ${COLUMNS} ${FROM}
+            AND bot_reviews.status IN ('queued', 'running')
+        )
+        UNION ALL
+        (
+          SELECT ${COLUMNS} ${FROM}
+            AND bot_reviews.status IN ('done', 'failed')
+            AND bot_reviews.finished_at >= now() - $3::int * interval '1 day'
+          ORDER BY bot_reviews.finished_at DESC, bot_reviews.id
+          LIMIT $4
+        )
+      ) AS listed
+      ORDER BY finished_at DESC NULLS FIRST, status = 'queued', created_at, id;
+    `,
+    values: [
+      authorization.visibleCities(user),
+      user.id,
+      RECENT_DAYS,
+      RECENT_LIMIT,
+    ],
+  });
 
-  return [...active.rows, ...finished.rows].map(serialize);
+  return rows.map(serialize);
 }
 
 // The numbers at the top of the bot's page: the queue, what the bot checked today (sent to it and in the
