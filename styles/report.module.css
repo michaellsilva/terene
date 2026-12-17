@@ -142,7 +142,9 @@
   gap: 6px;
 }
 
+/* Positioned, so a visually hidden text of the table stays in it instead of widening the page */
 .tableScroll {
+  position: relative;
   overflow-x: auto;
 }
 

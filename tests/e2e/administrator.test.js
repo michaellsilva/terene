@@ -79,7 +79,10 @@ test.beforeAll(async () => {
         "Atendente Ana",
         "pending",
         "signed",
-        { items: [] },
+        {
+          items: [],
+          last_message: { from: "broker", at: "2026-12-02T12:00:00.000Z" },
+        },
         { verdict: "clear" },
       ],
       [
@@ -153,6 +156,7 @@ test.describe("An administrator", () => {
       await expect(
         adminPage.getByRole("heading", { name: "Usuários" }),
       ).toBeVisible();
+      await person.expectToFitPhone(adminPage);
 
       await colleagueRow
         .getByRole("checkbox", { name: seed.CITY.name })
@@ -295,9 +299,12 @@ test.describe("An administrator", () => {
       await adminPage.getByRole("link", { name: /^Parecer/ }).click();
 
       await expect(adminPage).toHaveURL(/\/bot\/parecer$/);
+      // The text as it is on the screen, where the opinion and the broker's answer are two lines
       await expect(
         adminPage.getByRole("row").filter({ hasText: "QD 02 LT 01" }),
-      ).toContainText("Pode aprovar");
+      ).toContainText("Pode aprovar Corretor respondeu em 02/12 às 09h00", {
+        useInnerText: true,
+      });
       await expect(adminPage.getByText("QD 02 LT 02")).toHaveCount(0);
 
       await adminPage.getByRole("link", { name: /^Tem pendência/ }).click();

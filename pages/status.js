@@ -393,7 +393,7 @@ function LaunchRoundCard({ launchRound }) {
       : launchRound.time_zone;
   const halfHours = launchRound.cron
     .trim()
-    .match(/^0,30 (\d{1,2})-(\d{1,2}) \* \* \*$/);
+    .match(/^(?:0,30|\*\/30) (\d{1,2})-(\d{1,2}) \* \* \*$/);
 
   return halfHours ? (
     <Card
