@@ -91,6 +91,7 @@ SOURCE_PASSWORD=...
 SOURCE_PROFILE=docs/source-profile.json  # caminhos, campos e códigos de status do sistema
 SOURCE_CITIES=...  # as cidades lidas; veja abaixo
 SOURCE_LAUNCH_DATES=...  # opcional: o dia do lançamento de cada cidade, onde os relatórios começam
+SOURCE_IGNORED_BROKERS=...  # opcional: os corretores de vendas de teste ou internas, que ficam de fora
 ```
 
 O perfil é um JSON no formato de `tests/fake-source.profile.json`, o perfil do sistema falso dos testes.
@@ -98,6 +99,8 @@ O perfil é um JSON no formato de `tests/fake-source.profile.json`, o perfil do 
 `SOURCE_CITIES` diz quais cidades o Terene lê: os códigos delas no sistema de origem, separados por vírgula. Para ler só alguns empreendimentos de uma cidade, os códigos deles vêm depois de `:`, separados por `+`. Com `10,20:7+8`, entram a cidade 10 inteira e, da cidade 20, só os empreendimentos 7 e 8. O nome de cada cidade vem da própria lista.
 
 `SOURCE_LAUNCH_DATES`, opcional, diz em que dia começou o lançamento de cada cidade: o código, `:` e a data, separados por vírgula (`10:2026-12-01,20:2026-11-24`). A leitura guarda a data junto da cidade, e os relatórios contam só os contratos enviados a partir dela (dia de Brasília). A página inicial e a lista de contratos continuam com todos. Uma cidade sem data entra inteira nos relatórios, e uma data nova vale a partir da próxima leitura.
+
+`SOURCE_IGNORED_BROKERS`, opcional, tem os nomes dos corretores cujos contratos o Terene ignora, separados por vírgula (`Nome Um,Nome Dois`): quem faz venda de teste no sistema de origem ou venda interna. O contrato de um deles não é gravado, não entra em lista, relatório, contador nem auditoria, e o chat e as assinaturas dele não são lidos. Vale o nome sem acento nem maiúscula, e as palavras dele têm de aparecer juntas e inteiras no nome do corretor: `Ana Souza` tira "ANA SOUZA LIMA" e "Maria Ana Souza", e deixa "Ana Lima Souza" e "Mariana Souza". Um contrato gravado antes sai das telas na leitura seguinte. Os nomes ficam só no `.env.local`.
 
 Na página, "Ler agora" põe uma leitura na fila. O worker entra com a conta do robô e lê a lista de cada cidade, uma depois da outra, página a página, em passadas, até duas passadas completas seguidas trazerem os mesmos contratos (no máximo 4 por cidade). Os contratos dos empreendimentos que ficam de fora são lidos para conferir a passada e descartados. Se uma cidade não fecha, a leitura não grava nada e a tela continua com a última completa. Quando todas fecham, o worker grava os contratos, o histórico de status e os totais por cidade e empreendimento. A leitura fica pronta aí, e o worker segue lendo o chat dos contratos com pendência (veja abaixo).
 

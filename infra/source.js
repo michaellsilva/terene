@@ -624,8 +624,42 @@ async function loadConfiguration() {
       parseCities(process.env.SOURCE_CITIES),
       process.env.SOURCE_LAUNCH_DATES,
     ),
+    ignoredBrokers: parseIgnoredBrokers(process.env.SOURCE_IGNORED_BROKERS),
     profile,
   };
+}
+
+// "Name One,Name Two" (SOURCE_IGNORED_BROKERS, optional): the brokers whose contracts the Terene leaves
+// out, the ones of sales made to test the source system and of the company's own. Each name as its
+// words. A setting apart from SOURCE_CITIES, so a worker that does not know it reads as before.
+function parseIgnoredBrokers(setting = "") {
+  return setting
+    .split(/[,;\n]/)
+    .map(nameWords)
+    .filter((words) => words.length > 0);
+}
+
+// The words of a person's name, without accents or capitals
+function nameWords(name) {
+  return (name ?? "")
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+}
+
+// A broker is one of the ignored when the words of an ignored name come together, whole and in order,
+// anywhere in the broker's name: "Ana Souza" leaves out "ANA SOUZA LIMA" and "Maria Ana Souza", and
+// keeps "Ana Lima Souza" and "Mariana Souza"
+function isIgnoredBroker(ignoredBrokers, name) {
+  const words = nameWords(name);
+
+  return ignoredBrokers.some((ignored) =>
+    words.some((_, start) =>
+      ignored.every((word, offset) => words[start + offset] === word),
+    ),
+  );
 }
 
 // Each city once, in the order of the setting: { code, developments }, with no developments meaning all
@@ -701,7 +735,9 @@ function isCalendarDay(date) {
 
 // Signs in and returns a session that reads the contract list of one city per call, one pass each time
 async function connect() {
-  const { url, login, password, cities, profile } = await loadConfiguration();
+  const { url, login, password, cities, ignoredBrokers, profile } =
+    await loadConfiguration();
+  const ignoresBroker = (name) => isIgnoredBroker(ignoredBrokers, name);
   const cookies = new Map();
   const allowedPaths = new Set(
     [
@@ -926,8 +962,8 @@ async function connect() {
 
   // One pass over every page of one city of SOURCE_CITIES. The list can change while it is read, so a
   // pass is complete only when every page reported the same total and no contract came twice. The
-  // contracts of the developments left out of the setting are read, to tell whether the pass is
-  // complete, and then dropped.
+  // contracts of the developments left out of the setting and the ones of the brokers of
+  // SOURCE_IGNORED_BROKERS are read, to tell whether the pass is complete, and then dropped.
   async function readContracts(city) {
     const contracts = [];
     const reportedTotals = new Set();
@@ -959,12 +995,15 @@ async function connect() {
       codes.size === contracts.length &&
       reportedTotals.size === 1 &&
       reportedTotals.has(contracts.length);
-    const kept =
+    const ofDevelopments =
       city.developments.length > 0
         ? contracts.filter((contract) =>
             city.developments.includes(contract.developmentCode),
           )
         : contracts;
+    const kept = ofDevelopments.filter(
+      (contract) => !ignoresBroker(contract.broker),
+    );
 
     return {
       contracts: kept.sort((first, second) => first.code - second.code),
@@ -972,12 +1011,14 @@ async function connect() {
       cityName: contracts[0]?.cityName ?? null,
       complete,
       duplicates: contracts.length - codes.size,
-      leftOut: contracts.length - kept.length,
+      leftOut: contracts.length - ofDevelopments.length,
+      ignored: ofDevelopments.length - kept.length,
       reportedTotals: [...reportedTotals],
     };
   }
 
-  // One contract, searched by its code in the list of its city: null when the list does not have it
+  // One contract, searched by its code in the list of its city: null when the list does not have it,
+  // or has it with a broker of SOURCE_IGNORED_BROKERS
   async function findContract(code, cityCode) {
     requireSearch(profile.contractList.body, "contractList");
     const search = { city: cityCode, search: String(code) };
@@ -994,11 +1035,11 @@ async function connect() {
       });
     }
 
-    return (
-      result.items
-        .map((item) => toContract(item, cityCode))
-        .find((contract) => Number(contract.code) === Number(code)) ?? null
-    );
+    const found = result.items
+      .map((item) => toContract(item, cityCode))
+      .find((contract) => Number(contract.code) === Number(code));
+
+    return found && !ignoresBroker(found.broker) ? found : null;
   }
 
   function signatureSettings(section) {
@@ -2237,6 +2278,8 @@ async function connect() {
 
   return {
     cities,
+    // Whether a broker of that name is one of SOURCE_IGNORED_BROKERS, whose contracts are left out
+    ignoresBroker,
     timeZone: profile.timeZone,
     pauseMs,
     readsChat: Boolean(profile.chatHistory),

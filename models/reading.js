@@ -364,10 +364,14 @@ function sameContracts(first, second) {
 
 // Counts and field names only: the log never carries a contract's data
 function describePass(current, previous) {
-  const leftOut =
+  const leftOut = [
     current.leftOut > 0
       ? ` (${current.leftOut} of other developments left out)`
-      : "";
+      : "",
+    current.ignored > 0
+      ? ` (${current.ignored} of ignored brokers left out)`
+      : "",
+  ].join("");
   const shape = current.complete
     ? `${current.contracts.length} contracts${leftOut}, complete`
     : `${current.contracts.length} contracts${leftOut}, incomplete (${current.duplicates} repeated, totals reported ${current.reportedTotals.join("/")})`;
@@ -531,13 +535,23 @@ async function carryOtherCities(client, readingId, connection, readCities) {
     return { cities, contracts: [] };
   }
 
+  // A contract of a broker the readings ignore now stays behind, in the reading that saw it
+  const candidates = await client.query({
+    text: "SELECT id, broker FROM contracts WHERE last_reading_id = $1 AND city_code = ANY($2::text[]);",
+    values: [previous.id, cities.map((city) => city.code)],
+  });
   const moved = await client.query({
     text: `
       UPDATE contracts SET last_reading_id = $1
-      WHERE last_reading_id = $2 AND city_code = ANY($3::text[])
+      WHERE id = ANY($2::uuid[])
       RETURNING city_name, development, status, source_status;
     `,
-    values: [readingId, previous.id, cities.map((city) => city.code)],
+    values: [
+      readingId,
+      candidates.rows
+        .filter(({ broker }) => !connection.ignoresBroker(broker))
+        .map(({ id }) => id),
+    ],
   });
 
   return {
