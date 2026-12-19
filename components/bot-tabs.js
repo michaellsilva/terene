@@ -21,6 +21,7 @@ export default function BotHeader({
   summary = overview?.summary ?? null,
   position = null,
   place = null,
+  pickers = null,
   line = null,
   action = null,
 }) {
@@ -39,6 +40,7 @@ export default function BotHeader({
       }))}
       current={current}
       place={place}
+      pickers={pickers}
       line={line}
       action={action}
     />

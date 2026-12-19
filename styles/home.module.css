@@ -1,6 +1,21 @@
-/* The city filter above the cards (components/chip-row.js) */
-.filters {
-  margin: 0 0 16px;
+/* The city and "Ler agora", on the right of the title */
+.actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.actions:empty {
+  display: none;
+}
+
+/* Near the right end, the list opens to the left, so a long name stays on the screen */
+@media (min-width: 641px) {
+  .actions nav {
+    right: 0;
+    left: auto;
+  }
 }
 
 .developments {
@@ -208,7 +223,18 @@
   font-size: 13px;
 }
 
+@media (max-width: 860px) {
+  .actions {
+    flex: 0 1 320px;
+  }
+}
+
 @media (max-width: 640px) {
+  .actions {
+    flex: none;
+    width: 100%;
+  }
+
   .card {
     padding: 16px;
   }

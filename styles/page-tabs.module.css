@@ -1,4 +1,17 @@
-/* The tabs of a page in tabs, under its title (components/page-tabs.js) */
+/* A page in tabs (components/page-tabs.js): the title, with the pickers of the place on its right */
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 24px;
+  margin: 0 0 24px;
+}
+
+.heading {
+  flex: 1 1 300px;
+}
+
+/* The tabs, under the title */
 .tabs {
   display: flex;
   flex-wrap: wrap;

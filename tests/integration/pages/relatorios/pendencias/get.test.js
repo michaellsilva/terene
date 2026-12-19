@@ -221,8 +221,9 @@ describe("GET /relatorios/pendencias", () => {
         expect(html).toMatch(
           /<a (?=[^>]*aria-current="page")[^>]*href="\/relatorios\/pendencias">Pendências por corretor</,
         );
+        expect(text).toContain("Relatórios Pendências por corretor ");
         expect(text).toContain(
-          "Relatórios Pendências por corretor Resumo Pendências por corretor Aprovados sem assinatura",
+          " Resumo Pendências por corretor Aprovados sem assinatura ",
         );
 
         // 18:00 UTC is 15:00 in Brasília, and the approved contract stays out

@@ -55,15 +55,15 @@ function city(code, name, status, passes, contractCount = null) {
   };
 }
 
-// A link of the filter, whatever the order of its attributes
-function chip(href, label, count, { current = false } = {}) {
+// A choice of a drop-down list (components/picker.js)
+function choice(href, label, count, { current = false } = {}) {
   const escape = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
   const selected = current
     ? '(?=[^>]*aria-current="page")'
     : "(?![^>]*aria-current)";
 
   return new RegExp(
-    `<a(?=[^>]*href="${escape(href)}")${selected}[^>]*>${escape(label)}<span[^>]*>${count}<`,
+    `<a(?=[^>]*href="${escape(href)}")${selected}[^>]*><span>${escape(label)}</span><span[^>]*>${count}<`,
   );
 }
 
@@ -313,10 +313,12 @@ describe("GET /", () => {
         expect(html).toContain(
           "Posição de 01/12 às 14h00 · 7 contratos em 2 empreendimentos",
         );
-        // The city filter, with each city's total, and each card under its city's name
-        expect(html).toContain('aria-label="Cidade"');
-        expect(html).toMatch(chip("/", "Todas", 7, { current: true }));
-        expect(html).toMatch(chip("/?cidade=Cidade+Beta", "Cidade Beta", 3));
+        // The list of cities, with each one's total, and each card under its city's name
+        expect(html).toContain('aria-label="Cidade: Todas as cidades"');
+        expect(html).toMatch(
+          choice("/", "Todas as cidades", 7, { current: true }),
+        );
+        expect(html).toMatch(choice("/?cidade=Cidade+Beta", "Cidade Beta", 3));
         expect(html).toMatch(
           />Cidade Alfa<\/p><header[^>]*><h2[^>]*>Residencial Alfa<\/h2>/,
         );
@@ -333,9 +335,10 @@ describe("GET /", () => {
           "Posição de 01/12 às 14h00 · 3 contratos em 1 empreendimento de Cidade Beta",
         );
         expect(filtered).toMatch(
-          chip("/?cidade=Cidade+Beta", "Cidade Beta", 3, { current: true }),
+          choice("/?cidade=Cidade+Beta", "Cidade Beta", 3, { current: true }),
         );
-        expect(filtered).toMatch(chip("/", "Todas", 7));
+        expect(filtered).toContain('aria-label="Cidade: Cidade Beta"');
+        expect(filtered).toMatch(choice("/", "Todas as cidades", 7));
         expect(filtered).toContain(">Jardim Delta</h2>");
         expect(filtered).not.toContain(">Residencial Alfa</h2>");
         // The other parts of the app open on the city chosen here

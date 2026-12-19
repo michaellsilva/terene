@@ -375,6 +375,7 @@ describe("GET /bot", () => {
         expect(text).toContain("Pode aprovar 0 Nenhum contrato.");
         expect(text).toContain("Contratos conferidos por dia todas as cidades");
         expect(text).not.toContain("QD 01 LT 01");
+        expect(html).toContain('aria-label="Cidade: Cidade Beta"');
         expect(html).toContain('href="/bot/conferir?cidade=Cidade+Beta"');
         expect(html).toContain(
           'href="/bot/parecer?cidade=Cidade+Beta&amp;parecer=pendency"',

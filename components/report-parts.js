@@ -1,12 +1,11 @@
-import ChipRow from "#components/chip-row.js";
 import { inkOn } from "#components/colors.js";
 import { formatInteger, formatShare } from "#components/format.js";
 import PageTabs from "#components/page-tabs.js";
 import layout from "../styles/layout.module.css";
 import styles from "../styles/report.module.css";
 
-// What the report pages share: the tabs, the city and development filters, the cards, the stacked bars
-// and the buttons that export the page as a PDF or an image.
+// What the report pages share: the tabs, the cards, the stacked bars and the buttons that export the page
+// as a PDF or an image.
 
 // The reports in three tabs, each its own address (pages/relatorios/): the summary, the pendências per
 // broker and the approved contracts still lacking the broker's or the buyer's signature. On paper the
@@ -36,6 +35,7 @@ const REPORT_TABS = [
 export function ReportTabs({
   current,
   place = null,
+  pickers = null,
   line = null,
   action = null,
 }) {
@@ -47,61 +47,10 @@ export function ReportTabs({
       tabs={REPORT_TABS}
       current={current}
       place={place}
+      pickers={pickers}
       line={line}
       action={action}
     />
-  );
-}
-
-// City and development, as on the contracts page: hrefFor({ city, development }) builds each link
-export function PlaceFilters({ data, hrefFor }) {
-  const developmentCount = sum(data.developments);
-
-  return (
-    <>
-      {data.cities.length > 1 && (
-        <ChipRow
-          label="Cidade"
-          items={[
-            {
-              key: "all",
-              label: "Todas",
-              count: sum(data.cities),
-              href: hrefFor({}),
-              current: data.city === null,
-            },
-            ...data.cities.map((city) => ({
-              key: city.name,
-              label: city.name,
-              count: city.total,
-              href: hrefFor({ city: city.name }),
-              current: data.city === city.name,
-            })),
-          ]}
-        />
-      )}
-      {data.developments.length > 1 && (
-        <ChipRow
-          label="Empreendimento"
-          items={[
-            {
-              key: "all",
-              label: "Todos",
-              count: developmentCount,
-              href: hrefFor({ city: data.city }),
-              current: data.development === null,
-            },
-            ...data.developments.map((development) => ({
-              key: development.name,
-              label: development.name,
-              count: development.total,
-              href: hrefFor({ city: data.city, development: development.name }),
-              current: data.development === development.name,
-            })),
-          ]}
-        />
-      )}
-    </>
   );
 }
 
@@ -216,8 +165,4 @@ export function Legend({ items }) {
       ))}
     </ul>
   );
-}
-
-function sum(items) {
-  return items.reduce((total, item) => total + item.total, 0);
 }

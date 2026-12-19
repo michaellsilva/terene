@@ -21,10 +21,10 @@ import {
   ExportButtons,
   imageHrefFor,
   Legend,
-  PlaceFilters,
   ReportTabs,
   StackedBar,
 } from "#components/report-parts.js";
+import PlacePickers from "#components/place-pickers.js";
 import TopBar from "#components/top-bar.js";
 import controller from "#infra/controller.js";
 import { ServiceError } from "#infra/errors.js";
@@ -95,6 +95,10 @@ function PendenciesContent({ user, pendencies, databaseError }) {
         <ReportTabs
           current="pendencies"
           place={pendencies}
+          pickers={
+            pendencies?.reading &&
+            !seesNoCity && <PlacePickers data={pendencies} hrefFor={hrefFor} />
+          }
           line={pendencies && !seesNoCity ? describe(pendencies) : null}
           action={
             hasData && (
@@ -128,10 +132,6 @@ function PendenciesContent({ user, pendencies, databaseError }) {
 
         {hasData && (
           <>
-            <div className={`${styles.filters} ${styles.noPrint}`}>
-              <PlaceFilters data={pendencies} hrefFor={hrefFor} />
-            </div>
-
             <Cards
               cards={pendencyKind.list
                 .filter(

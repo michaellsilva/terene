@@ -50,6 +50,18 @@ function chip(href, label, count, { current = false } = {}) {
   );
 }
 
+// A choice of a drop-down list (components/picker.js)
+function choice(href, label, count, { current = false } = {}) {
+  const escape = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+  const selected = current
+    ? '(?=[^>]*aria-current="page")'
+    : "(?![^>]*aria-current)";
+
+  return new RegExp(
+    `<a(?=[^>]*href="${escape(href)}")${selected}[^>]*><span>${escape(label)}</span><span[^>]*>${count}<`,
+  );
+}
+
 describe("GET /relatorios", () => {
   describe("Anonymous user", () => {
     test("Goes to the login, and back here after it", async () => {
@@ -214,8 +226,9 @@ describe("GET /relatorios", () => {
         expect(html).toMatch(
           /<a (?=[^>]*aria-current="page")[^>]*href="\/relatorios">Resumo</,
         );
+        expect(text).toContain("Relatórios Relatório da conferência ");
         expect(text).toContain(
-          "Relatórios Relatório da conferência Resumo Pendências por corretor Aprovados sem assinatura",
+          " Resumo Pendências por corretor Aprovados sem assinatura ",
         );
 
         // 18:00 UTC is 15:00 in Brasília, and the cancelled contract stays out
@@ -286,6 +299,14 @@ describe("GET /relatorios", () => {
         expect(html).toMatch(
           chip("/relatorios?envio=2026-12-04", "04/12", 3, { current: true }),
         );
+        // The day stays when a city is chosen
+        expect(html).toMatch(
+          choice(
+            "/relatorios?cidade=Cidade+Beta&amp;envio=2026-12-04",
+            "Cidade Beta",
+            1,
+          ),
+        );
         expect(html).not.toContain("Envios por dia");
         expect(text).toContain("Lia Atendente 1 1 2");
         expect(html).toContain(
@@ -304,9 +325,9 @@ describe("GET /relatorios", () => {
         expect(text).toContain(
           "Cidade Beta · todos os envios · posição de 05/12 às 15h00 · 1 contrato",
         );
-        expect(html).toMatch(chip("/relatorios", "Todas", 7));
+        expect(html).toMatch(choice("/relatorios", "Todas as cidades", 7));
         expect(html).toMatch(
-          chip("/relatorios?cidade=Cidade+Beta", "Cidade Beta", 1, {
+          choice("/relatorios?cidade=Cidade+Beta", "Cidade Beta", 1, {
             current: true,
           }),
         );

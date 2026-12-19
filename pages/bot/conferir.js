@@ -16,7 +16,7 @@ import ForbiddenPage from "#components/forbidden-page.js";
 import { countOf, formatMoment } from "#components/format.js";
 import NoCities from "#components/no-cities.js";
 import { Notice } from "#components/notice.js";
-import { PlaceFilters } from "#components/report-parts.js";
+import PlacePickers from "#components/place-pickers.js";
 import TopBar from "#components/top-bar.js";
 import controller from "#infra/controller.js";
 import { ServiceError, ValidationError } from "#infra/errors.js";
@@ -231,6 +231,21 @@ function Check({
           overview={list?.latestReading && !seesNoCity ? overview : null}
           summary={queue.summary}
           place={list}
+          pickers={
+            list?.latestReading &&
+            !seesNoCity && (
+              <PlacePickers
+                data={list}
+                hrefFor={(place) =>
+                  hrefFor({
+                    ...place,
+                    status: list.status,
+                    verdict: list.verdict,
+                  })
+                }
+              />
+            )
+          }
         />
 
         {databaseError && (
@@ -256,16 +271,6 @@ function Check({
             <div className={styles.columns}>
               <section className={styles.picker} aria-labelledby="pick-title">
                 <div className={report.filters}>
-                  <PlaceFilters
-                    data={list}
-                    hrefFor={(place) =>
-                      hrefFor({
-                        ...place,
-                        status: list.status,
-                        verdict: list.verdict,
-                      })
-                    }
-                  />
                   <StatusFilter list={list} />
                   <VerdictFilter list={list} />
                 </div>

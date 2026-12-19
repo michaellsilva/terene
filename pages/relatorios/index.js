@@ -18,10 +18,10 @@ import {
   ExportButtons,
   imageHrefFor,
   Legend,
-  PlaceFilters,
   ReportTabs,
   StackedBar,
 } from "#components/report-parts.js";
+import PlacePickers from "#components/place-pickers.js";
 import TopBar from "#components/top-bar.js";
 import controller from "#infra/controller.js";
 import { ServiceError } from "#infra/errors.js";
@@ -85,6 +85,15 @@ function ReportContent({ user, summary, databaseError }) {
         <ReportTabs
           current="summary"
           place={summary}
+          pickers={
+            summary?.reading &&
+            !seesNoCity && (
+              <PlacePickers
+                data={summary}
+                hrefFor={(place) => hrefFor({ ...place, day: summary.day })}
+              />
+            )
+          }
           line={summary && !seesNoCity ? describe(summary) : null}
           action={
             hasData && (
@@ -117,12 +126,8 @@ function ReportContent({ user, summary, databaseError }) {
 
         {summary?.reading && !seesNoCity && (
           <>
-            <div className={`${styles.filters} ${styles.noPrint}`}>
-              <PlaceFilters
-                data={summary}
-                hrefFor={(place) => hrefFor({ ...place, day: summary.day })}
-              />
-              {summary.days.length > 1 && (
+            {summary.days.length > 1 && (
+              <div className={`${styles.filters} ${styles.noPrint}`}>
                 <ChipRow
                   label="Envio"
                   items={[
@@ -142,8 +147,8 @@ function ReportContent({ user, summary, databaseError }) {
                     })),
                   ]}
                 />
-              )}
-            </div>
+              </div>
+            )}
 
             <Overview summary={summary} />
             {summary.by_day.length > 1 && <ByDay summary={summary} />}

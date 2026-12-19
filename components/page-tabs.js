@@ -4,7 +4,8 @@ import layout from "../styles/layout.module.css";
 
 // A page in tabs, each tab its own address (the bot's page, the reports): the title and a line under it,
 // the tabs, each with a note (a count) when it has one, and the line of the tab open with its action.
-// The place chosen (city and development) goes along from tab to tab. On paper the tabs stay out and
+// The place chosen (city and development) goes along from tab to tab; pickers, on the right of the title,
+// is where it is chosen (components/place-pickers.js). On paper the tabs stay out and
 // the title is printTitle, the name of what is printed.
 export default function PageTabs({
   title,
@@ -14,13 +15,14 @@ export default function PageTabs({
   tabs,
   current,
   place = null,
+  pickers = null,
   line = null,
   action = null,
 }) {
   return (
     <>
-      <header className={layout.header}>
-        <div>
+      <header className={styles.header}>
+        <div className={styles.heading}>
           <h1 className={layout.title}>
             {printTitle ? (
               <>
@@ -33,6 +35,7 @@ export default function PageTabs({
           </h1>
           {position && <p className={layout.position}>{position}</p>}
         </div>
+        {pickers}
       </header>
       <nav className={styles.tabs} aria-label={label}>
         {tabs.map((tab) => (

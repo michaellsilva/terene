@@ -12,7 +12,8 @@ import {
 } from "#components/format.js";
 import NoCities from "#components/no-cities.js";
 import { Notice } from "#components/notice.js";
-import { Cards, PlaceFilters } from "#components/report-parts.js";
+import { Cards } from "#components/report-parts.js";
+import PlacePickers from "#components/place-pickers.js";
 import TopBar from "#components/top-bar.js";
 import controller from "#infra/controller.js";
 import { ServiceError, ValidationError } from "#infra/errors.js";
@@ -199,6 +200,17 @@ function AuditContent({ user, list, overview = null, databaseError }) {
           current="audit"
           overview={list?.latestReading && !seesNoCity ? overview : null}
           place={list}
+          pickers={
+            list?.latestReading &&
+            !seesNoCity && (
+              <PlacePickers
+                data={list}
+                hrefFor={(place) =>
+                  hrefFor({ ...place, verdict: list.verdict })
+                }
+              />
+            )
+          }
           line={list?.latestReading && !seesNoCity ? describe(list) : null}
           action={
             canRun &&
@@ -287,14 +299,10 @@ function RunProgress({ run, queueHint }) {
   );
 }
 
-// City, development and verdict: each choice is a link, so a filtered page can be shared
+// The verdicts: each choice is a link, so a filtered page can be shared
 function Filters({ list }) {
   return (
     <div className={styles.filters}>
-      <PlaceFilters
-        data={list}
-        hrefFor={(place) => hrefFor({ ...place, verdict: list.verdict })}
-      />
       <ChipRow
         label="Resultado"
         items={[

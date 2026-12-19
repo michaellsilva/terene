@@ -19,10 +19,10 @@ import {
   ExportButtons,
   imageHrefFor,
   Legend,
-  PlaceFilters,
   ReportTabs,
   StackedBar,
 } from "#components/report-parts.js";
+import PlacePickers from "#components/place-pickers.js";
 import TopBar from "#components/top-bar.js";
 import controller from "#infra/controller.js";
 import { ServiceError } from "#infra/errors.js";
@@ -100,6 +100,10 @@ function SignaturesContent({ user, signatures, databaseError }) {
         <ReportTabs
           current="signatures"
           place={signatures}
+          pickers={
+            signatures?.reading &&
+            !seesNoCity && <PlacePickers data={signatures} hrefFor={hrefFor} />
+          }
           line={signatures && !seesNoCity ? describe(signatures) : null}
           action={
             hasData && (
@@ -129,10 +133,6 @@ function SignaturesContent({ user, signatures, databaseError }) {
 
         {hasData && (
           <>
-            <div className={`${styles.filters} ${styles.noPrint}`}>
-              <PlaceFilters data={signatures} hrefFor={hrefFor} />
-            </div>
-
             <Cards
               cards={[
                 {

@@ -144,9 +144,9 @@ A ação termina feita, recusada (nada mudou) ou com falha, com o motivo na tela
 
 Na página inicial, cada status de cada empreendimento abre a página `/contratos`, com os contratos daquele status: o código do contrato no sistema de origem (para buscar por ele lá), o identificador ("QD 150 LT 048"), corretor e atendente, por quadra e lote. O nome do cliente e os outros dados pessoais ficam fora da lista.
 
-Com mais de uma cidade, as duas páginas têm o filtro "Cidade" (`?cidade=` no endereço), e escolher uma cidade deixa só os empreendimentos dela. Sem cidade escolhida, cada empreendimento aparece com o nome da sua cidade.
+Com mais de uma cidade, as duas páginas têm a lista suspensa "Cidade" ao lado do título (`?cidade=` no endereço), e escolher uma cidade deixa só os empreendimentos dela. Sem cidade escolhida, cada empreendimento aparece com o nome da sua cidade.
 
-A lista de contratos vem agrupada por empreendimento, com quantos contratos cada um tem. A cidade e o empreendimento são escolhidos em listas suspensas, e os status são abas. Numa tela pequena, cada contrato vira um cartão.
+A lista de contratos vem agrupada por empreendimento, com quantos contratos cada um tem. O empreendimento também é escolhido numa lista suspensa, e os status são abas. Os relatórios e a página do bot têm as mesmas duas listas, no mesmo lugar. Numa tela pequena, cada contrato vira um cartão.
 
 A lista de contratos tem um campo de busca, como o da conferência do sistema de origem. Ele filtra enquanto se digita e acha a palavra em qualquer coluna: código, cidade, empreendimento, identificador, corretor, atendente, pendência e assinatura.
 
@@ -404,7 +404,7 @@ O bot usa o app como uma pessoa, num navegador de verdade (Chromium, com o Playw
   - verifica as assinaturas dos aprovados;
   - atualiza um contrato que mudou no sistema de origem;
   - troca de empreendimento na lista suspensa;
-  - abre os três relatórios e baixa a imagem do primeiro;
+  - abre os três relatórios, baixa a imagem do primeiro e troca de empreendimento neles;
   - confere o worker na tela de status.
 - **Aprovadora** (`tests/e2e/approver.test.js`), com a escrita ligada só contra o sistema falso: abre a confirmação e desiste, aprova um contrato assinado, espera uma assinatura que não vem e manda um aprovado para assinatura.
 

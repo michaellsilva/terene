@@ -12,6 +12,7 @@ import PendencyCell, {
   pendencyLine,
 } from "#components/pendency-cell.js";
 import Picker from "#components/picker.js";
+import PlacePickers from "#components/place-pickers.js";
 import TopBar from "#components/top-bar.js";
 import controller from "#infra/controller.js";
 import { ServiceError, ValidationError } from "#infra/errors.js";
@@ -611,7 +612,12 @@ function ContractsContent({ user, list, databaseError }) {
           </div>
           {list?.latestReading && !seesNoCity && (
             <>
-              <PlacePickers list={list} search={search} />
+              <PlacePickers
+                data={list}
+                hrefFor={(place) =>
+                  hrefFor({ ...place, search, status: list.status })
+                }
+              />
               <SearchBox
                 search={search}
                 onSearch={setSearch}
@@ -699,66 +705,6 @@ function ContractsContent({ user, list, databaseError }) {
           />
         )}
       </main>
-    </>
-  );
-}
-
-// City and development: each choice is a link, so a filtered list can be shared and reloaded. Choosing a
-// city leaves only its developments. The search of the list goes along.
-function PlacePickers({ list, search }) {
-  return (
-    <>
-      {list.cities.length > 1 && (
-        <Picker
-          label="Cidade"
-          short="Cidades"
-          className={styles.city}
-          items={[
-            {
-              key: "all",
-              label: "Todas as cidades",
-              count: sumTotals(list.cities),
-              href: hrefFor({ search, status: list.status }),
-              current: list.city === null,
-            },
-            ...list.cities.map((city) => ({
-              key: `city ${city.name}`,
-              label: city.name,
-              count: city.total,
-              href: hrefFor({ search, city: city.name, status: list.status }),
-              current: list.city === city.name,
-            })),
-          ]}
-        />
-      )}
-      {list.developments.length > 1 && (
-        <Picker
-          label="Empreendimento"
-          short="Empreendimentos"
-          className={styles.development}
-          items={[
-            {
-              key: "all",
-              label: "Todos os empreendimentos",
-              count: sumTotals(list.developments),
-              href: hrefFor({ search, city: list.city, status: list.status }),
-              current: list.development === null,
-            },
-            ...list.developments.map((development) => ({
-              key: `development ${development.name}`,
-              label: development.name,
-              count: development.total,
-              href: hrefFor({
-                search,
-                city: list.city,
-                development: development.name,
-                status: list.status,
-              }),
-              current: list.development === development.name,
-            })),
-          ]}
-        />
-      )}
     </>
   );
 }
@@ -1722,10 +1668,6 @@ function describePosition(list) {
   return list.latestDoneSweep
     ? `${position} · assinaturas de ${formatMoment(list.latestDoneSweep.finished_at)}`
     : `${position} · assinaturas ainda não verificadas`;
-}
-
-function sumTotals(items) {
-  return items.reduce((total, item) => total + item.total, 0);
 }
 
 function hrefFor({
