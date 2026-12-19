@@ -160,7 +160,7 @@ function PendenciesContent({ user, pendencies, databaseError }) {
             />
 
             <p className={styles.footnote}>
-              {`"Aberta há" conta os dias desde o pedido mais antigo ainda aberto no chat; os da conferência automática contam da última mensagem dela. Entram Com pendência e Aprovado com pendência. Fonte: leitura de ${formatMoment(pendencies.reading.finished_at)}.`}
+              {`Fonte: leitura de ${formatMoment(pendencies.reading.finished_at)}.`}
             </p>
 
             <PrintedSheets
@@ -257,7 +257,7 @@ function columnsOf(pendencies) {
   };
 }
 
-// A broker's contracts, from the one open the longest
+// A broker's contracts, from the one open the longest; on a phone each one is a card, like in Contratos
 function BrokerContracts({ broker, columns }) {
   return (
     <div className={styles.tableScroll}>
@@ -275,12 +275,26 @@ function BrokerContracts({ broker, columns }) {
         <tbody>
           {broker.contracts.map((row) => (
             <tr key={row.source_code}>
-              <td>{row.source_code}</td>
-              {columns.development && <td>{row.development}</td>}
-              <td className={styles.age}>{row.identifier}</td>
-              {columns.reviewer && <td>{formatName(row.reviewer) ?? "–"}</td>}
-              <td className={styles.age}>{ageOf(row.open_days)}</td>
-              <td>
+              <td className={styles.rowCode}>{row.source_code}</td>
+              {columns.development && (
+                <td className={styles.rowDevelopment}>{row.development}</td>
+              )}
+              <td className={`${styles.age} ${styles.rowUnit}`}>
+                {row.identifier}
+              </td>
+              {columns.reviewer && (
+                <td
+                  className={`${styles.rowReviewer} ${row.reviewer ? "" : styles.rowNobody}`}
+                >
+                  {formatName(row.reviewer) ?? "–"}
+                </td>
+              )}
+              <td
+                className={`${styles.age} ${styles.rowAge} ${row.open_days === null ? styles.rowNobody : ""}`}
+              >
+                {ageOf(row.open_days)}
+              </td>
+              <td className={styles.rowLast}>
                 <PendencyCell pendency={row.pendency} />
               </td>
             </tr>

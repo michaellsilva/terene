@@ -136,7 +136,7 @@ function StatusContent({ user, system, databaseError }) {
               </Notice>
             )}
 
-            <ul className={report.cards}>
+            <ul className={`${report.cards} ${styles.cards}`}>
               <WorkerCard
                 worker={system.worker}
                 pause={system.pause}
@@ -191,7 +191,7 @@ function Card({ label, color, value, note }) {
         )}
         {label}
       </span>
-      <span className={report.cardValue}>{value}</span>
+      <span className={`${report.cardValue} ${styles.value}`}>{value}</span>
       {note && <span className={report.cardNote}>{note}</span>}
     </li>
   );
@@ -436,7 +436,14 @@ function LimitCard({ kind, used, limit, rounds }) {
     <Card
       label={texts.label}
       color={used >= limit ? "#dc3c3d" : null}
-      value={`${formatInteger(used)} de ${formatInteger(limit)}`}
+      value={
+        <>
+          {formatInteger(used)}
+          <span className={styles.limitOf}>
+            {` de ${formatInteger(limit)}`}
+          </span>
+        </>
+      }
       note={`consultas ao sistema de origem · até ${formatInteger(rounds)} ${texts.rounds}, o resto ${texts.rest}`}
     />
   );

@@ -65,6 +65,25 @@
   color: #ffffff;
 }
 
+/* A card that filters the page */
+.cardLink {
+  height: 100%;
+  text-decoration: none;
+}
+
+.cardLink.card {
+  color: var(--ink);
+}
+
+.cardLink.card:hover {
+  border-color: rgba(11, 11, 11, 0.3);
+}
+
+.cardLink:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .cardLabel {
   display: flex;
   align-items: center;
@@ -82,6 +101,11 @@
 .cardNote {
   font-size: 12px;
   opacity: 0.8;
+}
+
+/* White at full strength, so the small note keeps its contrast on the fill */
+.strongCard .cardNote {
+  opacity: 1;
 }
 
 .dot {
@@ -224,10 +248,11 @@
   list-style: none;
 }
 
+/* The count's column fits "Sem assinatura" on one line */
 .brokerHead,
 .brokerRow {
   display: grid;
-  grid-template-columns: minmax(160px, 1.2fr) 64px minmax(140px, 2fr) 96px;
+  grid-template-columns: minmax(160px, 1.2fr) 104px minmax(140px, 2fr) 96px;
   align-items: center;
   gap: 12px;
   padding: 7px 0;
@@ -237,6 +262,10 @@
 .brokerHead {
   border-bottom: 1px solid var(--gridline);
   color: var(--ink-secondary);
+}
+
+.brokerHead span {
+  white-space: nowrap;
 }
 
 .brokerHead span:nth-child(2),
@@ -326,12 +355,114 @@
 
   .brokerHead,
   .brokerRow {
-    grid-template-columns: minmax(120px, 1fr) 48px 72px;
+    grid-template-columns: minmax(0, 1fr) 92px 76px;
+    gap: 10px;
+  }
+
+  .brokerHead {
+    font-size: 12px;
   }
 
   .brokerHead span:nth-child(3),
   .brokerRow > span:nth-child(3) {
     display: none;
+  }
+
+  /* A broker's contracts in cards, like in Contratos: the unit and the code; the development; the
+     attendant and what else the report says; then what is open */
+  .brokerContracts {
+    margin: 0 0 12px;
+  }
+
+  .table.contracts,
+  .table.contracts tbody {
+    display: block;
+  }
+
+  /* Said by what each card shows */
+  .table.contracts thead {
+    position: absolute;
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+
+  .table.contracts tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 6px;
+    margin-top: 8px;
+    padding: 10px 12px 12px;
+    border: 1px solid var(--hairline);
+    border-radius: 12px;
+    background: var(--surface);
+  }
+
+  .table.contracts td,
+  .table.contracts td:first-child {
+    width: auto;
+    padding: 0;
+    border: 0;
+  }
+
+  .table.contracts tr::before {
+    order: 3;
+    flex-basis: 100%;
+    content: "";
+  }
+
+  .table.contracts .rowUnit {
+    order: 1;
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .table.contracts .rowCode {
+    order: 2;
+    color: var(--ink-secondary);
+  }
+
+  .rowDevelopment,
+  .rowReviewer,
+  .rowAge,
+  .rowStatus {
+    order: 5;
+    color: var(--ink-secondary);
+    font-size: 12px;
+  }
+
+  .rowDevelopment {
+    order: 4;
+    flex-basis: 100%;
+  }
+
+  .rowReviewer::before {
+    content: "atendente ";
+  }
+
+  .rowAge::before {
+    content: "aberta há ";
+  }
+
+  .rowReviewer ~ .rowAge::before {
+    content: "· aberta há ";
+  }
+
+  .rowReviewer ~ .rowStatus::before {
+    content: "· ";
+  }
+
+  .rowNobody {
+    display: none;
+  }
+
+  .table.contracts .rowLast {
+    order: 6;
+    flex-basis: 100%;
+    min-width: 0;
+    margin-top: 4px;
   }
 }
 

@@ -142,10 +142,9 @@ describe("GET /bot/conferir", () => {
         expect(text).toContain("Tem pendência");
         expect(text).toContain("Concordo");
         expect(text).toContain("Discordo");
-        // The numbers of the bot in one line, and a warning when the worker is not there
-        expect(text).toContain(
-          "1 na fila · 1 conferidos hoje · rodada da madrugada desligada",
-        );
+        // The queue is in the tab, not repeated in the line under the title, and a warning when the
+        // worker is not there
+        expect(text).toMatch(/\d\dh\d\d · rodada da madrugada desligada/);
         expect(text).toContain(
           "O worker nunca foi ligado: os contratos mandados esperam até ele ligar.",
         );

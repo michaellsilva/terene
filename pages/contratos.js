@@ -612,7 +612,9 @@ function ContractsContent({ user, list, databaseError }) {
         <header className={styles.header}>
           <div className={styles.heading}>
             <h1 className={layout.title}>Contratos</h1>
-            <p className={layout.position}>{describePosition(list)}</p>
+            {!seesNoCity && (
+              <p className={layout.position}>{describePosition(list)}</p>
+            )}
           </div>
           {list?.latestReading && !seesNoCity && (
             <>

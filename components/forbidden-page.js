@@ -11,7 +11,7 @@ export default function ForbiddenPage({ user, title }) {
         <title>{`Terene · ${title}`}</title>
       </Head>
       <TopBar user={user} />
-      <main className={layout.page}>
+      <main className={`${layout.page} ${layout.wide}`}>
         <header className={layout.header}>
           <div>
             <h1 className={layout.title}>{title}</h1>

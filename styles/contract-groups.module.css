@@ -147,7 +147,9 @@
 /* Where the columns do not fit: each contract in a card, with the ones of a development one under the
    other */
 @media (max-width: 1140px) {
+  /* The list's own width says whether its cards go in two columns: next to the bot's queue they do not */
   .tableScroll {
+    container-type: inline-size;
     overflow: visible;
     border-radius: 0;
   }
@@ -302,5 +304,26 @@
     order: 7;
     flex-basis: 100%;
     min-width: 0;
+  }
+}
+
+/* A list as wide as a tablet: the cards in two columns, each one on its own */
+@container (min-width: 700px) {
+  .table tbody {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .table .group {
+    grid-column: 1 / -1;
+  }
+
+  .contract,
+  .group + .contract,
+  .contract:last-child,
+  .group + .contract:last-child {
+    border: 1px solid var(--hairline);
+    border-radius: 12px;
   }
 }

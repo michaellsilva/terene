@@ -17,7 +17,7 @@ const TABS = [
 
 // The title, the line under it, the tabs with their counts and the line of the tab open, with its
 // action. The line under the title is the same in every tab: when the contracts shown were read
-// (positionAt) and the numbers of the bot. overview comes from botReview.overview, null where the page
+// (positionAt), the nightly round and the vision model. overview comes from botReview.overview, null where the page
 // has no numbers to show; summary, when given, is a newer one (the queue two of the tabs follow).
 export default function BotHeader({
   current,
@@ -70,8 +70,8 @@ function noteOf(tab, overview, summary) {
   return `${formatInteger(overview.findings)} com achados`;
 }
 
-// "Posição de 08/12 às 17h30 · 3 na fila · 962 conferidos hoje · rodada às 3h · Haiku 5.5, US$ 0,55 no
-// mês": the numbers of the bot in one line, under the title, so the tabs and their lists stand out
+// "Posição de 08/12 às 17h30 · rodada às 3h · Haiku 5.5, US$ 0,55 no mês": the line under the title. The
+// queue is in the tab Conferir and the contracts checked today in the Painel, so they are not repeated.
 function describe(positionAt, summary, nightly) {
   const { vision } = summary;
   const cost =
@@ -81,8 +81,6 @@ function describe(positionAt, summary, nightly) {
 
   return [
     positionAt && `Posição de ${formatMoment(positionAt)}`,
-    `${formatInteger(summary.queued + summary.running)} na fila`,
-    `${formatInteger(summary.done_today + summary.audited_today)} conferidos hoje`,
     nightlyText(nightly),
     vision.label && [vision.label, cost].filter(Boolean).join(", "),
   ]

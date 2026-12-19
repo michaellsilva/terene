@@ -301,10 +301,12 @@ describe("GET /bot", () => {
         expect(html).toMatch(
           /<a (?=[^>]*aria-current="page")[^>]*href="\/bot">Painel</,
         );
-        // The same line as in the other tabs: when the contracts were read, then the bot
+        // The same line as in the other tabs: when the contracts were read, then the nightly round; the
+        // queue and the contracts checked today are in the tab and the card, not repeated in the line
         expect(text).toMatch(
-          /Bot de conferência Posição de \d\d\/\d\d às \d\dh\d\d · 1 na fila · 1 conferidos hoje · rodada da madrugada desligada/,
+          /Bot de conferência Posição de \d\d\/\d\d às \d\dh\d\d · rodada da madrugada desligada/,
         );
+        expect(text).not.toContain("conferidos hoje");
         expect(text).toContain("Podem ser aprovados 2 de 9 em andamento");
         expect(text).toContain("Conferidos hoje 1 1 na fila");
         // The contract a reviewer asked something of and then approved counts once

@@ -132,3 +132,63 @@
 .error {
   color: var(--critical);
 }
+
+/* The column's name, next to its box when each account is a card */
+.phoneLabel {
+  display: none;
+}
+
+/* A phone: each account in a card, the name and email on top, then the cities and the two options */
+@media (max-width: 640px) {
+  .list {
+    padding: 4px 16px;
+  }
+
+  .table,
+  .table tbody {
+    display: block;
+  }
+
+  /* Said by what each card shows */
+  .table thead {
+    position: absolute;
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+
+  .table tr {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 20px;
+    padding: 14px 0;
+    border-top: 1px solid var(--gridline);
+  }
+
+  .table tbody tr:first-child {
+    border-top: 0;
+  }
+
+  .table th,
+  .table td {
+    padding: 0;
+    border-top: 0;
+  }
+
+  .account,
+  .citiesCell,
+  .actions {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+
+  /* Salvar and its answer take a line only when there is one */
+  .actions:has(.state:empty):not(:has(button)) {
+    display: none;
+  }
+
+  .phoneLabel {
+    display: inline;
+  }
+}

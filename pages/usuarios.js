@@ -258,7 +258,7 @@ function AccountRow({ account, cities, isSelf, canEdit }) {
         <span className={styles.email}>{account.email}</span>
         <span className={styles.kind}>{describeKind(account)}</span>
       </th>
-      <td>
+      <td className={styles.citiesCell}>
         <fieldset className={styles.cities} disabled={disabled}>
           <legend className={layout.visuallyHidden}>
             {`Cidades de ${account.username}`}
@@ -288,7 +288,7 @@ function AccountRow({ account, cities, isSelf, canEdit }) {
           ))}
         </fieldset>
       </td>
-      <td>
+      <td className={styles.flagCell}>
         <label className={styles.option}>
           <input
             type="checkbox"
@@ -299,9 +299,12 @@ function AccountRow({ account, cities, isSelf, canEdit }) {
           <span className={layout.visuallyHidden}>
             {`${account.username} pode buscar`}
           </span>
+          <span className={styles.phoneLabel} aria-hidden="true">
+            Pode buscar
+          </span>
         </label>
       </td>
-      <td>
+      <td className={styles.flagCell}>
         <label className={styles.option}>
           <input
             type="checkbox"
@@ -311,6 +314,9 @@ function AccountRow({ account, cities, isSelf, canEdit }) {
           />
           <span className={layout.visuallyHidden}>
             {`${account.username} vê atendentes`}
+          </span>
+          <span className={styles.phoneLabel} aria-hidden="true">
+            Vê atendentes
           </span>
         </label>
       </td>

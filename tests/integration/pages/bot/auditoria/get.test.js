@@ -208,7 +208,14 @@ describe("GET /bot/auditoria", () => {
           "Todas as cidades · 1 de 4 aprovados com achados · auditoria de 05/12 às 03h10",
         );
         expect(text).toContain("Auditar cadastros");
-        // The cards
+        // The cards, each a link that filters the list; the one chosen is filled with the orange of the
+        // findings made darker, so its white text keeps a contrast of 4.5:1
+        expect(html).toContain('<nav aria-label="Resultado">');
+        expect(html).toMatch(
+          /<a (?=[^>]*aria-current="page")(?=[^>]*background-color:#a56610)[^>]*href="\/bot\/auditoria"[^>]*>/,
+        );
+        expect(html).toContain('href="/bot/auditoria?resultado=clear"');
+        expect(text).toContain("Todos 4 aprovados");
         expect(text).toContain("Com achados 1 33,3% dos 3 auditados");
         expect(text).toContain("Sem achados 1 33,3% dos 3 auditados");
         expect(text).toContain("Ainda não auditado 1 de 4 contratos");

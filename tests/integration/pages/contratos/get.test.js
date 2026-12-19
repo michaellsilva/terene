@@ -559,6 +559,8 @@ describe("GET /contratos", () => {
       );
       expect(html).not.toContain("<table");
       expect(html).not.toContain("Jardim Delta");
+      // No reading of a city it does not see
+      expect(html).not.toContain("Posição de");
     });
   });
 

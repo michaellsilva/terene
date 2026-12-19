@@ -98,6 +98,13 @@ describe("GET /usuarios", () => {
       expect(operator).toMatch(
         checkbox("<span[^>]*>operador vê atendentes", { checked: true }),
       );
+      // The column's name next to each box, for the card of a phone; the box keeps its own name
+      expect(operator).toMatch(
+        /operador pode buscar<\/span><span[^>]*aria-hidden="true"[^>]*>Pode buscar</,
+      );
+      expect(operator).toMatch(
+        /operador vê atendentes<\/span><span[^>]*aria-hidden="true"[^>]*>Vê atendentes</,
+      );
 
       // Some cities, one of them no longer read, and no search
       const limited = rowOf(html, "Bruna");

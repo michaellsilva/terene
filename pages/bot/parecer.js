@@ -1,7 +1,6 @@
 import Head from "next/head";
 import { useState } from "react";
 import BotHeader from "#components/bot-tabs.js";
-import ChipRow from "#components/chip-row.js";
 import ContractGroups from "#components/contract-groups.js";
 import { Card } from "#components/dashboard-card.js";
 import ForbiddenPage from "#components/forbidden-page.js";
@@ -27,7 +26,6 @@ import review from "#models/review.js";
 import board from "../../styles/bot-dashboard.module.css";
 import lists from "../../styles/list.module.css";
 import layout from "../../styles/layout.module.css";
-import styles from "../../styles/report.module.css";
 
 // The "Parecer" tab of the review bot's page (components/bot-tabs.js): the bot's opinion of each
 // contract still on its way: can be approved, only the signature is left, a request looks answered,
@@ -137,8 +135,7 @@ function Review({ user, list, overview = null, databaseError }) {
 
         {list?.latestReading && !seesNoCity && (
           <>
-            <Filters list={list} />
-            <Cards cards={cardsOf(list)} />
+            <Cards label="Parecer" cards={cardsOf(list)} />
             {hasShadow(list.shadow) && <Shadow shadow={list.shadow} />}
             <ContractList list={list} search={search} />
           </>
@@ -148,45 +145,33 @@ function Review({ user, list, overview = null, databaseError }) {
   );
 }
 
-// The opinions: each choice is a link, so a filtered page can be shared
-function Filters({ list }) {
-  return (
-    <div className={styles.filters}>
-      <ChipRow
-        label="Parecer"
-        picker="phone"
-        items={[
-          ...reviewRules.verdicts.map((verdict) => ({
-            key: verdict.id,
-            label: verdict.label,
-            color: verdict.color,
-          })),
-          { key: reviewRules.allVerdicts, label: "Todos" },
-        ].map((verdict) => ({
-          ...verdict,
-          count: list.verdict_counts[verdict.key],
-          href: hrefFor({
-            city: list.city,
-            development: list.development,
-            verdict: verdict.key,
-          }),
-          current: list.verdict === verdict.key,
-        }))}
-      />
-    </div>
-  );
-}
-
+// The opinions, each card a link that filters the list, so a filtered page can be shared; the one chosen
+// is the filled one
 function cardsOf(list) {
   const all = list.verdict_counts[reviewRules.allVerdicts];
 
-  return reviewRules.verdicts.map((verdict, index) => ({
-    key: verdict.id,
-    label: verdict.label,
-    value: list.verdict_counts[verdict.id],
-    note: `${formatShare(list.verdict_counts[verdict.id], all)} dos ${formatInteger(all)} em andamento`,
-    color: verdict.color,
-    strong: index === 0,
+  return [
+    ...reviewRules.verdicts.map((verdict) => ({
+      key: verdict.id,
+      label: verdict.label,
+      value: list.verdict_counts[verdict.id],
+      note: `${formatShare(list.verdict_counts[verdict.id], all)} dos ${formatInteger(all)} em andamento`,
+      color: verdict.color,
+    })),
+    {
+      key: reviewRules.allVerdicts,
+      label: "Todos",
+      value: all,
+      note: "em andamento",
+    },
+  ].map((card) => ({
+    ...card,
+    href: hrefFor({
+      city: list.city,
+      development: list.development,
+      verdict: card.key,
+    }),
+    current: list.verdict === card.key,
   }));
 }
 
