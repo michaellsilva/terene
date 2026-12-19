@@ -375,6 +375,11 @@ async function start() {
       ],
       // The contract codes whose list of attendants was read
       attendantReads: [],
+      // How many contracts each person may have in review at once: the limit of whoever has none of
+      // their own (null: no limit), each person's own by userId, and the teams of each by userId
+      reviewLimits: { general: null, own: {}, teams: {} },
+      // How many times the limits were read
+      limitReads: 0,
       // The answer of the other writes that answer JSON: null takes them, { message } refuses
       approveWithPendingAnswer: null,
       assignAnswer: null,
@@ -460,6 +465,10 @@ async function start() {
 
     if (request.method === "POST" && request.url === "/attendants") {
       return listAttendants(request, body, response);
+    }
+
+    if (request.method === "POST" && request.url === "/limits") {
+      return listLimits(request, response);
     }
 
     if (request.method === "POST" && request.url === "/assign") {
@@ -966,7 +975,45 @@ async function start() {
     );
   }
 
-  // The contract goes to the attendant: in review, with their name
+  // The limits of contracts in review at once: a row for each person in each of their teams (one row
+  // for whoever is in none), each with the person's whole record, every team of theirs included, around
+  // the limit like the real one
+  function listLimits(request, response) {
+    if (!hasSession(request)) {
+      return redirectToSignIn(response);
+    }
+
+    state.limitReads++;
+    const { general, own, teams } = state.reviewLimits;
+    const users = state.attendants.flatMap((person) => {
+      const memberships = (teams[person.userId] ?? []).map((name, index) => ({
+        teamId: index + 1,
+        team: { name },
+      }));
+
+      return (memberships.length > 0 ? memberships : [null]).map(() => ({
+        userId: person.userId,
+        isOnline: person.isOnline,
+        user: {
+          ...person.user,
+          document: "00000000000",
+          passwordHash: "0123456789abcdef0123456789abcdef",
+          maxReviews: own[person.userId] ?? null,
+          memberships,
+        },
+      }));
+    });
+
+    return send(
+      response,
+      200,
+      "application/json",
+      JSON.stringify({ ok: true, data: { general, users } }),
+    );
+  }
+
+  // The contract goes to the attendant: in review, with their name. Refused, like the real one, when
+  // the attendant already has as many contracts in review as their limit.
   function assign(request, body, response) {
     if (!hasSession(request)) {
       return redirectToSignIn(response);
@@ -974,18 +1021,29 @@ async function start() {
 
     const { sale: code, take, user } = JSON.parse(body);
     state.writes.push({ kind: "assign", sale: code, take, user });
+    const contract = state.contracts.find((item) => item.id === code);
+    const chosen = state.attendants.find((item) => item.userId === user);
+    const limit = state.reviewLimits.own[user] ?? state.reviewLimits.general;
+    const inReview = state.contracts.filter(
+      (item) =>
+        item.review?.status === STATUS.inReview &&
+        item.reviewer?.name === chosen?.user.name,
+    ).length;
+    const refused =
+      state.assignAnswer ??
+      (chosen && limit !== null && inReview >= limit
+        ? {
+            message:
+              "O usuário já atingiu o máximo de conferências simultâneas.",
+          }
+        : null);
 
-    if (!state.assignAnswer) {
-      const contract = state.contracts.find((item) => item.id === code);
-      const chosen = state.attendants.find((item) => item.userId === user);
-
-      if (contract && chosen) {
-        contract.review = { ...contract.review, status: STATUS.inReview };
-        contract.reviewer = { name: chosen.user.name };
-      }
+    if (!refused && contract && chosen) {
+      contract.review = { ...contract.review, status: STATUS.inReview };
+      contract.reviewer = { name: chosen.user.name };
     }
 
-    return jsonAnswer(request, response, state.assignAnswer);
+    return jsonAnswer(request, response, refused);
   }
 
   // The request is dropped: the sale has no request left to sign
@@ -1180,6 +1238,10 @@ async function start() {
     },
     setAttendants(rows) {
       state.attendants = rows;
+    },
+    // { general: 5, own: { 501: 2 }, teams: { 501: ["Team Alfa"] } }
+    setReviewLimits({ general = null, own = {}, teams = {} }) {
+      state.reviewLimits = { general, own, teams };
     },
     expireSessions() {
       state.sessions.clear();

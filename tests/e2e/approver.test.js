@@ -14,13 +14,17 @@ const {
 } = fakeSource;
 
 // Approved with a pendência: one the broker and the buyer signed, one the buyer did not. Approved: one
-// never sent to be signed. Awaiting review: one nobody took. In review: one to approve with its pendência.
+// never sent to be signed. Awaiting review: one nobody took, to direct by hand, and three to hand out.
+// In review: one to approve with its pendência.
 const CONTRACTS = [
   sourceContract(1, { review: { status: STATUS.approvedWithPending } }),
   sourceContract(2, { review: { status: STATUS.approvedWithPending } }),
   sourceContract(3, { review: { status: STATUS.approved } }),
   sourceContract(4, { review: { status: STATUS.awaiting }, reviewer: null }),
   sourceContract(5, { review: { status: STATUS.inReview } }),
+  ...[6, 7, 8].map((id) =>
+    sourceContract(id, { review: { status: STATUS.awaiting }, reviewer: null }),
+  ),
 ];
 
 const approver = {
@@ -57,6 +61,12 @@ test.beforeAll(async () => {
     sourceProposal(4),
     sourceProposal(5),
   ]);
+  // Two contracts in review at once for each person, and only one for the first attendant
+  source.setReviewLimits({
+    general: 2,
+    own: { 501: 1 },
+    teams: { 501: ["Equipe Alfa"], 502: ["Equipe Alfa", "Equipe Beta"] },
+  });
   source.setSignatures(
     101,
     signersOf({ broker: SIGNATURE.signed, buyer: SIGNATURE.signed }),
@@ -272,6 +282,74 @@ test.describe("A person who may change contracts in the source system", () => {
         document: 7003,
         signers: [1, 2],
       });
+    });
+
+    await test.step("Hands out the contracts awaiting review among the attendants, each within their limit", async () => {
+      await page.goto("/contratos?status=awaiting");
+      await expect(
+        page.getByRole("heading", { name: /^Aguardando conferência/ }),
+      ).toBeVisible();
+
+      await page.getByRole("button", { name: "Distribuir" }).click();
+      const dialog = page.getByRole("dialog", {
+        name: "Distribuir os contratos de Cidade Alfa",
+      });
+      await expect(dialog).toContainText("3 contratos aguardando conferência");
+      await expect(
+        dialog.getByRole("list", { name: "Quem recebe" }),
+      ).toBeVisible();
+      // Only the review team's attendants, not everyone the source lists
+      await expect(dialog).not.toContainText("Corretor Qualquer");
+
+      // A whole team at once
+      await dialog.getByRole("button", { name: "Equipe Alfa · 2" }).click();
+      await expect(
+        dialog.getByRole("checkbox", { name: /Paula Conferente/ }),
+      ).toBeChecked();
+      await expect(
+        dialog.getByRole("checkbox", { name: /Rafael Conferente/ }),
+      ).toBeChecked();
+
+      // Paula may have one in review; Rafael two, and already has the one directed to him above
+      const confirm = dialog.getByRole("button", {
+        name: "Distribuir 2 contratos",
+      });
+      await expect(confirm).toBeEnabled({ timeout: 30_000 });
+      await expect(dialog).toContainText(
+        "2 de 3 contratos para 2 pessoas. 1 fica em Aguardando: ninguém mais tem vaga.",
+      );
+      await expect(dialog).toContainText("1 em conferência · limite 2");
+
+      // The window fits a phone's screen
+      await person.onPhone(page, async () => {
+        const box = await dialog.boundingBox();
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(390);
+        expect(
+          await dialog.evaluate(
+            (element) => element.scrollWidth <= element.clientWidth,
+          ),
+        ).toBe(true);
+      });
+
+      await confirm.click();
+
+      await expect(
+        page.getByText(
+          "2 contratos direcionados em Cidade Alfa: Paula Conferente 1, Rafael Conferente 1. 1 contrato ficou em Aguardando: ninguém tinha vaga.",
+        ),
+      ).toBeVisible({ timeout: 60_000 });
+      expect(source.state.writes.slice(-2)).toEqual([
+        { kind: "assign", sale: 6, take: true, user: 501 },
+        { kind: "assign", sale: 7, take: true, user: 502 },
+      ]);
+      // The one nobody had room for is still in the list
+      await expect(
+        page.getByRole("button", { name: "Ações: QD 01 LT 08" }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Ações: QD 01 LT 06" }),
+      ).toBeHidden();
     });
   });
 });

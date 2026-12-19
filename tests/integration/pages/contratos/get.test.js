@@ -1,4 +1,5 @@
 import database from "#infra/database.js";
+import authorization from "#models/authorization.js";
 import orchestrator from "#tests/orchestrator.js";
 import seed from "#tests/seed.js";
 
@@ -773,7 +774,23 @@ describe("GET /contratos", () => {
           "pending",
           "not_sent",
         ],
+        [86, "Residencial Alfa", "QD 08 LT 06", "Ana", null, "awaiting", null],
       ]);
+      await seed.insertContracts(
+        readingId,
+        [
+          [
+            87,
+            "Residencial Beta",
+            "QD 09 LT 01",
+            "Ana",
+            null,
+            "awaiting",
+            null,
+          ],
+        ],
+        { city: { code: "20", name: "Cidade Beta" } },
+      );
     });
 
     async function getAsApprover(path) {
@@ -818,6 +835,50 @@ describe("GET /contratos", () => {
 
         expect(html).toContain("QD 08 LT 03");
         expect(html).not.toContain('aria-label="Ações: ');
+      }
+    });
+
+    test("Has the Distribuir button over the contracts awaiting review of one city", async () => {
+      const html = await getAsApprover(
+        "/contratos?cidade=Cidade+Alfa&status=awaiting",
+      );
+
+      expect(html).toContain("QD 08 LT 06");
+      expect(html).toContain(">Distribuir</button>");
+    });
+
+    test("Has no Distribuir button with no city chosen or in another status", async () => {
+      for (const path of [
+        // Two cities, and a distribution is of one
+        "/contratos?status=awaiting",
+        "/contratos?cidade=Cidade+Alfa&status=pending&assinatura=all",
+      ]) {
+        const html = await getAsApprover(path);
+
+        expect(html).toContain("Contratos");
+        expect(html).not.toContain(">Distribuir</button>");
+      }
+    });
+
+    test("Shows no Distribuir button to whoever may not change contracts or does not see the attendants", async () => {
+      const { cookie } = await orchestrator.createAuthenticatedUser({
+        username: "aprovasemver",
+        features: authorization.features.write,
+      });
+
+      for (const options of [
+        await orchestrator.asOperator(),
+        await orchestrator.asAdministrator(),
+        { headers: { cookie } },
+      ]) {
+        const response = await fetch(
+          `${orchestrator.origin}/contratos?cidade=Cidade+Alfa&status=awaiting`,
+          options,
+        );
+        const html = await response.text();
+
+        expect(html).toContain("QD 08 LT 06");
+        expect(html).not.toContain(">Distribuir</button>");
       }
     });
   });

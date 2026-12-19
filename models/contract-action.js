@@ -139,8 +139,9 @@ function notFoundContract() {
 
 // Creates an action and hands it to the worker. A second click on the same action while it is on its
 // way gets the same one. The rules are checked here with what the screen showed, and again in the
-// worker with the contract just read.
-async function request(input, user) {
+// worker with the contract just read. distributionId: the distribution the action is a part of
+// (models/distribution.js), never taken from what the person sends.
+async function request(input, user, { distributionId = null } = {}) {
   const sourceCode = Number(input?.source_code);
 
   if (!Number.isSafeInteger(sourceCode) || sourceCode <= 0) {
@@ -229,9 +230,9 @@ async function request(input, user) {
       text: `
         INSERT INTO contract_actions (
           contract_id, action, requested_by, status_seen, assignee_code, assignee_name,
-          then_collect, request_code
+          then_collect, request_code, distribution_id
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         ON CONFLICT DO NOTHING
         RETURNING id;`,
       values: [
@@ -244,6 +245,7 @@ async function request(input, user) {
         action.id === "approve_with_pending" && input?.then_collect === true,
         // The request the person saw: a cancellation is refused if another took its place
         action.id === "cancel_signature" ? contract.request_code : null,
+        distributionId,
       ],
     });
 
@@ -411,7 +413,10 @@ async function assignTo({ actionId, asked, current, connection }) {
   const failure = await writeOnce(actionId, () =>
     connection.assign(current.contract.source_code, person.code),
   );
-  const after = await readAgain(asked.contract_id, connection);
+  // Whether it went through shows in the contract: the list of who may receive it is not read again
+  const after = await readAgain(asked.contract_id, connection, {
+    receivers: false,
+  });
 
   return after.status !== "awaiting"
     ? await finish(actionId, { result: "assigned", ...after })
@@ -544,10 +549,12 @@ async function follow(actionId, asked, next, statusSeen) {
   }
 }
 
-// Reads the contract again (list, chat, signature, whatever its status) and returns what the rules need
-async function readAgain(contractId, connection) {
+// Reads the contract again (list, chat, signature, whatever its status) and returns what the rules need.
+// receivers: false leaves out the list of who may receive a contract awaiting review.
+async function readAgain(contractId, connection, { receivers = true } = {}) {
   const refreshed = await contractRefresh.readNow(contractId, connection, {
     onTheirWay: true,
+    receivers,
   });
 
   if (refreshed.status === "failed") {

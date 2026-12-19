@@ -446,6 +446,26 @@ const profileSchema = z.object({
               attendant: fieldPath.optional(),
             }),
           }),
+          // How many contracts each person may have in review at once, for handing out the contracts
+          // of a city (models/distribution.js): a read, JSON, with one row or more for each person.
+          // "general" is the limit of whoever has none of their own; "teams" says where the person's
+          // review teams are listed in the row and, in each item of that list, the team's name.
+          limits: z
+            .object({
+              path: z.string().startsWith("/"),
+              body: z.record(z.string(), z.unknown()),
+              bodyFormat,
+              general: fieldPath.optional(),
+              items: fieldPath,
+              fields: z.object({
+                code: fieldPath,
+                limit: fieldPath,
+                teams: z
+                  .object({ items: fieldPath, name: fieldPath })
+                  .optional(),
+              }),
+            })
+            .optional(),
         })
         .optional(),
       // Cancels a signature request. Any answer of HTTP 200 is taken, as the source's own screen does,
@@ -501,6 +521,19 @@ const attendantsSchema = z.array(
     name: z.string().trim().min(1).max(200),
     online: z.boolean().default(false),
     attendant: z.boolean().default(true),
+  }),
+);
+
+// A limit of contracts in review at once: a whole number, or nothing where the source has no limit
+const reviewLimit = z.number().int().min(0).nullable();
+
+// The rows of the review limits, once only the person's code, their limit and the names of their teams
+// are left
+const reviewLimitsSchema = z.array(
+  z.object({
+    code: z.coerce.number().int().positive(),
+    limit: reviewLimit,
+    teams: z.array(z.string().trim().min(1).max(200)),
   }),
 );
 
@@ -1885,6 +1918,7 @@ async function connect() {
       writes?.approveWithPending?.path,
       writes?.assign?.path,
       writes?.assign?.attendants.path,
+      writes?.assign?.limits?.path,
       writes?.cancelSignature?.path,
       writes?.collectSignature?.documents.path,
       writes?.collectSignature?.signers.path,
@@ -2103,6 +2137,88 @@ async function connect() {
       );
   }
 
+  // How many contracts each person may have in review at once and the review teams they are in:
+  // { general, people: [{ code, limit, teams }] }. A person who comes in more than one row becomes
+  // one; "limit" is null for whoever has none of their own. Everything else in each row, the person's
+  // whole record, is dropped here.
+  async function readReviewLimits() {
+    const settings = writeSettings("assign").limits;
+
+    if (!settings) {
+      throw new SourceError({
+        message:
+          "O perfil do sistema de origem não tem a consulta dos limites de conferência.",
+      });
+    }
+
+    const answer = parseJson(
+      await sendRead(
+        settings.path,
+        {},
+        encodeBody(settings.bodyFormat, settings.body),
+        "dos limites de conferência",
+      ),
+    );
+    const items =
+      answer === undefined ? undefined : get(answer, settings.items);
+
+    if (!Array.isArray(items)) {
+      throw unexpectedFields([settings.items]);
+    }
+
+    const { code, limit, teams } = settings.fields;
+    const parsed = reviewLimitsSchema.safeParse(
+      items.map((item) => {
+        const listed = teams ? (get(item, teams.items) ?? []) : [];
+
+        return {
+          code: get(item, code),
+          limit: get(item, limit) ?? null,
+          teams: Array.isArray(listed)
+            ? listed.map((team) => get(team, teams.name))
+            : listed,
+        };
+      }),
+    );
+    const general = reviewLimit.safeParse(
+      settings.general ? (get(answer, settings.general) ?? null) : null,
+    );
+
+    if (!parsed.success) {
+      throw unexpectedFormat(parsed.error);
+    }
+
+    if (!general.success) {
+      throw unexpectedFields([settings.general]);
+    }
+
+    const people = new Map();
+
+    for (const row of parsed.data) {
+      const person = people.get(row.code) ?? {
+        code: row.code,
+        limit: null,
+        teams: [],
+      };
+
+      person.limit ??= row.limit;
+      person.teams.push(
+        ...row.teams.filter((team) => !person.teams.includes(team)),
+      );
+      people.set(row.code, person);
+    }
+
+    return {
+      general: general.data,
+      people: [...people.values()].map((person) => ({
+        ...person,
+        teams: person.teams.sort((first, second) =>
+          first.localeCompare(second, "pt-BR"),
+        ),
+      })),
+    };
+  }
+
   // Gives the contract to the attendant of that code
   async function assign(contractCode, attendantCode) {
     await writeJson(
@@ -2300,12 +2416,15 @@ async function connect() {
       approve: Boolean(writes?.approve),
       approveWithPending: Boolean(writes?.approveWithPending),
       assign: Boolean(writes?.assign),
+      // The limits of contracts in review at once, read with the list of who may receive a contract
+      reviewLimits: Boolean(writes?.assign?.limits),
       collectSignature: Boolean(writes?.collectSignature),
       cancelSignature: Boolean(writes?.cancelSignature),
     },
     approve,
     approveWithPending,
     readAttendants,
+    readReviewLimits,
     assign,
     prepareSignature,
     startSignature,

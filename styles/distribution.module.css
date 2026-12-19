@@ -1,0 +1,131 @@
+/* The window of "Distribuir", on the contracts page */
+.dialog {
+  width: min(560px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 24px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  overflow-y: auto;
+}
+
+.dialog::backdrop {
+  background: rgb(0 0 0 / 35%);
+}
+
+.dialog p {
+  margin: 0 0 12px;
+  line-height: 1.45;
+}
+
+.title {
+  margin: 0 0 12px;
+  font-size: 18px;
+}
+
+.dialog .state {
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+
+.groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
+.group {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid #cfcfcf;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.group[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #ffffff;
+}
+
+.group:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.people {
+  margin: 0 0 12px;
+  padding: 0;
+  border-top: 1px solid var(--gridline);
+  list-style: none;
+}
+
+.people li {
+  border-bottom: 1px solid var(--gridline);
+}
+
+/* The name over the numbers, with what the person receives at the end of the row */
+.person {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "check name receives"
+    "check load receives";
+  column-gap: 10px;
+  align-items: center;
+  padding: 8px 2px;
+  cursor: pointer;
+}
+
+.person input {
+  grid-area: check;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+
+.name {
+  grid-area: name;
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.online {
+  color: var(--ink-secondary);
+  font-weight: 400;
+}
+
+.load {
+  grid-area: load;
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+
+.receives {
+  grid-area: receives;
+  min-width: 72px;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.dialog .summary {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}

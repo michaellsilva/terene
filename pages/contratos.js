@@ -5,6 +5,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { countOf, formatInteger, formatMoment } from "#components/format.js";
 import ChipRow from "#components/chip-row.js";
 import { groupByDevelopment } from "#components/contract-groups.js";
+import DistributeDialog, {
+  describeDistribution,
+} from "#components/distribution.js";
 import ForbiddenPage from "#components/forbidden-page.js";
 import NoCities from "#components/no-cities.js";
 import { AlertIcon, Notice } from "#components/notice.js";
@@ -155,6 +158,19 @@ function ContractsContent({ user, list, databaseError }) {
   // The action waiting for the person to confirm it: { item, entry, data }
   const [confirming, setConfirming] = useState(null);
   const seesNoCity = authorization.visibleCities(user)?.length === 0;
+  // "Distribuir": the contracts awaiting review of one city handed out among its attendants, for whoever
+  // may change contracts and sees the attendants. The city is the one chosen, or the only one there is.
+  const distributionCity =
+    list?.city ?? (list?.cities.length === 1 ? list.cities[0].name : null);
+  const canDistribute =
+    canAct &&
+    authorization.canSeeReviewers(user) &&
+    list?.status === "awaiting" &&
+    distributionCity !== null &&
+    list.contracts.length > 0;
+  // The window open, and the distribution being followed to its last contract
+  const [distributing, setDistributing] = useState(false);
+  const [distribution, setDistribution] = useState(null);
 
   // A change of address cancels one that is still on its way: while the list the person clicked on is
   // coming, nothing on this page changes the address by itself. `router` is new once it comes, so the
@@ -577,6 +593,89 @@ function ContractsContent({ user, list, databaseError }) {
     }
   }
 
+  // Follows a distribution to its last contract: each row says what goes on with it meanwhile, and the
+  // notice at the end says who received how many and what did not go
+  async function followDistribution(started) {
+    const codes = new Set(started.actions.map((action) => action.source_code));
+    const mark = (current) =>
+      setActingContracts((previous) => {
+        const next = new Map(
+          [...previous].filter(([code]) => !codes.has(code)),
+        );
+
+        for (const action of current?.actions ?? []) {
+          if (["queued", "running", "waiting"].includes(action.status)) {
+            next.set(
+              action.source_code,
+              action.status === "queued" ? "Na fila…" : "Direcionando…",
+            );
+          }
+        }
+
+        return next;
+      });
+    const notify = (notice) =>
+      setRefreshNotices((previous) => [
+        ...previous.filter((other) => other.code !== "distribution"),
+        { code: "distribution", ...notice },
+      ]);
+    const finished = (current) =>
+      current.counts.total - current.counts.queued - current.counts.running;
+    let current = started;
+    let progressAt = Date.now();
+
+    setDistributing(false);
+    setDistribution(current);
+
+    try {
+      while (current.status === "running") {
+        if (!mounted.current) {
+          return;
+        }
+
+        // Each contract takes its own time; with none finished for this long, the worker is not on it
+        if (Date.now() - progressAt > CONTRACT_ACTION_LIMIT_MS) {
+          throw {
+            message: "A distribuição está demorando mais que o normal.",
+            action:
+              "Daqui a pouco, recarregue a página para ver os contratos. O worker está ligado?",
+          };
+        }
+
+        mark(current);
+        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+        const polled = await fetch(
+          `/api/v1/contract-distributions/${current.id}`,
+        );
+        const body = await polled.json();
+
+        if (!polled.ok) {
+          throw body;
+        }
+
+        if (finished(body) !== finished(current)) {
+          progressAt = Date.now();
+        }
+
+        current = body;
+        setDistribution(current);
+      }
+
+      notify(describeDistribution(current, { left: started.left }));
+      await router.replace(router.asPath, undefined, { scroll: false });
+    } catch (error) {
+      notify({
+        tone: "warning",
+        text: `${error?.message ?? "O servidor do Terene não respondeu."} ${error?.action ?? ""}`.trim(),
+      });
+    } finally {
+      if (mounted.current) {
+        mark(null);
+        setDistribution(null);
+      }
+    }
+  }
+
   async function startSweep() {
     setRequesting(true);
     setRequestError(null);
@@ -672,6 +771,12 @@ function ContractsContent({ user, list, databaseError }) {
 
             {status.withChat && <ChatProgress reading={list.latestReading} />}
 
+            {distribution && (
+              <Notice tone="info">
+                {`Distribuindo os contratos de ${distribution.city}: ${distribution.counts.total - distribution.counts.queued - distribution.counts.running} de ${formatInteger(distribution.counts.total)}. Um de cada vez.`}
+              </Notice>
+            )}
+
             {refreshNotices.map((notice) => (
               <Notice key={notice.code} tone={notice.tone}>
                 {notice.text}
@@ -692,6 +797,8 @@ function ContractsContent({ user, list, databaseError }) {
               acting={actingContracts}
               menu={menu}
               onMenu={canAct ? openMenu : null}
+              onDistribute={canDistribute ? () => setDistributing(true) : null}
+              distributing={distributing || distribution !== null}
               onCloseMenu={() => setMenu(null)}
               onPick={(item, entry, data) => {
                 setMenu(null);
@@ -699,6 +806,16 @@ function ContractsContent({ user, list, databaseError }) {
               }}
             />
           </>
+        )}
+
+        {distributing && (
+          <DistributeDialog
+            city={distributionCity}
+            development={list.development}
+            onRefresh={canRefresh ? refreshContract : null}
+            onStarted={followDistribution}
+            onCancel={() => setDistributing(false)}
+          />
         )}
 
         {confirming && (
@@ -949,6 +1066,8 @@ function ContractTable({
   acting,
   menu,
   onMenu,
+  onDistribute,
+  distributing,
   onCloseMenu,
   onPick,
 }) {
@@ -1008,6 +1127,19 @@ function ContractTable({
           busy={busy}
           onSweep={onSweep}
         />
+      )}
+
+      {onDistribute && (
+        <div className={styles.listTools}>
+          <button
+            type="button"
+            className={styles.sweepButton}
+            onClick={onDistribute}
+            disabled={distributing}
+          >
+            Distribuir
+          </button>
+        </div>
       )}
 
       {contracts.length === 0 ? (

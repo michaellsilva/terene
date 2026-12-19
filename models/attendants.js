@@ -3,9 +3,11 @@ import database from "#infra/database.js";
 // Who may receive a contract awaiting review, by city: the list the source gives for a contract of the
 // city, read by the worker when a menu opens on one (models/contract-refresh.js) and again before a
 // "Direcionar atendimento" (models/contract-action.js). Only the code, the name and whether the person
-// was online; each read replaces the city's list.
+// was online; each read replaces the city's list. With the limits in the profile, also how many
+// contracts each one may have in review at once and the review teams they are in, for handing out the
+// contracts of a city (models/distribution.js).
 
-// Saves the city's list as just read: { code, name, online }
+// Saves the city's list as just read: { code, name, online }. What was read of the limits stays.
 async function save(cityCode, people) {
   await database.query({
     text: `
@@ -29,11 +31,42 @@ async function save(cityCode, people) {
   });
 }
 
-// The city's list, online first and then by name, with when it was read; null when it never was
-async function ofCity(cityCode) {
+// Saves the limits as just read, for the people of the city's list: { general, people: [{ code, limit,
+// teams }] }. Whoever has no limit of their own takes the general one, and whoever is not in a team's
+// row has no team.
+async function saveLimits(cityCode, { general, people }) {
+  await database.query({
+    text: `
+      UPDATE source_attendants
+      SET
+        review_limit = COALESCE(
+          (
+            SELECT (item->>'limit')::integer
+            FROM jsonb_array_elements($3::jsonb) AS item
+            WHERE (item->>'code')::bigint = source_attendants.code
+          ),
+          $2::integer
+        ),
+        teams = COALESCE(
+          (
+            SELECT ARRAY(SELECT jsonb_array_elements_text(item->'teams'))
+            FROM jsonb_array_elements($3::jsonb) AS item
+            WHERE (item->>'code')::bigint = source_attendants.code
+          ),
+          '{}'
+        )
+      WHERE city_code = $1;
+    `,
+    values: [cityCode, general, JSON.stringify(people)],
+  });
+}
+
+// The city's list, online first and then by name, with when it was read; null when it never was.
+// With "limits", each person's limit of contracts in review at once (null: none known) and teams too.
+async function ofCity(cityCode, { limits = false } = {}) {
   const { rows } = await database.query({
     text: `
-      SELECT code, name, online, read_at
+      SELECT code, name, online, review_limit, teams, read_at
       FROM source_attendants
       WHERE city_code = $1
       ORDER BY online DESC, name;
@@ -50,16 +83,18 @@ async function ofCity(cityCode) {
       .map((row) => row.read_at)
       .reduce((latest, at) => (at > latest ? at : latest))
       .toISOString(),
-    people: rows.map(({ code, name, online }) => ({
+    people: rows.map(({ code, name, online, review_limit, teams }) => ({
       code: Number(code),
       name,
       online,
+      ...(limits && { limit: review_limit, teams }),
     })),
   };
 }
 
 const attendants = {
   save,
+  saveLimits,
   ofCity,
 };
 

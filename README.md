@@ -154,6 +154,16 @@ Cada clique abre uma confirmação. Confirmada, a ação (`contract_actions`) va
 
 A ação termina feita, recusada (nada mudou) ou com falha, com o motivo na tela. O pedido de assinatura não guarda nome nem e-mail dos signatários, só a ordem de cada um.
 
+#### Distribuir
+
+Na aba Aguardando conferência, com uma cidade escolhida, quem tem a permissão e vê os atendentes tem o botão **Distribuir**: os contratos aguardando conferência da cidade (ou só do empreendimento escolhido) vão para os assistentes que a pessoa marcar, um "Direcionar atendimento" por contrato.
+
+A janela lê de novo um contrato da cidade, para o worker trazer quem pode receber. Com `writes.assign.limits` no perfil, ele traz também o limite de contratos em conferência de cada pessoa (o dela, ou o geral) e as equipes de conferência em que ela está; do registro de cada pessoa que o sistema de origem manda, só o código, o limite e o nome da equipe ficam. A lista mostra, para cada assistente, quantos contratos ele tem em conferência (pela última leitura, nas cidades que a conta vê), o limite e quantos vai receber. Dá para marcar um a um ou uma equipe inteira; ninguém vem marcado.
+
+A divisão é sempre a mesma: o contrato enviado há mais tempo vai primeiro, para quem tem menos contratos em conferência, contando os que acabou de receber, e ninguém passa do limite. No empate, quem recebeu menos nesta distribuição, depois quem está online. O que não cabe em ninguém continua em Aguardando, e a janela diz quantos. No máximo 200 contratos por distribuição.
+
+Confirmada, a distribuição (`contract_distributions`) põe cada contrato na fila `contract-actions` como uma ação à parte, com as mesmas regras: um de cada vez, o contrato lido de novo antes, uma escrita só e a leitura depois. A tela acompanha e, no fim, diz quantos cada pessoa recebeu e o que não foi. O limite que o sistema de origem conta é o que vale: se ele recusa um contrato, só aquele termina com falha e os outros seguem. Uma cidade tem uma distribuição de cada vez, e um contrato que já tem uma ação em andamento fica de fora. A distribuição não tira contrato de quem já está conferindo e nunca roda sozinha.
+
 ## Contratos por status
 
 Na página inicial, cada status de cada empreendimento abre a página `/contratos`, com os contratos daquele status: o código do contrato no sistema de origem (para buscar por ele lá), o identificador ("QD 150 LT 048"), corretor e atendente, por quadra e lote. O nome do cliente e os outros dados pessoais ficam fora da lista.
