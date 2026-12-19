@@ -5,22 +5,24 @@ import { ServiceError } from "#infra/errors.js";
 // sending a job, which does nothing when they already exist.
 const QUEUES = {
   // A reading makes its own passes and retries, so pg-boss never runs it a second time. After the list it
-  // reads the chat of each contract with a pendência, one at a time.
-  readings: { retryLimit: 0, expireInSeconds: 1_800 },
-  // The first sweep reads about a thousand requests, two at a time; it saves as it goes, and a new sweep
-  // picks up where a stopped one left off
-  "signature-sweeps": { retryLimit: 0, expireInSeconds: 7_200 },
-  // One contract read again by the button on its row: a few calls, a few seconds
-  "contract-refreshes": { retryLimit: 0, expireInSeconds: 300 },
+  // reads the chat of each contract with a pendência, one at a time: with the pause between two requests
+  // (infra/source.js), the nightly one takes about an hour.
+  readings: { retryLimit: 0, expireInSeconds: 10_800 },
+  // A sweep reads the open requests one at a time, up to its share of the day's limit; it saves as it
+  // goes, and a new sweep picks up where a stopped one left off
+  "signature-sweeps": { retryLimit: 0, expireInSeconds: 10_800 },
+  // One contract read again by the button on its row: a few calls, which wait for their turn among the
+  // requests of the other jobs
+  "contract-refreshes": { retryLimit: 0, expireInSeconds: 900 },
   // A change asked for on a contract's row (approve, send to be signed). An approval may wait up to
   // 10 minutes for the signatures. Never run twice: a write is not repeated.
   "contract-actions": { retryLimit: 0, expireInSeconds: 1_800 },
-  // The audit reads the registration of one client at a time, up to its limit of contracts; it saves as
-  // it goes, and a new run goes on with the contracts left
-  "audit-runs": { retryLimit: 0, expireInSeconds: 10_800 },
+  // The audit reads the registration of one client at a time, up to its limit of contracts and its share
+  // of the day's limit of requests; it saves as it goes, and a new run goes on with the contracts left
+  "audit-runs": { retryLimit: 0, expireInSeconds: 14_400 },
   // The contracts sent to the review bot from its page (models/bot-review.js): a job wakes the worker,
-  // which checks every contract waiting, at most 100, one at a time
-  "bot-reviews": { retryLimit: 0, expireInSeconds: 3_600 },
+  // which checks every contract waiting, at most 100, one at a time, a minute or two each
+  "bot-reviews": { retryLimit: 0, expireInSeconds: 14_400 },
   // Once a night the worker asks for a reading, and a signature sweep after it
   "nightly-refresh": { retryLimit: 0, expireInSeconds: 300 },
   // At each time of the launch round the worker asks for a reading of the cities in their launch

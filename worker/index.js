@@ -14,6 +14,7 @@ import pendency from "#models/pendency.js";
 import reading from "#models/reading.js";
 import review from "#models/review.js";
 import signature from "#models/signature.js";
+import sourceLimit from "#models/source-limit.js";
 import workerPause from "#models/worker-pause.js";
 
 // The worker's queue lives for hours, with its maintenance and schedules: it takes the direct connection
@@ -37,6 +38,8 @@ boss.on("error", (error) => {
 
 await boss.start();
 await queue.createQueues(boss);
+// The daily limits of the costly requests (signature details, registrations), counted in the database
+source.limit(sourceLimit.take);
 await checkPause();
 const pauseTimer = setInterval(checkPause, PAUSE_CHECK_MS);
 const usageTimer = setInterval(logUsage, usageLogSeconds * 1_000);
@@ -242,7 +245,7 @@ async function checkPause() {
   }
 }
 
-// "[worker] source system, last 300 s: 75 requests (chat 46, signature 22, list 4, ...)"
+// "[worker] source system, last 300 s: 75 requests (chat 46, signature_detail 22, list 4, ...)"
 function logUsage() {
   const { requests, bytes, kinds } = source.takeUsage();
 

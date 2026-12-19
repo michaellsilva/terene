@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import * as cheerio from "cheerio";
 import { z } from "zod";
-import { ServiceError, SourceError } from "#infra/errors.js";
+import { ServiceError, SourceError, SourceLimitError } from "#infra/errors.js";
 
 // Read-only client for the external system that holds the contracts. This repository is public, so the
 // address and the account come from the environment (.env.local on the developer's machine) and the
@@ -25,12 +25,33 @@ const SESSION_LOST = Symbol("session lost");
 const SESSION_STATUSES = [301, 302, 303, 401, 403];
 // A runaway list (a total that keeps growing) stops here
 const MAX_SIGNATURE_PAGES = 500;
-// The pause between two consultations one by one (a signature detail, a chat), so a long run does not
-// weigh on the system: SOURCE_PAUSE_MS changes it
-const DEFAULT_PAUSE_MS = 500;
+// The pause between the end of one request and the start of the next, whatever job sends them: the
+// worker sends one request at a time, so a long run weighs on the system like one person using it.
+// SOURCE_PAUSE_MS changes it.
+const DEFAULT_PAUSE_MS = 5_000;
+// The request on its way, which the next one waits for (paced), and when the last one ended
+let line = Promise.resolve();
+let lastEndedAt = 0;
 // The panic button of the status page (models/worker-pause.js): while the worker is stopped, no request
 // leaves here. The worker sets it from what the page says (halt).
 let halted = false;
+// The daily limits (models/source-limit.js): (kind) => whether a request of that kind may still go
+// today. The worker hands it over (limit); without it there is no limit.
+let withinLimit = null;
+const LIMIT_REFUSALS = {
+  signature_detail: {
+    message:
+      "Acabou o limite do dia de consultas de assinatura ao sistema de origem.",
+    action:
+      "O Terene volta a consultar as assinaturas amanhã; até lá fica o que foi lido por último.",
+  },
+  registration: {
+    message:
+      "Acabou o limite do dia de consultas de cadastro ao sistema de origem.",
+    action:
+      "O Terene volta a consultar os cadastros amanhã; até lá fica o que foi lido por último.",
+  },
+};
 // What this process asked of the source system, by kind, since the worker last logged it (takeUsage)
 let usage = emptyUsage();
 // A correction request's description past this length is cut: a request says what to fix in a line or two
@@ -694,13 +715,13 @@ async function connect() {
       profile.registration?.attachments.path,
     ].filter(Boolean),
   );
-  // Each path by what it reads, for the count of requests the worker logs
+  // Each path by what it reads, for the count of requests the worker logs and the daily limits
   const kinds = new Map(
     [
       [profile.signIn.path, "sign_in"],
       [profile.contractList.path, "list"],
-      [profile.signatureList?.path, "signature"],
-      [profile.signatureDetail?.path, "signature"],
+      [profile.signatureList?.path, "signature_list"],
+      [profile.signatureDetail?.path, "signature_detail"],
       [profile.chatHistory?.path, "chat"],
       [profile.registration?.search.path, "registration"],
       [profile.registration?.detail.path, "registration"],
@@ -709,7 +730,7 @@ async function connect() {
   );
   // Two calls that find the session gone at the same time sign in once
   let renewing = null;
-  // The pause between two calls about the same client
+  // The pause between two requests, which the rounds also take as the base of their wait after a refusal
   const pauseMs = readPause();
 
   async function call(path, { method = "POST", query, headers, body }) {
@@ -721,31 +742,36 @@ async function connect() {
       });
     }
 
+    const kind = kinds.get(path) ?? "other";
+
     for (let attempt = 1; ; attempt++) {
       assertRunning();
-      count(kinds.get(path) ?? "other");
+      await assertWithinLimit(kind);
 
       try {
-        const target = new URL(path, url);
+        return await paced(async () => {
+          count(kind);
+          const target = new URL(path, url);
 
-        if (query) {
-          target.search = new URLSearchParams(query).toString();
-        }
+          if (query) {
+            target.search = new URLSearchParams(query).toString();
+          }
 
-        const response = await fetch(target, {
-          method,
-          redirect: "manual",
-          headers: {
-            ...profile.headers,
-            ...headers,
-            ...(cookies.size > 0 ? { cookie: cookieHeader() } : {}),
-          },
-          body,
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          const response = await fetch(target, {
+            method,
+            redirect: "manual",
+            headers: {
+              ...profile.headers,
+              ...headers,
+              ...(cookies.size > 0 ? { cookie: cookieHeader() } : {}),
+            },
+            body,
+            signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          });
+          rememberCookies(response);
+
+          return { status: response.status, text: await response.text() };
         });
-        rememberCookies(response);
-
-        return { status: response.status, text: await response.text() };
       } catch (error) {
         if (!isNetworkFailure(error)) {
           throw error;
@@ -1476,7 +1502,6 @@ async function connect() {
       throw unexpectedFields(["registration.detail.root"]);
     }
 
-    await sleep(pauseMs);
     const filesBody = await fetchRegistration(
       attachments.path,
       encodeBody(
@@ -1535,42 +1560,48 @@ async function connect() {
       return null;
     }
 
-    await sleep(pauseMs, undefined, { signal });
     assertRunning();
-    count("file");
 
     try {
-      const response = await fetch(target, {
-        redirect: "error",
-        signal: AbortSignal.any([
-          AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-          ...(signal ? [signal] : []),
-        ]),
-      });
+      return await paced(async () => {
+        count("file");
+        const response = await fetch(target, {
+          redirect: "error",
+          signal: AbortSignal.any([
+            AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+            ...(signal ? [signal] : []),
+          ]),
+        });
 
-      if (!response.ok || !response.body) {
-        await response.body?.cancel();
-        return null;
-      }
-
-      const chunks = [];
-      let size = 0;
-
-      // Leaving the loop drops the rest of the file
-      for await (const chunk of response.body) {
-        size += chunk.length;
-
-        if (size > MAX_FILE_BYTES) {
+        if (!response.ok || !response.body) {
+          await response.body?.cancel();
           return null;
         }
 
-        chunks.push(chunk);
+        const chunks = [];
+        let size = 0;
+
+        // Leaving the loop drops the rest of the file
+        for await (const chunk of response.body) {
+          size += chunk.length;
+
+          if (size > MAX_FILE_BYTES) {
+            return null;
+          }
+
+          chunks.push(chunk);
+        }
+
+        usage.bytes += size;
+        return Buffer.concat(chunks);
+      }, signal);
+    } catch (error) {
+      signal?.throwIfAborted();
+
+      if (halted) {
+        throw error;
       }
 
-      usage.bytes += size;
-      return Buffer.concat(chunks);
-    } catch {
-      signal?.throwIfAborted();
       return null;
     }
   }
@@ -1584,24 +1615,30 @@ async function connect() {
       return null;
     }
 
-    await sleep(pauseMs, undefined, { signal });
     assertRunning();
-    count("file_header");
 
     try {
-      const response = await fetch(target, {
-        method: "HEAD",
-        redirect: "error",
-        signal: AbortSignal.any([
-          AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-          ...(signal ? [signal] : []),
-        ]),
-      });
-      const sentAt = Date.parse(response.headers.get("last-modified") ?? "");
+      return await paced(async () => {
+        count("file_header");
+        const response = await fetch(target, {
+          method: "HEAD",
+          redirect: "error",
+          signal: AbortSignal.any([
+            AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+            ...(signal ? [signal] : []),
+          ]),
+        });
+        const sentAt = Date.parse(response.headers.get("last-modified") ?? "");
 
-      return response.ok && Number.isFinite(sentAt) ? sentAt : null;
-    } catch {
+        return response.ok && Number.isFinite(sentAt) ? sentAt : null;
+      }, signal);
+    } catch (error) {
       signal?.throwIfAborted();
+
+      if (halted) {
+        throw error;
+      }
+
       return null;
     }
   }
@@ -1732,10 +1769,6 @@ async function connect() {
     let outsideSeller = false;
 
     for (const [index, from] of sellers.entries()) {
-      if (index > 0) {
-        await sleep(pauseMs);
-      }
-
       const documents = await searchPeople(clientName, from);
 
       if (documents.size > 1) {
@@ -1753,7 +1786,6 @@ async function connect() {
       return { person: "not_found" };
     }
 
-    await sleep(pauseMs);
     const holder = await readPerson(document);
     const company = isCompany(holder.record, settings.detail);
     // A person's spouses, a company's representatives
@@ -1764,7 +1796,6 @@ async function connect() {
       settings,
       company,
     )) {
-      await sleep(pauseMs);
       linked.push(await readPerson(linkedDocument));
     }
 
@@ -1850,32 +1881,35 @@ async function connect() {
     const path = template.replace(/\{(\w+)\}/g, (_, key) =>
       encodeURIComponent(String(values[key])),
     );
-    let response;
 
     assertRunning();
-    count("action");
 
-    try {
-      response = await fetch(new URL(path, url), {
-        method,
-        redirect: "manual",
-        headers: {
-          ...profile.headers,
-          ...headers,
-          ...(cookies.size > 0 ? { cookie: cookieHeader() } : {}),
-        },
-        body,
-        signal: AbortSignal.timeout(WRITE_TIMEOUT_MS),
-      });
-    } catch (error) {
-      throw new ServiceError({
-        cause: error,
-        message: "O sistema de origem não respondeu.",
-      });
-    }
+    return paced(async () => {
+      count("action");
+      let response;
 
-    rememberCookies(response);
-    return { status: response.status, text: await response.text() };
+      try {
+        response = await fetch(new URL(path, url), {
+          method,
+          redirect: "manual",
+          headers: {
+            ...profile.headers,
+            ...headers,
+            ...(cookies.size > 0 ? { cookie: cookieHeader() } : {}),
+          },
+          body,
+          signal: AbortSignal.timeout(WRITE_TIMEOUT_MS),
+        });
+      } catch (error) {
+        throw new ServiceError({
+          cause: error,
+          message: "O sistema de origem não respondeu.",
+        });
+      }
+
+      rememberCookies(response);
+      return { status: response.status, text: await response.text() };
+    });
   }
 
   // A read made for a write: with the session gone, it signs in and asks again
@@ -2816,6 +2850,41 @@ function halt(value) {
   halted = value === true;
 }
 
+// The daily limits, from the worker: take(kind) counts a request and says whether it may go
+function limit(take) {
+  withinLimit = take;
+}
+
+async function assertWithinLimit(kind) {
+  if (withinLimit && !(await withinLimit(kind))) {
+    throw new SourceLimitError(LIMIT_REFUSALS[kind]);
+  }
+}
+
+// Sends one request in its turn: after the one on its way, and SOURCE_PAUSE_MS after the last one
+// ended, so the requests of every job of the worker go one at a time. send fetches and reads the whole
+// answer; the signal gives up the wait.
+function paced(send, signal) {
+  const turn = line.then(async () => {
+    const wait = lastEndedAt + readPause() - Date.now();
+
+    if (wait > 0) {
+      await sleep(wait, undefined, { signal });
+    }
+
+    assertRunning();
+
+    try {
+      return await send();
+    } finally {
+      lastEndedAt = Date.now();
+    }
+  });
+
+  line = turn.catch(() => {});
+  return turn;
+}
+
 function assertRunning() {
   if (halted) {
     throw new SourceError({
@@ -2848,6 +2917,7 @@ const source = {
   connect,
   configuredCities,
   halt,
+  limit,
   takeUsage,
 };
 

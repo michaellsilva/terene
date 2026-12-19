@@ -129,14 +129,14 @@ async function readChats(
     );
     let failuresInARow = 0;
 
-    for (const [index, target] of targets.entries()) {
+    for (const target of targets) {
       signal?.throwIfAborted();
 
-      if (index > 0) {
+      // On top of the pause between two requests (infra/source.js), after a refusal, longer with each
+      // refusal in a row
+      if (failuresInARow > 0) {
         await sleep(
-          failuresInARow > 0
-            ? Math.min(connection.pauseMs * 4 * failuresInARow, MAX_BACKOFF_MS)
-            : connection.pauseMs,
+          Math.min(connection.pauseMs * 4 * failuresInARow, MAX_BACKOFF_MS),
           undefined,
           { signal },
         );

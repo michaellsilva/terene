@@ -1,4 +1,3 @@
-import { setTimeout as sleep } from "node:timers/promises";
 import database from "#infra/database.js";
 import {
   InternalServerError,
@@ -392,15 +391,8 @@ async function drain({ signal, documents = null, vision = null } = {}) {
   let failuresInARow = 0;
 
   try {
+    // The pause between two requests is the connector's (infra/source.js), whatever contract they are of
     while (!signal?.aborted) {
-      if (outcome.done + outcome.failed > 0 && connection) {
-        try {
-          await sleep(connection.pauseMs, undefined, { signal });
-        } catch {
-          break;
-        }
-      }
-
       const claimed = (await database.query(CLAIM)).rows[0];
 
       if (!claimed) {

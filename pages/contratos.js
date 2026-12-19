@@ -33,20 +33,22 @@ const POLL_INTERVAL_MS = 2_000;
 const REFRESH_INTERVAL_MS = 15_000;
 // A sweep still queued after this long means the worker is probably off
 const QUEUE_HINT_MS = 10_000;
-// The refresh of one contract takes a few seconds; past this long it is given up on the screen
+// The refresh of one contract takes half a minute or more: the worker sends one request at a time, with
+// a pause between two (infra/source.js), and its requests take turns with the ones of a reading or a
+// sweep on its way. Past this long it is given up on the screen.
 const CONTRACT_REFRESH_POLL_MS = 1_000;
-const CONTRACT_REFRESH_LIMIT_MS = 60_000;
+const CONTRACT_REFRESH_LIMIT_MS = 5 * 60_000;
 // An action reads the contract before and after its write, and sending to be signed may take a minute;
 // past this long the screen stops following it
-const CONTRACT_ACTION_LIMIT_MS = 5 * 60_000;
+const CONTRACT_ACTION_LIMIT_MS = 10 * 60_000;
 // Between a contract's menu and the row's buttons, and between it and the window's edge; a menu taller
 // than the room left scrolls, never shorter than MENU_MIN_HEIGHT_PX
 const MENU_GAP_PX = 6;
 const MENU_EDGE_PX = 8;
 const MENU_MIN_HEIGHT_PX = 160;
-// The review bot reads the registration and its attachments, one contract at a time; past this long the
-// open menu stops waiting for its opinion
-const BOT_CHECK_LIMIT_MS = 3 * 60_000;
+// The review bot reads the registration and its attachments, one contract at a time, a request at a
+// time; past this long the open menu stops waiting for its opinion
+const BOT_CHECK_LIMIT_MS = 10 * 60_000;
 // The reasons of the bot's opinion the menu shows; the others are counted
 const BOT_REASONS_SHOWN = 2;
 // After "Aprovar com pendência" with "Depois, mandar para assinatura", the worker queues the request to

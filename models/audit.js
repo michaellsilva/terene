@@ -5,6 +5,7 @@ import {
   NotFoundError,
   ServiceError,
   SourceError,
+  SourceLimitError,
   ValidationError,
 } from "#infra/errors.js";
 import queue from "#infra/queue.js";
@@ -17,6 +18,7 @@ import pendencyKind from "#models/pendency-kind.js";
 import pendencySubject from "#models/pendency-subject.js";
 import pendency from "#models/pendency.js";
 import readingPosition from "#models/reading-position.js";
+import sourceLimit from "#models/source-limit.js";
 
 // The audit reads the registration of the client of each contract in the external system and says what
 // is missing in it: a required field in blank, the second address, the reference contacts, a document
@@ -61,6 +63,29 @@ const CANDIDATES = `
   LEFT JOIN contract_pendencies ON contract_pendencies.contract_id = contracts.id
   WHERE contracts.last_reading_id = $1 AND contracts.status = ANY($2::text[]);
 `;
+
+// The run's cities with the contracts each one left for the next run ($3, { code: count }) moved from
+// its targets to its waiting ones
+const LEFT_BY_CITY = `COALESCE(
+  (
+    SELECT jsonb_agg(
+      CASE WHEN $3::jsonb ? (city->>'code') THEN
+        jsonb_set(
+          jsonb_set(
+            city,
+            '{target_count}',
+            to_jsonb((city->>'target_count')::integer - ($3::jsonb->>(city->>'code'))::integer)
+          ),
+          '{waiting_count}',
+          to_jsonb((city->>'waiting_count')::integer + ($3::jsonb->>(city->>'code'))::integer)
+        )
+      ELSE city END
+      ORDER BY position
+    )
+    FROM jsonb_array_elements(cities) WITH ORDINALITY AS element(city, position)
+  ),
+  cities
+)`;
 
 // $1 is the run
 const SAVE_AUDIT = `
@@ -310,13 +335,28 @@ async function run(runId, { signal, documents = null, vision = null } = {}) {
       }
     }
 
+    // The contracts a run left at its share of the day's limit go to the next run, like the ones past
+    // its limit of contracts
     await database.query({
-      text: "UPDATE audit_runs SET status = 'done', finished_at = now() WHERE id = $1;",
-      values: [runId],
+      text: `
+        UPDATE audit_runs
+        SET status = 'done', finished_at = now(), target_count = target_count - $2,
+          waiting_count = waiting_count + $2, cities = ${LEFT_BY_CITY}
+        WHERE id = $1;
+      `,
+      values: [
+        runId,
+        outcome.left.length,
+        JSON.stringify(countByCity(outcome.left)),
+      ],
     });
 
     console.log(
-      `[worker] audit run ${runId}: done, ${outcome.audited} registrations read, ${outcome.failed} refused`,
+      `[worker] audit run ${runId}: done, ${outcome.audited} registrations read, ${outcome.failed} refused${
+        outcome.left.length > 0
+          ? `, ${outcome.left.length} left for the next run (daily limit)`
+          : ""
+      }`,
     );
   } catch (error) {
     if (signal?.aborted) {
@@ -326,6 +366,17 @@ async function run(runId, { signal, documents = null, vision = null } = {}) {
 
     await recordFailure(runId, error);
   }
+}
+
+// The contracts a run left, city by city, for LEFT_BY_CITY
+function countByCity(targets) {
+  const counts = {};
+
+  for (const target of targets) {
+    counts[target.city_code] = (counts[target.city_code] ?? 0) + 1;
+  }
+
+  return counts;
 }
 
 // Which contracts this run reads. An approved contract with nothing to fix stays as it is; one with
@@ -390,7 +441,9 @@ function planRun(candidates, rules, limit) {
   };
 }
 
-// Reads the registrations one at a time and saves each contract as soon as its answer arrives
+// Reads the registrations one at a time and saves each contract as soon as its answer arrives. A run
+// takes only its share of the day's limit of registration requests (models/source-limit.js): the
+// contracts left wait for the next run.
 async function auditTargets({
   runId,
   connection,
@@ -400,20 +453,25 @@ async function auditTargets({
   reader,
   looker = null,
 }) {
-  const outcome = { audited: 0, failed: 0 };
+  const outcome = { audited: 0, failed: 0, left: [] };
   let failuresInARow = 0;
 
   for (const [index, target] of targets.entries()) {
     signal?.throwIfAborted();
 
-    if (index > 0) {
+    // On top of the pause between two requests (infra/source.js), after a refusal, longer with each
+    // refusal in a row
+    if (failuresInARow > 0) {
       await sleep(
-        failuresInARow > 0
-          ? Math.min(connection.pauseMs * 4 * failuresInARow, MAX_BACKOFF_MS)
-          : connection.pauseMs,
+        Math.min(connection.pauseMs * 4 * failuresInARow, MAX_BACKOFF_MS),
         undefined,
         { signal },
       );
+    }
+
+    if (!(await sourceLimit.allowsRound("registration"))) {
+      outcome.left = targets.slice(index);
+      break;
     }
 
     let registration;
@@ -426,6 +484,12 @@ async function auditTargets({
         signal,
       });
     } catch (error) {
+      // The limit came in the middle of this contract: it is read again in the next run
+      if (error instanceof SourceLimitError) {
+        outcome.left = targets.slice(index);
+        break;
+      }
+
       if (!(error instanceof SourceError || error instanceof ServiceError)) {
         throw error;
       }

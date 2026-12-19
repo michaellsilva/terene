@@ -303,6 +303,11 @@ async function start() {
       passes: 0,
       signIns: 0,
       requests: [],
+      // Every request, from when it arrived to when its answer ended ({ start, end }, in ms), and the most
+      // open at once
+      timeline: [],
+      inFlight: 0,
+      maxInFlight: 0,
       listBodies: [],
       // Codes searched in the contract list and in the list of signature requests
       searches: [],
@@ -379,6 +384,15 @@ async function start() {
   }
 
   const server = createServer(async (request, response) => {
+    const span = { start: performance.now(), end: null };
+    state.timeline.push(span);
+    state.inFlight++;
+    state.maxInFlight = Math.max(state.maxInFlight, state.inFlight);
+    response.once("close", () => {
+      span.end = performance.now();
+      state.inFlight--;
+    });
+
     let body = "";
     for await (const chunk of request) {
       body += chunk;
