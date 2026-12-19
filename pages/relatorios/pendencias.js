@@ -299,11 +299,14 @@ function PrintedSheets({ pendencies, showReviewer, only }) {
 
   return (
     <BrokerSheets
+      city={pendencies.city ?? "Todas as cidades"}
       report={[
         "Pendências por corretor",
-        placeOf(pendencies),
+        pendencies.development,
         `posição de ${formatMoment(pendencies.reading.finished_at)}`,
-      ].join(" · ")}
+      ]
+        .filter(Boolean)
+        .join(" · ")}
       brokers={pendencies.brokers}
       only={only}
       showReviewer={showReviewer}

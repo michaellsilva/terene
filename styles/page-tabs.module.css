@@ -104,7 +104,8 @@
 }
 
 /* The title on the screen and the one on paper */
-.printOnly {
+.printOnly,
+.printPlace {
   display: none;
 }
 
@@ -116,5 +117,20 @@
 
   .printOnly {
     display: inline;
+  }
+
+  /* The city in a band over the title, in the green of "Aprovado" (models/contract-status.js), as on
+     the images of the reports */
+  .printPlace {
+    display: inline-block;
+    margin: 0 0 8px;
+    padding: 4px 14px;
+    border-radius: 8px;
+    background: #0b4a38;
+    color: #ffffff;
+    font-size: 24px;
+    font-weight: 800;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
   }
 }

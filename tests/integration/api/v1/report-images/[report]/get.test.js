@@ -1,3 +1,4 @@
+import database from "#infra/database.js";
 import orchestrator from "#tests/orchestrator.js";
 import seed from "#tests/seed.js";
 
@@ -121,6 +122,32 @@ describe("GET /api/v1/report-images/[report]", () => {
 
         expect(sizeOf(second)).toEqual({ width: 1080, height: 1350 });
         expect(second.equals(first)).toBe(false);
+      });
+
+      test("Puts the approved ones without signatures in the summary once the signatures are checked", async () => {
+        const allDays = "summary?city=Cidade+Alfa";
+        const oneDay = "summary?day=2026-12-01&city=Cidade+Alfa";
+        const pngOf = async (path) =>
+          Buffer.from(await (await getImage(path)).arrayBuffer());
+
+        const allDaysBefore = await pngOf(allDays);
+        const oneDayBefore = await pngOf(oneDay);
+
+        await database.query(`
+          INSERT INTO signature_sweeps (status, created_at, started_at, finished_at, reading_finished_at)
+          VALUES (
+            'done', '2026-12-05T18:10:00Z', '2026-12-05T18:10:00Z', '2026-12-05T18:40:00Z',
+            '2026-12-05T18:00:00Z'
+          );
+        `);
+
+        const allDaysAfter = await pngOf(allDays);
+        const oneDayAfter = await pngOf(oneDay);
+
+        expect(sizeOf(allDaysAfter)).toEqual({ width: 1080, height: 1350 });
+        expect(allDaysAfter.equals(allDaysBefore)).toBe(false);
+        // The signatures are not of one sending day: that image stays as it was
+        expect(oneDayAfter.equals(oneDayBefore)).toBe(true);
       });
 
       test("Names the file after all the cities when none is chosen", async () => {

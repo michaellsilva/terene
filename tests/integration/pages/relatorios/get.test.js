@@ -215,6 +215,10 @@ describe("GET /relatorios", () => {
           /<a (?=[^>]*aria-current="page")[^>]*href="\/relatorios">Resumo</,
         );
         expect(text).toContain("Relatórios Relatório da conferência ");
+        // On paper the city comes first, in a band over the title
+        expect(text).toContain(
+          "Sair Todas as cidades Relatórios Relatório da conferência ",
+        );
         expect(text).toContain(
           " Resumo Pendências por corretor Aprovados sem assinatura ",
         );
