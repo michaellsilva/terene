@@ -100,3 +100,24 @@
   color: var(--critical);
   font-size: 13px;
 }
+
+/* The cards: "186 de 300" with the limit smaller, and on a phone values that fit half the width */
+.limitOf {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+@media (max-width: 640px) {
+  /* The worker first, the whole width: its state is the page's main news, and the longest word */
+  .cards > li:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .cards .value {
+    font-size: 22px;
+  }
+
+  .limitOf {
+    font-size: 15px;
+  }
+}

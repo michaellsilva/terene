@@ -293,9 +293,8 @@ describe("GET /relatorios/assinaturas", () => {
           "Assinados 2 1 só falta a empresa · 1 finalizado",
         );
         expect(text).not.toContain("QD 1 LT 3");
-        expect(text).toContain(
-          "Entram os contratos em Aprovado e em Aprovado com pendência. Falta assinatura quando o contrato não foi enviado para assinatura ou quando o corretor ou o comprador não assinou.",
-        );
+        // What enters and how the signatures count is in the README, not on the screen
+        expect(text).not.toContain("Entram os contratos");
         expect(text).toContain(
           "Mais 2 aprovados sem verificação: ainda não lidos, ou o sistema de origem recusou a consulta.",
         );

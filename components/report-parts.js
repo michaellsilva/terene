@@ -1,4 +1,5 @@
-import { inkOn } from "#components/colors.js";
+import Link from "next/link";
+import { fillUnderWhite, inkOn } from "#components/colors.js";
 import {
   formatInteger,
   formatMoment,
@@ -7,6 +8,9 @@ import {
 import PageTabs from "#components/page-tabs.js";
 import layout from "../styles/layout.module.css";
 import styles from "../styles/report.module.css";
+
+// The fill of a chosen card without a color of its own, like "Todos"
+const INK = "#191919";
 
 // What the report pages share: the tabs, the cards, the stacked bars and the buttons that export the page
 // as a PDF or an image.
@@ -101,34 +105,60 @@ export function ExportButtons({ imageHref }) {
   );
 }
 
-// cards: { key, label, value, note, color?, strong? }; a strong card is filled with its color
-export function Cards({ cards }) {
-  return (
+// cards: { key, label, value, note, color?, strong?, href?, current? }. A strong card is filled with its
+// color, darker where white does not read on it. Cards with href filter the page, label naming the
+// filter: each one is a link, so a filtered page can be shared, and the one chosen is the filled one.
+export function Cards({ cards, label = null }) {
+  const filters = cards.some((card) => card.href);
+  const list = (
     <ul className={styles.cards}>
-      {cards.map((card) => (
-        <li
-          key={card.key}
-          className={card.strong ? styles.strongCard : styles.card}
-          style={card.strong ? { backgroundColor: card.color } : undefined}
-        >
-          <span className={styles.cardLabel}>
-            {card.color && !card.strong && (
-              <span
-                className={styles.dot}
-                style={{ backgroundColor: card.color }}
-                aria-hidden="true"
-              />
-            )}
-            {card.label}
-          </span>
-          <span className={styles.cardValue}>
-            {card.display ?? formatInteger(card.value)}
-          </span>
-          {card.note && <span className={styles.cardNote}>{card.note}</span>}
-        </li>
-      ))}
+      {cards.map((card) => {
+        const strong = filters ? card.current : card.strong;
+        const className = strong ? styles.strongCard : styles.card;
+        const style = strong
+          ? { backgroundColor: fillUnderWhite(card.color ?? INK) }
+          : undefined;
+        const content = (
+          <>
+            <span className={styles.cardLabel}>
+              {card.color && !strong && (
+                <span
+                  className={styles.dot}
+                  style={{ backgroundColor: card.color }}
+                  aria-hidden="true"
+                />
+              )}
+              {card.label}
+            </span>
+            <span className={styles.cardValue}>
+              {card.display ?? formatInteger(card.value)}
+            </span>
+            {card.note && <span className={styles.cardNote}>{card.note}</span>}
+          </>
+        );
+
+        return filters ? (
+          <li key={card.key}>
+            <Link
+              href={card.href}
+              scroll={false}
+              className={`${className} ${styles.cardLink}`}
+              style={style}
+              aria-current={card.current ? "page" : undefined}
+            >
+              {content}
+            </Link>
+          </li>
+        ) : (
+          <li key={card.key} className={className} style={style}>
+            {content}
+          </li>
+        );
+      })}
     </ul>
   );
+
+  return filters ? <nav aria-label={label}>{list}</nav> : list;
 }
 
 // One bar split by its segments ({ key, label, color, count }), as wide as its share of max. The numbers

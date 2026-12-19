@@ -232,17 +232,25 @@ describe("GET /bot/parecer", () => {
           /<a (?=[^>]*aria-current="page")[^>]*href="\/bot\/parecer">Parecer</,
         );
         expect(text).toContain(
-          "Bot de conferência Posição de 04/12 às 15h00 · 0 na fila · 0 conferidos hoje",
+          "Bot de conferência Posição de 04/12 às 15h00 · rodada da madrugada desligada",
         );
         expect(text).toContain(
-          "Todas as cidades · 1 de 6 em andamento pode ser aprovado Parecer",
+          "Todas as cidades · 1 de 6 em andamento pode ser aprovado Pode aprovar 1",
         );
         // The search next to the city and the development, and the contracts by development
         expect(html).toContain('aria-label="Buscar na lista"');
         expect(text).toContain(
           "Pode aprovar 1 contrato Código Identificador Corretor Atendente Status Parecer Residencial Alfa 1 contrato",
         );
-        // The cards
+        // The cards, each a link that filters the list, the one chosen filled with a darker shade where
+        // white would not read on the opinion's color
+        expect(html).toContain('<nav aria-label="Parecer">');
+        expect(html).toMatch(
+          /<a (?=[^>]*aria-current="page")(?=[^>]*background-color:#0b4a38)[^>]*href="\/bot\/parecer"[^>]*>/,
+        );
+        expect(html).toContain('href="/bot/parecer?parecer=signature"');
+        expect(html).toContain('href="/bot/parecer?parecer=all"');
+        expect(text).toContain("Todos 6 em andamento");
         expect(text).toContain("Pode aprovar 1 16,7% dos 6 em andamento");
         expect(text).toContain(
           "Só falta assinatura 1 16,7% dos 6 em andamento",

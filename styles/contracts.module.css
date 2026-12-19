@@ -776,6 +776,43 @@
   }
 }
 
+/* A tablet: the cards in two columns, each one on its own, and the tabs in one line that scrolls
+   sideways instead of breaking in two */
+@media (min-width: 700px) and (max-width: 1140px) {
+  .table tbody {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .table .group {
+    grid-column: 1 / -1;
+  }
+
+  .contract,
+  .group + .contract,
+  .contract:last-child,
+  .group + .contract:last-child {
+    border: 1px solid var(--hairline);
+    border-radius: 12px;
+  }
+}
+
+@media (max-width: 1140px) {
+  .tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin: 0 -24px 16px;
+    padding: 0 24px;
+    scrollbar-width: none;
+  }
+
+  /* Inside the strip, so it does not scroll up and down by the line under the tab */
+  .tab {
+    margin-bottom: 0;
+  }
+}
+
 /* A phone: the filters under the title and the tabs in a strip that scrolls sideways */
 @media (max-width: 860px) {
   .header {

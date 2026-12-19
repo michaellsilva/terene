@@ -2,7 +2,6 @@ import Head from "next/head";
 import { useRouter } from "next/router";
 import { useEffect, useState } from "react";
 import BotHeader from "#components/bot-tabs.js";
-import ChipRow from "#components/chip-row.js";
 import ContractGroups from "#components/contract-groups.js";
 import { Bar, Card } from "#components/dashboard-card.js";
 import ForbiddenPage from "#components/forbidden-page.js";
@@ -28,7 +27,6 @@ import contractSearch from "#models/contract-search.js";
 import board from "../../styles/bot-dashboard.module.css";
 import lists from "../../styles/list.module.css";
 import layout from "../../styles/layout.module.css";
-import styles from "../../styles/report.module.css";
 
 const POLL_INTERVAL_MS = 2_000;
 // The run saves each contract as it goes, so the page fills in
@@ -274,8 +272,7 @@ function AuditContent({ user, list, overview = null, databaseError }) {
 
         {list?.latestReading && !seesNoCity && (
           <>
-            <Filters list={list} />
-            <Cards cards={cardsOf(list)} />
+            <Cards label="Resultado" cards={cardsOf(list)} />
             {list.finding_counts.length > 0 && (
               <div className={board.halves}>
                 <Findings list={list} />
@@ -315,49 +312,39 @@ function RunProgress({ run, queueHint }) {
   );
 }
 
-// The verdicts: each choice is a link, so a filtered page can be shared
-function Filters({ list }) {
-  return (
-    <div className={styles.filters}>
-      <ChipRow
-        label="Resultado"
-        picker="phone"
-        items={[
-          ...auditRules.verdicts.map((verdict) => ({
-            key: verdict.id,
-            label: verdict.label,
-            color: verdict.color,
-          })),
-          { key: auditRules.allVerdicts, label: "Todos" },
-        ].map((verdict) => ({
-          ...verdict,
-          count: list.verdict_counts[verdict.key],
-          href: hrefFor({
-            city: list.city,
-            development: list.development,
-            verdict: verdict.key,
-          }),
-          current: list.verdict === verdict.key,
-        }))}
-      />
-    </div>
-  );
-}
-
+// The verdicts, each card a link that filters the list, so a filtered page can be shared; the one chosen
+// is the filled one
 function cardsOf(list) {
   const counts = list.verdict_counts;
   const audited = counts.findings + counts.clear + counts.unknown;
+  const all = counts[auditRules.allVerdicts];
+  const scope = auditRules.scopes.find(({ id }) => id === list.scope);
 
-  return auditRules.verdicts.map((verdict, index) => ({
-    key: verdict.id,
-    label: verdict.label,
-    value: counts[verdict.id],
-    note:
-      verdict.id === "unaudited"
-        ? `de ${countOf(counts[auditRules.allVerdicts], "contrato", "contratos")}`
-        : `${formatShare(counts[verdict.id], audited)} dos ${formatInteger(audited)} auditados`,
-    color: verdict.color,
-    strong: index === 0,
+  return [
+    ...auditRules.verdicts.map((verdict) => ({
+      key: verdict.id,
+      label: verdict.label,
+      value: counts[verdict.id],
+      note:
+        verdict.id === "unaudited"
+          ? `de ${countOf(all, "contrato", "contratos")}`
+          : `${formatShare(counts[verdict.id], audited)} dos ${formatInteger(audited)} auditados`,
+      color: verdict.color,
+    })),
+    {
+      key: auditRules.allVerdicts,
+      label: "Todos",
+      value: all,
+      note: scope.label.toLowerCase(),
+    },
+  ].map((card) => ({
+    ...card,
+    href: hrefFor({
+      city: list.city,
+      development: list.development,
+      verdict: card.key,
+    }),
+    current: list.verdict === card.key,
   }));
 }
 

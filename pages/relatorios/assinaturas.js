@@ -177,7 +177,6 @@ function SignaturesContent({ user, signatures, databaseError }) {
 
             <p className={styles.footnote}>
               {[
-                "Entram os contratos em Aprovado e em Aprovado com pendência. Falta assinatura quando o contrato não foi enviado para assinatura ou quando o corretor ou o comprador não assinou. A assinatura segue a ordem corretor, compradores e empresa: quando um comprador já assinou, o corretor conta como assinado, e quando alguém da empresa já assinou, o comprador também.",
                 signatures.unchecked > 0 &&
                   `Mais ${countOf(signatures.unchecked, "aprovado", "aprovados")} sem verificação: ainda não lidos, ou o sistema de origem recusou a consulta.`,
                 source(signatures),
@@ -273,7 +272,7 @@ function Brokers({ signatures, showReviewer, onPrint }) {
   );
 }
 
-// A broker's contracts, by what they lack
+// A broker's contracts, by what they lack; on a phone each one is a card, like in Contratos
 function BrokerContracts({ broker, columns }) {
   return (
     <div className={styles.tableScroll}>
@@ -291,14 +290,28 @@ function BrokerContracts({ broker, columns }) {
         <tbody>
           {broker.contracts.map((row) => (
             <tr key={row.source_code}>
-              <td>{row.source_code}</td>
-              {columns.development && <td>{row.development}</td>}
-              <td className={styles.age}>{row.identifier}</td>
-              {columns.reviewer && <td>{formatName(row.reviewer) ?? "–"}</td>}
-              {columns.status && (
-                <td>{contractStatus.find(row.status).label}</td>
+              <td className={styles.rowCode}>{row.source_code}</td>
+              {columns.development && (
+                <td className={styles.rowDevelopment}>{row.development}</td>
               )}
-              <td>{signatureStatus.find(row.state).label}</td>
+              <td className={`${styles.age} ${styles.rowUnit}`}>
+                {row.identifier}
+              </td>
+              {columns.reviewer && (
+                <td
+                  className={`${styles.rowReviewer} ${row.reviewer ? "" : styles.rowNobody}`}
+                >
+                  {formatName(row.reviewer) ?? "–"}
+                </td>
+              )}
+              {columns.status && (
+                <td className={styles.rowStatus}>
+                  {contractStatus.find(row.status).label}
+                </td>
+              )}
+              <td className={styles.rowLast}>
+                {signatureStatus.find(row.state).label}
+              </td>
             </tr>
           ))}
         </tbody>
