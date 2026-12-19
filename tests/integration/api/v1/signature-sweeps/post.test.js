@@ -94,6 +94,7 @@ describe("POST /api/v1/signature-sweeps", () => {
           target_count: null,
           checked_count: 0,
           failed_count: 0,
+          waiting_count: 0,
           unknown_signers: 0,
           cities: null,
           error: null,

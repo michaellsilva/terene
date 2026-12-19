@@ -126,6 +126,7 @@ const SWEEP_COUNTERS = [
   "target_count",
   "checked_count",
   "failed_count",
+  "waiting_count",
   "unknown_signers",
 ];
 

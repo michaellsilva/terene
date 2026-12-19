@@ -10,6 +10,7 @@ import { ServiceError } from "#infra/errors.js";
 import authorization from "#models/authorization.js";
 import reading from "#models/reading.js";
 import signature from "#models/signature.js";
+import sourceLimit from "#models/source-limit.js";
 import status from "#models/status.js";
 import workerPause from "#models/worker-pause.js";
 import layout from "../styles/layout.module.css";
@@ -28,8 +29,9 @@ const WORKER_STATES = {
   never: { label: "Nunca ligado", color: "#9ba6a2" },
 };
 
-// Whether the worker is up, when the nightly reading runs, and how the latest readings and signature
-// sweeps went, with the database next to them. The numbers of the readings and sweeps go through
+// Whether the worker is up, when the nightly reading runs, how much of the day's limits of requests to
+// the source system went, and how the latest readings and signature sweeps went, with the database next
+// to them. The numbers of the readings and sweeps go through
 // filterOutput, like in their routes: an account that sees some cities gets the counters of those.
 export const getServerSideProps = controller.guardPage(
   "read:reading",
@@ -39,13 +41,15 @@ export const getServerSideProps = controller.guardPage(
 
 async function loadProps(_context, user) {
   try {
-    const [database, worker, readings, sweeps, pause] = await Promise.all([
-      status.getStatus(),
-      status.getWorker(),
-      reading.findRecent(),
-      signature.findRecent(),
-      workerPause.current(),
-    ]);
+    const [database, worker, readings, sweeps, pause, limits] =
+      await Promise.all([
+        status.getStatus(),
+        status.getWorker(),
+        reading.findRecent(),
+        signature.findRecent(),
+        workerPause.current(),
+        sourceLimit.today(),
+      ]);
 
     return {
       props: {
@@ -55,6 +59,7 @@ async function loadProps(_context, user) {
             .dependencies.database,
           worker,
           pause,
+          limits,
           readings: readings
             .slice(0, RECENT_LIMIT)
             .map((found) =>
@@ -139,6 +144,9 @@ function StatusContent({ user, system, databaseError }) {
               />
               <NightlyCard nightly={system.worker.nightly} />
               <LaunchRoundCard launchRound={system.worker.launch_round} />
+              {system.limits.map((limit) => (
+                <LimitCard key={limit.kind} {...limit} />
+              ))}
               <DatabaseCard database={system.database} />
             </ul>
 
@@ -406,6 +414,34 @@ function LaunchRoundCard({ launchRound }) {
   );
 }
 
+// How much of a day's limit of one costly kind of request went today. The rounds stop at their share,
+// and the rest is for one contract at a time.
+const LIMITS = {
+  signature_detail: {
+    label: "Assinaturas hoje",
+    rounds: "nas verificações",
+    rest: "no menu e no bot",
+  },
+  registration: {
+    label: "Cadastros hoje",
+    rounds: "na auditoria",
+    rest: "no bot",
+  },
+};
+
+function LimitCard({ kind, used, limit, rounds }) {
+  const texts = LIMITS[kind];
+
+  return (
+    <Card
+      label={texts.label}
+      color={used >= limit ? "#dc3c3d" : null}
+      value={`${formatInteger(used)} de ${formatInteger(limit)}`}
+      note={`consultas ao sistema de origem · até ${formatInteger(rounds)} ${texts.rounds}, o resto ${texts.rest}`}
+    />
+  );
+}
+
 function DatabaseCard({ database }) {
   return (
     <Card
@@ -506,11 +542,7 @@ function Sweeps({ sweeps, names, now }) {
                       ? "–"
                       : formatInteger(row.listed_count - row.target_count)}
                   </td>
-                  <td>
-                    {row.target_count === null
-                      ? "–"
-                      : `${formatInteger(row.checked_count)} de ${formatInteger(row.target_count)}`}
-                  </td>
+                  <td>{describeRead(row)}</td>
                   <td>
                     {row.target_count === null
                       ? "–"
@@ -634,6 +666,19 @@ function describeSweep(row) {
   }
 
   return { label: "Concluída", tone: "done" };
+}
+
+// "240 de 410 (170 para amanhã)": the requests left at the sweeps' share of the day's limit apart
+function describeRead(row) {
+  if (row.target_count === null) {
+    return "–";
+  }
+
+  const read = `${formatInteger(row.checked_count)} de ${formatInteger(row.target_count)}`;
+
+  return row.waiting_count > 0
+    ? `${read} (${formatInteger(row.waiting_count)} para amanhã)`
+    : read;
 }
 
 // "224 de 224", with the failed ones apart

@@ -191,6 +191,7 @@ describe("Worker process", () => {
         target_count: 9,
         checked_count: 8,
         failed_count: 1,
+        waiting_count: 0,
         unknown_signers: 0,
         // The same counters city by city, for the accounts that see some cities
         cities: [
@@ -201,6 +202,7 @@ describe("Worker process", () => {
             target_count: 9,
             checked_count: 8,
             failed_count: 1,
+            waiting_count: 0,
             unknown_signers: 0,
           },
         ],
@@ -308,7 +310,7 @@ describe("Worker process", () => {
       }
     });
 
-    test("Reads two requests at a time", async () => {
+    test("Reads one request at a time", async () => {
       await read([1, 2, 3, 4, 5, 6].map((id) => sourceContract(id)));
       openRequests(
         [1, 2, 3, 4, 5, 6].map((id) => [
@@ -322,7 +324,7 @@ describe("Worker process", () => {
       const result = await sweep();
 
       expect(result.checked_count).toBe(6);
-      expect(source.state.maxDetailsInFlight).toBe(2);
+      expect(source.state.maxDetailsInFlight).toBe(1);
     });
 
     test("Reads again only the requests that may still lack the broker or the buyer", async () => {

@@ -237,6 +237,14 @@ describe("GET /status", () => {
           VALUES (
             'running', 2110, 2110, 300, 120, 3, now() - interval '5 minutes', now() - interval '5 minutes'
           );
+          INSERT INTO signature_sweeps (
+            status, contract_count, listed_count, target_count, checked_count, failed_count,
+            waiting_count, created_at, started_at, finished_at
+          )
+          VALUES (
+            'done', 2120, 2120, 410, 240, 0, 170,
+            '2026-12-06T06:01:00Z', '2026-12-06T06:01:00Z', '2026-12-06T06:41:00Z'
+          );
         `);
       });
 
@@ -328,6 +336,43 @@ describe("GET /status", () => {
         expect(text).toContain(
           "04/12 às 03h01 Falhou A verificação das assinaturas parou no meio porque o worker foi desligado ou parado. 3 min 2.090 1.690 50 de 400 0",
         );
+        // The requests left at the sweeps' share of the day's limit
+        expect(text).toContain(
+          "06/12 às 03h01 Concluída 40 min 2.120 1.710 240 de 410 (170 para amanhã) 0",
+        );
+      });
+    });
+
+    describe("With the day's limits of requests to the source system", () => {
+      beforeEach(async () => {
+        await database.query("TRUNCATE source_usage;");
+      });
+
+      test("Says how much of each limit went today", async () => {
+        await database.query(`
+          INSERT INTO source_usage (day, kind, count, daily_limit)
+          VALUES
+            ((now() AT TIME ZONE 'America/Sao_Paulo')::date, 'signature_detail', 240, 300),
+            ((now() AT TIME ZONE 'America/Sao_Paulo')::date - 1, 'signature_detail', 300, 300),
+            ((now() AT TIME ZONE 'America/Sao_Paulo')::date - 1, 'registration', 400, 400);
+        `);
+
+        const text = textOf(await getPage());
+
+        expect(text).toContain(
+          "Assinaturas hoje 240 de 300 consultas ao sistema de origem · até 240 nas verificações, o resto no menu e no bot",
+        );
+        // Nothing of it went today yet
+        expect(text).toContain(
+          "Cadastros hoje 0 de 400 consultas ao sistema de origem · até 320 na auditoria, o resto no bot",
+        );
+      });
+
+      test("Says nothing of a limit the worker never counted", async () => {
+        const text = textOf(await getPage());
+
+        expect(text).not.toContain("Assinaturas hoje");
+        expect(text).not.toContain("Cadastros hoje");
       });
     });
   });

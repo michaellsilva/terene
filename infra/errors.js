@@ -48,6 +48,15 @@ export class SourceError extends BaseError {
   }
 }
 
+// The day's limit of one kind of request to the source system is over (models/source-limit.js), so the
+// request was not sent. A SourceError, so whatever takes a refusal keeps what it had.
+export class SourceLimitError extends SourceError {
+  constructor({ cause, message, action } = {}) {
+    super({ cause, message, action });
+    this.name = "SourceLimitError";
+  }
+}
+
 export class ValidationError extends BaseError {
   constructor({ cause, message, action } = {}) {
     super(message || "Os dados enviados não são válidos.", { cause });

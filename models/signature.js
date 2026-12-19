@@ -5,6 +5,7 @@ import {
   NotFoundError,
   ServiceError,
   SourceError,
+  SourceLimitError,
   ValidationError,
 } from "#infra/errors.js";
 import queue from "#infra/queue.js";
@@ -12,6 +13,7 @@ import source from "#infra/source.js";
 import cityCounters from "#models/city-counters.js";
 import contractStatus from "#models/contract-status.js";
 import reviewRules from "#models/review-rules.js";
+import sourceLimit from "#models/source-limit.js";
 
 // The team approves a contract only after the broker and the buyer signed it, so the sweep looks at the
 // approved ones, and at the ones with a pendência, which may go out for signing before it is solved
@@ -27,9 +29,7 @@ const CHECKED_STATUSES = contractStatus.list
 const NIGHTLY_STATUSES = [
   ...new Set([...CHECKED_STATUSES, ...reviewRules.statuses]),
 ];
-// The external system answered with errors at three details at a time
-const LANES = 2;
-// After a refusal the pause between two details in the same lane grows with each refusal in a row
+// After a refusal the wait before the next detail grows with each refusal in a row
 const MAX_BACKOFF_MS = 30_000;
 const MAX_FAILURES_IN_A_ROW = 8;
 const RECENT_LIMIT = 20;
@@ -46,7 +46,8 @@ const DETAIL_STATES = new Set([
 
 const PUBLIC_COLUMNS = `
   id, status, only_cities, reading_id, reading_finished_at, contract_count, listed_count, target_count,
-  checked_count, failed_count, unknown_signers, cities, error, created_at, started_at, finished_at
+  checked_count, failed_count, waiting_count, unknown_signers, cities, error, created_at, started_at,
+  finished_at
 `;
 
 const LATEST_READING =
@@ -87,6 +88,18 @@ const SAVE_STATE = `
     checked_at = EXCLUDED.checked_at,
     sweep_id = EXCLUDED.sweep_id
 `;
+
+// The sweep's cities with the requests each one left for another day ($3, { code: count })
+const WAITING_BY_CITY = `COALESCE(
+  (
+    SELECT jsonb_agg(
+      jsonb_set(city, '{waiting_count}', to_jsonb(COALESCE(($3::jsonb->>(city->>'code'))::integer, 0)))
+      ORDER BY position
+    )
+    FROM jsonb_array_elements(cities) WITH ORDINALITY AS element(city, position)
+  ),
+  cities
+)`;
 
 // Creates a sweep and hands it to the worker, or returns the one already queued or running. The
 // nightly one audits the registrations afterwards (auditAfter); the launch round's looks at the
@@ -256,12 +269,24 @@ async function run(sweepId, { signal, onTheirWay = false } = {}) {
     });
 
     await database.query({
-      text: "UPDATE signature_sweeps SET status = 'done', finished_at = now() WHERE id = $1;",
-      values: [sweepId],
+      text: `
+        UPDATE signature_sweeps
+        SET status = 'done', finished_at = now(), waiting_count = $2, cities = ${WAITING_BY_CITY}
+        WHERE id = $1;
+      `,
+      values: [
+        sweepId,
+        outcome.waiting.length,
+        JSON.stringify(countByCity(outcome.waiting)),
+      ],
     });
 
     console.log(
-      `[worker] signature sweep ${sweepId}: done, ${outcome.checked} requests read, ${outcome.failed} refused, ${outcome.unknownSigners} signers the profile does not know`,
+      `[worker] signature sweep ${sweepId}: done, ${outcome.checked} requests read, ${outcome.failed} refused, ${outcome.unknownSigners} signers the profile does not know${
+        outcome.waiting.length > 0
+          ? `, ${outcome.waiting.length} left for another day (daily limit)`
+          : ""
+      }`,
     );
   } catch (error) {
     if (signal?.aborted) {
@@ -355,6 +380,7 @@ function planSweep(contracts, listed) {
       target_count: 0,
       checked_count: 0,
       failed_count: 0,
+      waiting_count: 0,
       unknown_signers: 0,
     };
 
@@ -389,6 +415,7 @@ function planSweep(contracts, listed) {
       city.target_count++;
       targets.push({
         contractId: contract.id,
+        cityCode: contract.city_code,
         hasBroker: contract.broker !== null,
         requestCode: request.code,
         keepsState: sameRequest && DETAIL_STATES.has(contract.state),
@@ -432,71 +459,77 @@ function settledState(contract, state, requestCode, side) {
   };
 }
 
-// Reads the details two at a time and saves each contract as soon as its detail arrives
+// Reads the details one at a time and saves each contract as soon as its detail arrives. A sweep takes
+// only its share of the day's limit of details (models/source-limit.js): the requests left keep what
+// they showed, as waiting, and are the first ones of the next sweep, which reads the ones read longest
+// ago first.
 async function checkTargets({ sweepId, connection, targets, signal }) {
   const { pauseMs } = connection;
-  const outcome = { checked: 0, failed: 0, unknownSigners: 0 };
-  let next = 0;
+  const outcome = { checked: 0, failed: 0, unknownSigners: 0, waiting: [] };
   let failuresInARow = 0;
-  let stopped = false;
 
-  async function lane() {
-    while (!stopped && next < targets.length) {
-      signal?.throwIfAborted();
-      const target = targets[next++];
-      let signers;
+  for (const [index, target] of targets.entries()) {
+    signal?.throwIfAborted();
 
-      try {
-        signers = await connection.readSignatureDetail(target.requestCode);
-      } catch (error) {
-        if (!(error instanceof SourceError || error instanceof ServiceError)) {
-          throw error;
-        }
+    if (!(await sourceLimit.allowsRound("signature_detail"))) {
+      outcome.waiting = targets.slice(index);
+      break;
+    }
 
-        failuresInARow++;
-        outcome.failed++;
-        await saveRefusal(sweepId, target, error.message);
+    let signers;
 
-        if (failuresInARow >= MAX_FAILURES_IN_A_ROW) {
-          throw new SourceError({
-            message: `O sistema de origem recusou ${MAX_FAILURES_IN_A_ROW} pedidos de assinatura seguidos.`,
-            action:
-              "O que já foi verificado ficou salvo. Tente de novo em alguns minutos.",
-          });
-        }
-
-        await sleep(
-          Math.min(pauseMs * 4 * failuresInARow, MAX_BACKOFF_MS),
-          undefined,
-          { signal },
-        );
-        continue;
+    try {
+      signers = await connection.readSignatureDetail(target.requestCode);
+    } catch (error) {
+      if (error instanceof SourceLimitError) {
+        outcome.waiting = targets.slice(index);
+        break;
       }
 
-      failuresInARow = 0;
-      const result = classify(signers, target.hasBroker);
-      outcome.checked++;
-      outcome.unknownSigners += result.unknownSigners;
-      await saveDetail(sweepId, target, result);
-      await sleep(pauseMs, undefined, { signal });
-    }
-  }
-
-  const lanes = await Promise.allSettled(
-    Array.from({ length: LANES }, () =>
-      lane().catch((error) => {
-        stopped = true;
+      if (!(error instanceof SourceError || error instanceof ServiceError)) {
         throw error;
-      }),
-    ),
-  );
-  const failure = lanes.find((result) => result.status === "rejected");
+      }
 
-  if (failure) {
-    throw failure.reason;
+      failuresInARow++;
+      outcome.failed++;
+      await saveRefusal(sweepId, target, error.message);
+
+      if (failuresInARow >= MAX_FAILURES_IN_A_ROW) {
+        throw new SourceError({
+          message: `O sistema de origem recusou ${MAX_FAILURES_IN_A_ROW} pedidos de assinatura seguidos.`,
+          action:
+            "O que já foi verificado ficou salvo. Tente de novo em alguns minutos.",
+        });
+      }
+
+      // On top of the pause between two requests (infra/source.js), longer with each refusal in a row
+      await sleep(
+        Math.min(pauseMs * 4 * failuresInARow, MAX_BACKOFF_MS),
+        undefined,
+        { signal },
+      );
+      continue;
+    }
+
+    failuresInARow = 0;
+    const result = classify(signers, target.hasBroker);
+    outcome.checked++;
+    outcome.unknownSigners += result.unknownSigners;
+    await saveDetail(sweepId, target, result);
   }
 
   return outcome;
+}
+
+// The requests left for another day, city by city, for WAITING_BY_CITY
+function countByCity(targets) {
+  const counts = {};
+
+  for (const target of targets) {
+    counts[target.cityCode] = (counts[target.cityCode] ?? 0) + 1;
+  }
+
+  return counts;
 }
 
 // Each side of the signature from its signers. A side missing from the request counts as unsigned while
