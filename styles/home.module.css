@@ -18,8 +18,10 @@
   }
 }
 
+/* The developments side by side, as wide as the other screens, each card wide enough for its table */
 .developments {
   display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr));
   gap: 16px;
 }
 
@@ -150,7 +152,7 @@
 }
 
 .table .numeric {
-  width: 96px;
+  width: 68px;
   font-variant-numeric: tabular-nums;
   text-align: right;
 }

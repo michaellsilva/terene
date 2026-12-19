@@ -16,6 +16,7 @@ import contract from "#models/contract.js";
 import pendencyKind from "#models/pendency-kind.js";
 import pendencySubject from "#models/pendency-subject.js";
 import pendency from "#models/pendency.js";
+import readingPosition from "#models/reading-position.js";
 
 // The audit reads the registration of the client of each contract in the external system and says what
 // is missing in it: a required field in blank, the second address, the reference contacts, a document
@@ -46,7 +47,7 @@ const PUBLIC_COLUMNS = `
 `;
 
 const LATEST_READING =
-  "SELECT id, finished_at FROM readings WHERE status = 'done' ORDER BY finished_at DESC LIMIT 1;";
+  "SELECT id, finished_at, cities FROM readings WHERE status = 'done' ORDER BY finished_at DESC LIMIT 1;";
 
 const CANDIDATES = `
   SELECT
@@ -649,6 +650,12 @@ async function listLatest({
     latestReading: reading && {
       id: reading.id,
       finished_at: reading.finished_at.toISOString(),
+      // When the contracts shown were read: of the city chosen, or the oldest time of the user's cities
+      position_at: readingPosition.positionOf(reading, (item) =>
+        place.city
+          ? item.name === place.city
+          : authorization.canSeeCity(user, item.code),
+      ),
     },
     latestRun:
       runs.latest &&

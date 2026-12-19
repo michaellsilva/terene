@@ -19,6 +19,7 @@ import {
   ExportButtons,
   imageHrefFor,
   Legend,
+  positionOf,
   ReportTabs,
   StackedBar,
 } from "#components/report-parts.js";
@@ -99,6 +100,11 @@ function SignaturesContent({ user, signatures, databaseError }) {
       <main className={`${layout.page} ${layout.wide} ${className}`}>
         <ReportTabs
           current="signatures"
+          position={
+            signatures?.reading && !seesNoCity
+              ? positionOf(signatures.reading, signatures.checked_at)
+              : null
+          }
           place={signatures}
           pickers={
             signatures?.reading &&
@@ -375,7 +381,7 @@ function source(signatures) {
     .concat(".");
 }
 
-// "Cidade Alfa · 275 de 816 aprovados · posição de 06/12 às 14h22"
+// "Cidade Alfa · 275 de 816 aprovados"; the time of the reading is under the title
 function describe(signatures) {
   if (!signatures.reading) {
     return "Nenhuma leitura concluída ainda.";
@@ -384,7 +390,6 @@ function describe(signatures) {
   return [
     signatures.development ?? signatures.city ?? "Todas as cidades",
     `${formatInteger(signatures.total)} de ${countOf(signatures.approved, "aprovado", "aprovados")}`,
-    `posição de ${formatMoment(signatures.reading.finished_at)}`,
   ].join(" · ");
 }
 

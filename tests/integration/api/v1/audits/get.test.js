@@ -235,6 +235,7 @@ describe("GET /api/v1/audits", () => {
         latestReading: {
           id: readingId,
           finished_at: "2026-12-04T18:00:00.000Z",
+          position_at: "2026-12-04T18:00:00.000Z",
         },
         latestRun: null,
         latestDoneRun: null,

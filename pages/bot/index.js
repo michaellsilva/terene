@@ -1,6 +1,6 @@
 import Head from "next/head";
 import Link from "next/link";
-import { useId, useState } from "react";
+import { useState } from "react";
 import {
   ActiveState,
   isActive,
@@ -10,7 +10,8 @@ import {
   useBotQueue,
   WorkerWarning,
 } from "#components/bot-queue.js";
-import BotHeader, { nightlyText } from "#components/bot-tabs.js";
+import BotHeader from "#components/bot-tabs.js";
+import { Bar, Card } from "#components/dashboard-card.js";
 import ForbiddenPage from "#components/forbidden-page.js";
 import {
   countOf,
@@ -18,7 +19,6 @@ import {
   formatDayKey,
   formatDollars,
   formatInteger,
-  formatMoment,
   formatName,
   formatShare,
 } from "#components/format.js";
@@ -36,7 +36,6 @@ import reviewRules from "#models/review-rules.js";
 import review from "#models/review.js";
 import styles from "../../styles/bot-dashboard.module.css";
 import layout from "../../styles/layout.module.css";
-import report from "../../styles/report.module.css";
 
 // The "Painel" tab, the first one of the review bot's page (components/bot-tabs.js): how the bot is
 // doing in a few numbers, the contracts someone can act on now by its opinion, what the ones with a
@@ -131,11 +130,7 @@ function Dashboard({
           current="dashboard"
           overview={hasReading ? overview : null}
           summary={queue.summary}
-          position={
-            hasReading
-              ? `leitura de ${formatMoment(dashboard.latestReading.finished_at)} · ${nightlyText(overview.nightly)}`
-              : null
-          }
+          positionAt={hasReading ? dashboard.latestReading.position_at : null}
           place={dashboard}
           pickers={
             hasReading && <PlacePickers data={dashboard} hrefFor={placeHref} />
@@ -267,32 +262,6 @@ function cardsOf(dashboard, summary) {
       ]),
     },
   ].filter(Boolean);
-}
-
-function Card({ title, color = null, total = null, detail = null, children }) {
-  const id = useId();
-
-  return (
-    <section className={styles.card} aria-labelledby={id}>
-      <div className={styles.cardHead}>
-        <h2 id={id} className={styles.cardTitle}>
-          {color && (
-            <span
-              className={report.dot}
-              style={{ backgroundColor: color }}
-              aria-hidden="true"
-            />
-          )}
-          {title}
-        </h2>
-        {detail && <span className={styles.detail}>{detail}</span>}
-        {total !== null && (
-          <span className={styles.total}>{formatInteger(total)}</span>
-        )}
-      </div>
-      {children}
-    </section>
-  );
 }
 
 // The contracts with one opinion sent first, each with its broker and why it is here; the rest is in the
@@ -608,22 +577,6 @@ function Queue({ reviews, summary }) {
         Abrir a fila
       </Link>
     </Card>
-  );
-}
-
-function Bar({ count, max, color }) {
-  return (
-    <span className={styles.barLine}>
-      <span
-        className={styles.bar}
-        style={{
-          width: `calc((100% - 32px) * ${count / max})`,
-          backgroundColor: color,
-        }}
-        aria-hidden="true"
-      />
-      <span className={styles.count}>{formatInteger(count)}</span>
-    </span>
   );
 }
 

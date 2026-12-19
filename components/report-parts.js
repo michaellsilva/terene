@@ -1,5 +1,9 @@
 import { inkOn } from "#components/colors.js";
-import { formatInteger, formatShare } from "#components/format.js";
+import {
+  formatInteger,
+  formatMoment,
+  formatShare,
+} from "#components/format.js";
 import PageTabs from "#components/page-tabs.js";
 import layout from "../styles/layout.module.css";
 import styles from "../styles/report.module.css";
@@ -31,9 +35,11 @@ const REPORT_TABS = [
   },
 ];
 
-// The title, the tabs and the line of the report open, with its buttons
+// The title, the time of the reading under it, the tabs and the line of the report open, with its
+// buttons
 export function ReportTabs({
   current,
+  position = null,
   place = null,
   pickers = null,
   line = null,
@@ -43,6 +49,7 @@ export function ReportTabs({
     <PageTabs
       title="Relatórios"
       printTitle={REPORT_TABS.find(({ id }) => id === current).printTitle}
+      position={position}
       label="Relatórios"
       tabs={REPORT_TABS}
       current={current}
@@ -52,6 +59,17 @@ export function ReportTabs({
       action={action}
     />
   );
+}
+
+// "Posição de 06/12 às 14h22", and "· assinaturas de 06/12 às 04h10" where the signatures count: when
+// the contracts of a report were read, the line under the title of every page
+export function positionOf(reading, checkedAt = null) {
+  return [
+    `Posição de ${formatMoment(reading.finished_at)}`,
+    checkedAt && `assinaturas de ${formatMoment(checkedAt)}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 // The address of a report's image, with the filters that are set

@@ -314,6 +314,22 @@ test.describe("An administrator", () => {
       ).toContainText("Endereço secundário em branco");
     });
 
+    await test.step("The administrator searches all the opinions for one contract", async () => {
+      await adminPage.getByRole("link", { name: /^Todos \d/ }).click();
+      await expect(
+        adminPage.getByRole("row").filter({ hasText: "QD 02 LT 01" }),
+      ).toBeVisible();
+
+      await adminPage.getByLabel("Buscar na lista").fill("QD 02 LT 02");
+
+      await expect(
+        adminPage.getByRole("row").filter({ hasText: "QD 02 LT 02" }),
+      ).toBeVisible();
+      await expect(
+        adminPage.getByRole("row").filter({ hasText: "QD 02 LT 01" }),
+      ).toHaveCount(0);
+    });
+
     await test.step("The pages of the bot fit the administrator's phone", async () => {
       for (const path of [
         "/bot",

@@ -1,0 +1,306 @@
+/* A list of contracts by development (components/contract-groups.js), as on the page of contracts:
+   a table on a wide screen, a card for each contract on a smaller one. It sits in a box of its own
+   (.list of styles/list.module.css), under the box's toolbar. */
+
+/* Positioned, so a visually hidden text of the table stays in it instead of widening the page */
+.tableScroll {
+  position: relative;
+  overflow-x: auto;
+  border-radius: 0 0 12px 12px;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.table th,
+.table td {
+  padding: 9px 16px 9px 0;
+  border-top: 1px solid var(--gridline);
+  font-weight: 400;
+  text-align: left;
+  vertical-align: top;
+}
+
+.table th:first-child,
+.table td:first-child {
+  padding-left: 20px;
+}
+
+.table thead th {
+  padding-top: 6px;
+  padding-bottom: 6px;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* The development of the contracts below it */
+.table .group th {
+  padding-top: 8px;
+  padding-bottom: 8px;
+  background: #f4f4f4;
+  color: #595959;
+  font-size: 13px;
+}
+
+.group strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.groupCity::before,
+.groupCount::before {
+  content: "· ";
+}
+
+.contract:hover {
+  background: #fafafa;
+}
+
+/* Block and lot read like numbers, lined up */
+.code,
+.unit {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.code {
+  color: var(--ink-secondary);
+}
+
+.table .unit {
+  font-weight: 600;
+}
+
+/* Two names in one line */
+.broker,
+.reviewer {
+  min-width: 132px;
+}
+
+.status {
+  white-space: nowrap;
+}
+
+.detail {
+  min-width: 220px;
+}
+
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.table .check {
+  width: 44px;
+  padding-top: 0;
+  padding-right: 4px;
+  padding-bottom: 0;
+}
+
+/* The whole cell answers the tap, not only the small box */
+.checkLabel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin-left: -11px;
+  cursor: pointer;
+}
+
+.checkLabel input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  cursor: pointer;
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* A smaller computer screen: the names may take two lines */
+@media (max-width: 1250px) {
+  .broker,
+  .reviewer {
+    min-width: 0;
+  }
+}
+
+/* Where the columns do not fit: each contract in a card, with the ones of a development one under the
+   other */
+@media (max-width: 1140px) {
+  .tableScroll {
+    overflow: visible;
+    border-radius: 0;
+  }
+
+  .table,
+  .table tbody {
+    display: block;
+  }
+
+  /* Said by what each card shows */
+  .table thead {
+    position: absolute;
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+
+  .table tbody {
+    margin-top: 20px;
+  }
+
+  .table .group {
+    display: block;
+  }
+
+  .table .group th {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    margin-bottom: 8px;
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: 14px;
+  }
+
+  .groupCity::before,
+  .groupCount::before {
+    content: none;
+  }
+
+  .groupCity {
+    flex: none;
+  }
+
+  .groupCount {
+    flex: none;
+    margin-left: auto;
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: #ececec;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .groupWord {
+    display: none;
+  }
+
+  .contract {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 8px;
+    padding: 10px 14px 12px;
+    border: 1px solid var(--hairline);
+    border-bottom: 0;
+    background: var(--surface);
+  }
+
+  .group + .contract {
+    border-radius: 12px 12px 0 0;
+  }
+
+  .contract:last-child {
+    border-bottom: 1px solid var(--hairline);
+    border-radius: 0 0 12px 12px;
+  }
+
+  .group + .contract:last-child {
+    border-radius: 12px;
+  }
+
+  .table .contract td,
+  .table .contract td:first-child {
+    padding: 0;
+    border: 0;
+  }
+
+  /* The lines of the card: the box, the unit, the code and the status; the broker and the attendant;
+     what the page says of the contract. ::before and ::after break the line between them. */
+  .contract::before,
+  .contract::after {
+    content: "";
+    flex-basis: 100%;
+  }
+
+  .table .check {
+    order: 0;
+    width: auto;
+  }
+
+  .checkLabel {
+    margin: -8px -4px -8px -10px;
+  }
+
+  .unit {
+    order: 1;
+    font-size: 15px;
+  }
+
+  .code {
+    order: 2;
+  }
+
+  .status {
+    order: 3;
+    margin-left: auto;
+    font-size: 13px;
+  }
+
+  .contract::before {
+    order: 4;
+  }
+
+  .broker,
+  .reviewer {
+    order: 5;
+    color: var(--ink-secondary);
+    font-size: 13px;
+  }
+
+  .reviewer {
+    margin-left: -4px;
+  }
+
+  .reviewer::before {
+    content: "· atendente ";
+  }
+
+  .nobody {
+    display: none;
+  }
+
+  .contract::after {
+    order: 6;
+    height: 6px;
+  }
+
+  .detail {
+    order: 7;
+    flex-basis: 100%;
+    min-width: 0;
+  }
+}

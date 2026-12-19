@@ -383,6 +383,7 @@ describe("GET /api/v1/reviews", () => {
         latestReading: {
           id: readingId,
           finished_at: "2026-12-04T18:00:00.000Z",
+          position_at: "2026-12-04T18:00:00.000Z",
         },
         cities: [
           { name: "Cidade Alfa", total: 14 },
@@ -639,6 +640,41 @@ describe("GET /api/v1/reviews", () => {
         shadow: null,
         contracts: [],
       });
+    });
+  });
+
+  describe("After a reading of only some cities", () => {
+    test("Says when the contracts of the city chosen were read, or the oldest of the cities", async () => {
+      // Cidade Beta came as the reading before saw it, 6 hours earlier
+      const readingId = await seed.insertDoneReading({
+        at: "2026-12-06T18:00:00Z",
+        cities: [
+          seed.CITY,
+          { code: "20", name: "Cidade Beta", readAt: "2026-12-06T12:00:00Z" },
+        ],
+      });
+      await seed.insertContracts(readingId, [
+        [31, "Residencial Alfa", "QD 1 LT 1", "Ana", "Bia", "pending", null],
+      ]);
+      await seed.insertContracts(
+        readingId,
+        [[32, "Jardim Beta", "QD 1 LT 2", "Caio", "Edu", "pending", null]],
+        { city: { code: "20", name: "Cidade Beta" } },
+      );
+
+      const everyCity = await (await get("?verdict=all")).json();
+      const alfa = await (
+        await get(`?city=${encodeURIComponent(seed.CITY.name)}&verdict=all`)
+      ).json();
+      const beta = await (await get("?city=Cidade+Beta&verdict=all")).json();
+
+      expect(everyCity.latestReading).toEqual({
+        id: readingId,
+        finished_at: "2026-12-06T18:00:00.000Z",
+        position_at: "2026-12-06T12:00:00.000Z",
+      });
+      expect(alfa.latestReading.position_at).toBe("2026-12-06T18:00:00.000Z");
+      expect(beta.latestReading.position_at).toBe("2026-12-06T12:00:00.000Z");
     });
   });
 });

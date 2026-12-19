@@ -12,11 +12,13 @@ import {
 } from "#components/bot-queue.js";
 import BotHeader from "#components/bot-tabs.js";
 import ChipRow from "#components/chip-row.js";
+import ContractGroups from "#components/contract-groups.js";
 import ForbiddenPage from "#components/forbidden-page.js";
-import { countOf, formatMoment } from "#components/format.js";
+import { countOf, formatInteger, formatMoment } from "#components/format.js";
 import NoCities from "#components/no-cities.js";
 import { Notice } from "#components/notice.js";
 import PlacePickers from "#components/place-pickers.js";
+import SearchBox, { HeaderTools } from "#components/search-box.js";
 import TopBar from "#components/top-bar.js";
 import controller from "#infra/controller.js";
 import { ServiceError, ValidationError } from "#infra/errors.js";
@@ -29,7 +31,6 @@ import review from "#models/review.js";
 import styles from "../../styles/bot.module.css";
 import lists from "../../styles/list.module.css";
 import layout from "../../styles/layout.module.css";
-import report from "../../styles/report.module.css";
 
 // The "Conferir" tab of the review bot's page (components/bot-tabs.js), for administrators while its
 // opinions are measured: choose contracts on their way and send them to the bot, which reads each one
@@ -171,6 +172,7 @@ function Check({
     () => (list ? contractSearch.filter(list.contracts, search) : []),
     [list, search],
   );
+  const searching = contractSearch.isActive(search);
 
   function toggle(code) {
     setSelected((codes) =>
@@ -230,20 +232,28 @@ function Check({
           current="check"
           overview={list?.latestReading && !seesNoCity ? overview : null}
           summary={queue.summary}
+          positionAt={list?.latestReading?.position_at ?? null}
           place={list}
           pickers={
             list?.latestReading &&
             !seesNoCity && (
-              <PlacePickers
-                data={list}
-                hrefFor={(place) =>
-                  hrefFor({
-                    ...place,
-                    status: list.status,
-                    verdict: list.verdict,
-                  })
-                }
-              />
+              <HeaderTools>
+                <PlacePickers
+                  data={list}
+                  hrefFor={(place) =>
+                    hrefFor({
+                      ...place,
+                      status: list.status,
+                      verdict: list.verdict,
+                    })
+                  }
+                />
+                <SearchBox
+                  value={search}
+                  onChange={setSearch}
+                  placeholder="Corretor, atendente, QD 12, código"
+                />
+              </HeaderTools>
             )
           }
         />
@@ -269,57 +279,76 @@ function Check({
             <WorkerWarning state={overview?.worker_state} />
             {notice && <Notice tone={notice.tone}>{notice.text}</Notice>}
             <div className={styles.columns}>
-              <section className={styles.picker} aria-labelledby="pick-title">
-                <div className={report.filters}>
+              <div className={styles.picker}>
+                <div className={lists.filters}>
                   <StatusFilter list={list} />
                   <VerdictFilter list={list} />
                 </div>
-                <div className={lists.listHeader}>
-                  <h2 id="pick-title" className={lists.listTitle}>
-                    Escolher contratos
-                    <span className={lists.listCount}>
-                      {countOf(shown.length, "contrato", "contratos")}
-                    </span>
-                  </h2>
-                  <input
-                    type="search"
-                    className={lists.search}
-                    aria-label="Buscar na lista"
-                    placeholder="QD, LT, corretor ou atendente"
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                  />
-                </div>
-                {canSend && (
-                  <div className={styles.toolbar}>
-                    <span className={styles.selectionCount}>
-                      {countOf(selected.length, "selecionado", "selecionados")}
-                    </span>
-                    <button
-                      type="button"
-                      className={layout.button}
-                      onClick={send}
-                      disabled={selected.length === 0 || tooMany || sending}
-                    >
-                      {sending ? "Mandando…" : "Conferir agora"}
-                    </button>
+                <section className={lists.list} aria-labelledby="pick-title">
+                  <div className={lists.toolbar}>
+                    <h2 id="pick-title" className={lists.title}>
+                      Escolher contratos
+                      <span className={lists.count}>
+                        {searching
+                          ? `${formatInteger(shown.length)} de ${countOf(list.contracts.length, "contrato", "contratos")}`
+                          : countOf(shown.length, "contrato", "contratos")}
+                      </span>
+                    </h2>
+                    {canSend && (
+                      <div className={lists.actions}>
+                        <label className={styles.selectAll}>
+                          <input
+                            type="checkbox"
+                            checked={allShownSelected}
+                            onChange={toggleShown}
+                            disabled={shown.length === 0}
+                          />
+                          Todos da lista
+                        </label>
+                        <span className={styles.selectionCount}>
+                          {countOf(
+                            selected.length,
+                            "selecionado",
+                            "selecionados",
+                          )}
+                        </span>
+                        <button
+                          type="button"
+                          className={layout.button}
+                          onClick={send}
+                          disabled={selected.length === 0 || tooMany || sending}
+                        >
+                          {sending ? "Mandando…" : "Conferir agora"}
+                        </button>
+                      </div>
+                    )}
                   </div>
-                )}
-                {tooMany && (
-                  <p className={styles.hint}>
-                    {`Mande no máximo ${maxPerRequest} contratos de cada vez.`}
-                  </p>
-                )}
-                <PickTable
-                  list={list}
-                  shown={shown}
-                  canSend={canSend}
-                  selected={selected}
-                  allShownSelected={allShownSelected}
-                  onToggle={toggle}
-                  onToggleShown={toggleShown}
-                />
-              </section>
+                  {tooMany && (
+                    <p className={styles.hint}>
+                      {`Mande no máximo ${maxPerRequest} contratos de cada vez.`}
+                    </p>
+                  )}
+                  {shown.length === 0 ? (
+                    <p className={lists.listEmpty}>
+                      {searching
+                        ? "Nenhum contrato da lista tem o que foi buscado."
+                        : "Nenhum contrato neste filtro."}
+                    </p>
+                  ) : (
+                    <ContractGroups
+                      contracts={shown}
+                      all={list.contracts}
+                      searching={searching}
+                      showCity={list.city === null && list.cities.length > 1}
+                      detail={{
+                        label: "Último parecer",
+                        render: (item) => <Verdict id={item.verdict} />,
+                      }}
+                      select={canSend ? { selected, onToggle: toggle } : null}
+                    />
+                  )}
+                </section>
+              </div>
               <Queue
                 reviews={queue.reviews}
                 summary={queue.summary}
@@ -338,6 +367,7 @@ function StatusFilter({ list }) {
   return (
     <ChipRow
       label="Status"
+      picker="always"
       items={[
         { key: ALL, label: "Em andamento", value: null },
         ...reviewRules.statuses
@@ -369,6 +399,7 @@ function VerdictFilter({ list }) {
   return (
     <ChipRow
       label="Último parecer"
+      picker="always"
       items={[
         { key: ALL, label: "Todos" },
         ...reviewRules.verdicts.map((verdict) => ({
@@ -388,94 +419,6 @@ function VerdictFilter({ list }) {
         current: list.verdict === item.key,
       }))}
     />
-  );
-}
-
-function PickTable({
-  list,
-  shown,
-  canSend,
-  selected,
-  allShownSelected,
-  onToggle,
-  onToggleShown,
-}) {
-  if (shown.length === 0) {
-    return <p className={lists.listEmpty}>Nenhum contrato neste filtro.</p>;
-  }
-
-  const showCity = list.city === null && list.cities.length > 1;
-  const showDevelopment = list.development === null;
-
-  return (
-    <div className={lists.tableScroll}>
-      <table className={lists.table}>
-        <thead>
-          <tr>
-            {canSend && (
-              <th scope="col" className={styles.checkCell}>
-                <label className={styles.checkLabel}>
-                  <input
-                    type="checkbox"
-                    checked={allShownSelected}
-                    onChange={onToggleShown}
-                    aria-label="Selecionar todos os da lista"
-                  />
-                </label>
-              </th>
-            )}
-            <th scope="col" className={lists.unit}>
-              Código
-            </th>
-            <th scope="col" className={lists.unit}>
-              Identificador
-            </th>
-            <th scope="col">Corretor</th>
-            <th scope="col">Atendente</th>
-            <th scope="col">Status</th>
-            <th scope="col">Último parecer</th>
-          </tr>
-        </thead>
-        <tbody>
-          {shown.map((item) => (
-            <tr key={item.source_code}>
-              {canSend && (
-                <td className={styles.checkCell}>
-                  <label className={styles.checkLabel}>
-                    <input
-                      type="checkbox"
-                      checked={selected.includes(item.source_code)}
-                      onChange={() => onToggle(item.source_code)}
-                      aria-label={`Selecionar ${unitOf(item)}`}
-                    />
-                  </label>
-                </td>
-              )}
-              <td className={lists.unit}>{item.source_code}</td>
-              <td>
-                <span className={lists.unit}>{unitOf(item)}</span>
-                {(showCity || showDevelopment) && (
-                  <span className={styles.place}>
-                    {[
-                      showCity && item.city,
-                      showDevelopment && item.development,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </span>
-                )}
-              </td>
-              <td>{item.broker ?? "–"}</td>
-              <td>{item.reviewer ?? "–"}</td>
-              <td>{contractStatus.find(item.status).label}</td>
-              <td>
-                <Verdict id={item.verdict} />
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
   );
 }
 

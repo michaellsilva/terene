@@ -169,7 +169,7 @@ function HomeContent({ user, summary, pendingSignatures, databaseError }) {
         <title>Terene · Conferência de contratos</title>
       </Head>
       <TopBar user={user} />
-      <main className={layout.page}>
+      <main className={`${layout.page} ${layout.wide}`}>
         <header className={layout.header}>
           <div>
             <h1 className={layout.title}>Conferência de contratos</h1>

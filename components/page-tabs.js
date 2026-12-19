@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { useEffect, useRef } from "react";
 import styles from "../styles/page-tabs.module.css";
 import layout from "../styles/layout.module.css";
 
@@ -6,7 +7,8 @@ import layout from "../styles/layout.module.css";
 // the tabs, each with a note (a count) when it has one, and the line of the tab open with its action.
 // The place chosen (city and development) goes along from tab to tab; pickers, on the right of the title,
 // is where it is chosen (components/place-pickers.js). On paper the tabs stay out and
-// the title is printTitle, the name of what is printed.
+// the title is printTitle, the name of what is printed. On a small screen the tabs scroll sideways in one
+// line, with the one open in sight.
 export default function PageTabs({
   title,
   printTitle = null,
@@ -19,6 +21,17 @@ export default function PageTabs({
   line = null,
   action = null,
 }) {
+  const strip = useRef(null);
+
+  useEffect(() => {
+    const tab = strip.current?.querySelector('[aria-current="page"]');
+
+    if (tab && strip.current.scrollWidth > strip.current.clientWidth) {
+      strip.current.scrollLeft =
+        tab.offsetLeft - (strip.current.clientWidth - tab.offsetWidth) / 2;
+    }
+  }, [current]);
+
   return (
     <>
       <header className={styles.header}>
@@ -37,7 +50,7 @@ export default function PageTabs({
         </div>
         {pickers}
       </header>
-      <nav className={styles.tabs} aria-label={label}>
+      <nav ref={strip} className={styles.tabs} aria-label={label}>
         {tabs.map((tab) => (
           <Link
             key={tab.id}

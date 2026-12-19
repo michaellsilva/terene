@@ -227,8 +227,9 @@ describe("GET /relatorios/pendencias", () => {
         );
 
         // 18:00 UTC is 15:00 in Brasília, and the approved contract stays out
+        expect(text).toContain("Posição de 05/12 às 15h00");
         expect(text).toContain(
-          "Todas as cidades · 6 contratos de 3 corretores · posição de 05/12 às 15h00",
+          "Todas as cidades · 6 contratos de 3 corretores",
         );
         expect(text).toContain(
           "Cadastro ou documento 3 50,0% · corrigir e reenviar",
@@ -318,9 +319,8 @@ describe("GET /relatorios/pendencias", () => {
         const html = await getPage("/relatorios/pendencias?cidade=Cidade+Beta");
         const text = textOf(html);
 
-        expect(text).toContain(
-          "Cidade Beta · 1 contrato de 1 corretor · posição de 05/12 às 15h00",
-        );
+        expect(text).toContain("Posição de 05/12 às 15h00");
+        expect(text).toContain("Cidade Beta · 1 contrato de 1 corretor");
         expect(text).toContain("Dani Corretora 1 1 2 dias");
         // One development: no column for it
         expect(text).toContain("7 QD 9 LT 9 Lia Atendente 2 dias");
@@ -422,9 +422,8 @@ describe("GET /relatorios/pendencias", () => {
     test("Leaves out the contracts sent before the launch", async () => {
       const text = textOf(await getPage("/relatorios/pendencias"));
 
-      expect(text).toContain(
-        "Todas as cidades · 1 contrato de 1 corretor · posição de 06/12 às 15h00",
-      );
+      expect(text).toContain("Posição de 06/12 às 15h00");
+      expect(text).toContain("Todas as cidades · 1 contrato de 1 corretor");
       expect(text).toContain("Caio Corretor");
       expect(text).not.toContain("Ana Corretora");
       expect(text).not.toContain("lançamento");
