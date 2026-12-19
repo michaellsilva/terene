@@ -92,6 +92,20 @@
     white-space: normal;
   }
 
+  /* The city in a band, as on the top of the PDF and on the images of the reports */
+  .city {
+    display: inline-block;
+    margin: 0 0 6px;
+    padding: 2px 10px;
+    border-radius: 6px;
+    background: #0b4a38;
+    color: #ffffff;
+    font-size: 14px;
+    font-weight: 800;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
   .report {
     display: block;
     margin: 0 0 4px;

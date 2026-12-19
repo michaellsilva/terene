@@ -5,7 +5,7 @@ import { NotFoundError } from "#infra/errors.js";
 import report from "#models/report.js";
 
 // The reports as 1080x1350 PNG images, of the cities the user sees: /api/v1/report-images/summary
-// (city, development, day), /api/v1/report-images/pendencies and /api/v1/report-images/signatures
+// (city, development, day; without a day, with the approved ones without signatures), /api/v1/report-images/pendencies and /api/v1/report-images/signatures
 // (city, development)
 const router = createRouter();
 
@@ -17,14 +17,23 @@ export default router.handler(controller.errorHandlers);
 const REPORTS = {
   summary: {
     file: "relatorio",
-    load: (user, query) =>
-      report.summarize({
+    // With every sending day, the approved ones without signatures go in the same image
+    load: async (user, query) => {
+      const place = {
         user,
         city: single(query.city),
         development: single(query.development),
+      };
+      const summary = await report.summarize({
+        ...place,
         day: single(query.day),
-      }),
-    render: reportImages.renderSummary,
+      });
+      const signatures = summary.day ? null : await report.signatures(place);
+
+      return { ...summary, signatures };
+    },
+    render: (summary) =>
+      reportImages.renderSummary(summary, summary.signatures),
   },
   pendencies: {
     file: "pendencias",

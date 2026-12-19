@@ -313,11 +313,14 @@ function PrintedSheets({ signatures, showReviewer, only }) {
 
   return (
     <BrokerSheets
+      city={signatures.city ?? "Todas as cidades"}
       report={[
         "Aprovados sem assinatura",
-        signatures.development ?? signatures.city ?? "Todas as cidades",
+        signatures.development,
         `posição de ${formatMoment(signatures.reading.finished_at)}`,
-      ].join(" · ")}
+      ]
+        .filter(Boolean)
+        .join(" · ")}
       brokers={signatures.brokers}
       only={only}
       showReviewer={showReviewer}

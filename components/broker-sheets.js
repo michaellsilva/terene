@@ -12,13 +12,14 @@ const WIDTHS = {
   reviewer: "17%",
 };
 
-// Only in the PDF, after the overview: each broker on a sheet of their own, which says what report it
-// comes from, so it makes sense printed alone. The heading, repeated on every sheet a broker takes,
+// Only in the PDF, after the overview: each broker on a sheet of their own, which says the city in a
+// band and what report it comes from, so it makes sense printed alone. The heading, repeated on every sheet a broker takes,
 // has the broker, facts (what each report counts), the development when they have only one, and a
 // count of each kind with its color. The table has the site's columns (Código, Empreendimento when the
 // broker has more than one, Identificador, Atendente for who may see the attendants) and then the
 // report's own ({ key, label, cell, width, nowrap }). With only, just that broker's sheet.
 export default function BrokerSheets({
+  city,
   report,
   brokers,
   only = null,
@@ -35,6 +36,7 @@ export default function BrokerSheets({
         .map((broker) => (
           <Sheet
             key={broker.name ?? "nobody"}
+            city={city}
             report={report}
             broker={broker}
             facts={factsOf(broker)}
@@ -49,6 +51,7 @@ export default function BrokerSheets({
 }
 
 function Sheet({
+  city,
   report,
   broker,
   facts,
@@ -103,6 +106,7 @@ function Sheet({
         <thead>
           <tr>
             <th colSpan={all.length} className={styles.headingCell}>
+              <span className={styles.city}>{city}</span>
               <span className={styles.report}>{report}</span>
               <span className={styles.name}>
                 {formatName(broker.name) ?? "Sem corretor"}

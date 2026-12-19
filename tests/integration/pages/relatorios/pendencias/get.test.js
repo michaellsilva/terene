@@ -222,6 +222,10 @@ describe("GET /relatorios/pendencias", () => {
           /<a (?=[^>]*aria-current="page")[^>]*href="\/relatorios\/pendencias">Pendências por corretor</,
         );
         expect(text).toContain("Relatórios Pendências por corretor ");
+        // On paper the city comes first, in a band over the title
+        expect(text).toContain(
+          "Sair Todas as cidades Relatórios Pendências por corretor ",
+        );
         expect(text).toContain(
           " Resumo Pendências por corretor Aprovados sem assinatura ",
         );
@@ -295,10 +299,10 @@ describe("GET /relatorios/pendencias", () => {
         // The PDF has each broker on a sheet of their own, which says what report it comes from, with the
         // development in the heading when the broker has only one, and the site's columns first
         expect(text).toContain(
-          "Pendências por corretor · Todas as cidades · posição de 05/12 às 15h00 Ana Corretora 3 contratos · mais antiga há 4 dias · Residencial Alfa 1 cadastro ou documento 1 só assinatura 1 nada em aberto no chat Código Identificador Atendente Aberta há Pendência 1 QD 01 LT 01 Lia Atendente 4 dias",
+          "Todas as cidades Pendências por corretor · posição de 05/12 às 15h00 Ana Corretora 3 contratos · mais antiga há 4 dias · Residencial Alfa 1 cadastro ou documento 1 só assinatura 1 nada em aberto no chat Código Identificador Atendente Aberta há Pendência 1 QD 01 LT 01 Lia Atendente 4 dias",
         );
         expect(text).toContain(
-          "Pendências por corretor · Todas as cidades · posição de 05/12 às 15h00 Bruno Corretor 1 contrato · Residencial Alfa 1 chat não lido Código",
+          "Todas as cidades Pendências por corretor · posição de 05/12 às 15h00 Bruno Corretor 1 contrato · Residencial Alfa 1 chat não lido Código",
         );
       });
 

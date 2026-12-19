@@ -7,11 +7,13 @@ import layout from "../styles/layout.module.css";
 // the tabs, each with a note (a count) when it has one, and the line of the tab open with its action.
 // The place chosen (city and development) goes along from tab to tab; pickers, on the right of the title,
 // is where it is chosen (components/place-pickers.js). On paper the tabs stay out and
-// the title is printTitle, the name of what is printed. On a small screen the tabs scroll sideways in one
+// the title is printTitle, the name of what is printed, under printPlace in a band (the city, the first
+// thing read on the paper, as on the images of the reports). On a small screen the tabs scroll sideways in one
 // line, with the one open in sight.
 export default function PageTabs({
   title,
   printTitle = null,
+  printPlace = null,
   position = null,
   label,
   tabs,
@@ -36,6 +38,7 @@ export default function PageTabs({
     <>
       <header className={styles.header}>
         <div className={styles.heading}>
+          {printPlace && <p className={styles.printPlace}>{printPlace}</p>}
           <h1 className={layout.title}>
             {printTitle ? (
               <>

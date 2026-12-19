@@ -264,6 +264,10 @@ describe("GET /relatorios/assinaturas", () => {
           /<a (?=[^>]*aria-current="page")[^>]*href="\/relatorios\/assinaturas">Aprovados sem assinatura</,
         );
         expect(text).toContain("Relatórios Aprovados sem assinatura ");
+        // On paper the city comes first, in a band over the title
+        expect(text).toContain(
+          "Sair Todas as cidades Relatórios Aprovados sem assinatura ",
+        );
         expect(text).toContain(
           " Resumo Pendências por corretor Aprovados sem assinatura ",
         );
@@ -343,7 +347,7 @@ describe("GET /relatorios/assinaturas", () => {
         // The PDF has each broker on a sheet of their own, which says what report it comes from, with the
         // development in the heading when the broker has only one, and the site's columns first
         expect(text).toContain(
-          "Aprovados sem assinatura · Todas as cidades · posição de 05/12 às 15h00 Ana Corretora 3 contratos sem assinatura de 5 aprovados · Residencial Alfa 2 falta o comprador 1 não enviado para assinatura Código Identificador Atendente Status Assinatura 1 QD 1 LT 1 Lia Atendente Aprovado Falta o comprador",
+          "Todas as cidades Aprovados sem assinatura · posição de 05/12 às 15h00 Ana Corretora 3 contratos sem assinatura de 5 aprovados · Residencial Alfa 2 falta o comprador 1 não enviado para assinatura Código Identificador Atendente Status Assinatura 1 QD 1 LT 1 Lia Atendente Aprovado Falta o comprador",
         );
       });
 

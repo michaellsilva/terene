@@ -49,6 +49,7 @@ export function ReportTabs({
     <PageTabs
       title="Relatórios"
       printTitle={REPORT_TABS.find(({ id }) => id === current).printTitle}
+      printPlace={place ? (place.city ?? "Todas as cidades") : null}
       position={position}
       label="Relatórios"
       tabs={REPORT_TABS}

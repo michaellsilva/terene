@@ -66,26 +66,33 @@ async function render(element) {
   return Buffer.from(await image.arrayBuffer());
 }
 
-// The summary of models/report.js: the statuses, then the sending days (or, for one day, the attendants,
-// or the brokers for who may not see the attendants)
-async function renderSummary(summary) {
+// The summary of models/report.js: the statuses, then the approved ones without signatures, so one image
+// tells how a city stands (signatures, from report.signatures, only for all the sending days). Without
+// the signatures checked, or for one day, the sending days (or, for one day, the attendants, or the
+// brokers for who may not see the attendants).
+async function renderSummary(summary, signatures = null) {
   const main = summary.statuses.filter(
     (status) => contractStatus.find(status.id).main,
   );
   const busiest = Math.max(0, ...summary.by_day.map(({ total }) => total));
+  const showSignatures =
+    !summary.day && signatures?.checked_at && signatures.approved > 0;
 
   return render(
     <Frame
-      kicker={placeOf(summary)}
+      city={cityOf(summary)}
       title="Conferência de"
       accent="contratos"
       accentColor={GREEN}
       subtitle={[
+        summary.development,
         summary.day
           ? `enviados em ${formatDayKey(summary.day)}`
           : "todos os envios",
         `posição de ${formatMoment(summary.reading.finished_at)}`,
-      ].join(" · ")}
+      ]
+        .filter(Boolean)
+        .join(" · ")}
       reading={summary.reading}
     >
       <CardRow
@@ -115,7 +122,21 @@ async function renderSummary(summary) {
         style={{ marginTop: 32, maxWidth: "100%" }}
       />
       <Legend items={summary.statuses} />
-      {summary.by_day.length > 1 ? (
+      {showSignatures ? (
+        <Section
+          title="Aprovados sem assinatura"
+          note={[
+            `${formatInteger(signatures.total)} de ${countOf(signatures.approved, "aprovado", "aprovados")} (${formatShare(signatures.total, signatures.approved)})`,
+            signatures.unchecked > 0 &&
+              `${formatInteger(signatures.unchecked)} sem verificação`,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        >
+          <LackingCards signatures={signatures} />
+          <SignedBanner signed={signatures.signed} />
+        </Section>
+      ) : summary.by_day.length > 1 ? (
         <Section title="Envios por dia" note="e como cada dia está hoje">
           {summary.by_day.slice(-MAX_DAYS).map((day) => (
             <Row
@@ -143,6 +164,57 @@ async function renderSummary(summary) {
         />
       )}
     </Frame>,
+  );
+}
+
+// What the approved ones without signatures lack, the most common first
+function LackingCards({ signatures }) {
+  return (
+    <CardRow
+      cards={signatures.lacking.map((state, index) => ({
+        key: state.id,
+        label: state.label,
+        value: state.count,
+        note: state.hint,
+        color: state.color,
+        strong: index === 0,
+      }))}
+    />
+  );
+}
+
+// The approved ones the broker and the buyer have signed, in a band under the cards
+function SignedBanner({ signed }) {
+  return (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        marginTop: 16,
+        padding: "22px 28px",
+        borderRadius: 18,
+        backgroundColor: SIGNED,
+        color: inkOn(SIGNED),
+      }}
+    >
+      <span style={{ fontSize: 60, fontWeight: 800, lineHeight: 1 }}>
+        {formatInteger(signed.total)}
+      </span>
+      <div
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          marginLeft: 28,
+        }}
+      >
+        <span style={{ fontSize: 25, fontWeight: 700 }}>
+          aprovados já assinados pelo corretor e pelo comprador
+        </span>
+        <span style={{ marginTop: 6, fontSize: 20 }}>
+          {`${formatInteger(signed.company_only)} esperam só a empresa · ${countOf(signed.finished, "finalizado", "finalizados")}`}
+        </span>
+      </div>
+    </div>
   );
 }
 
@@ -177,14 +249,17 @@ async function renderPendencies(pendencies) {
 
   return render(
     <Frame
-      kicker={placeOf(pendencies)}
+      city={cityOf(pendencies)}
       title="Pendências por"
       accent="corretor"
       accentColor={ORANGE}
       subtitle={[
+        pendencies.development,
         `${countOf(pendencies.total, "contrato", "contratos")} de ${countOf(named.length, "corretor", "corretores")}`,
         `posição de ${formatMoment(pendencies.reading.finished_at)}`,
-      ].join(" · ")}
+      ]
+        .filter(Boolean)
+        .join(" · ")}
       reading={pendencies.reading}
     >
       <CardRow
@@ -255,55 +330,21 @@ async function renderSignatures(signatures) {
 
   return render(
     <Frame
-      kicker={placeOf(signatures)}
+      city={cityOf(signatures)}
       title="Aprovados sem"
       accent="assinatura"
       accentColor={ORANGE}
       subtitle={[
+        signatures.development,
         `${formatInteger(signatures.total)} de ${countOf(signatures.approved, "aprovado", "aprovados")} (${formatShare(signatures.total, signatures.approved)})`,
         `posição de ${formatMoment(signatures.reading.finished_at)}`,
-      ].join(" · ")}
+      ]
+        .filter(Boolean)
+        .join(" · ")}
       reading={signatures.reading}
     >
-      <CardRow
-        cards={signatures.lacking.map((state, index) => ({
-          key: state.id,
-          label: state.label,
-          value: state.count,
-          note: state.hint,
-          color: state.color,
-          strong: index === 0,
-        }))}
-      />
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          marginTop: 16,
-          padding: "22px 28px",
-          borderRadius: 18,
-          backgroundColor: SIGNED,
-          color: inkOn(SIGNED),
-        }}
-      >
-        <span style={{ fontSize: 60, fontWeight: 800, lineHeight: 1 }}>
-          {formatInteger(signatures.signed.total)}
-        </span>
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            marginLeft: 28,
-          }}
-        >
-          <span style={{ fontSize: 25, fontWeight: 700 }}>
-            aprovados já assinados pelo corretor e pelo comprador
-          </span>
-          <span style={{ marginTop: 6, fontSize: 20 }}>
-            {`${formatInteger(signatures.signed.company_only)} esperam só a empresa · ${countOf(signatures.signed.finished, "finalizado", "finalizados")}`}
-          </span>
-        </div>
-      </div>
+      <LackingCards signatures={signatures} />
+      <SignedBanner signed={signatures.signed} />
       {shown.length > 0 && (
         <Section
           title="Por corretor"
@@ -354,8 +395,10 @@ async function renderSignatures(signatures) {
   );
 }
 
+// The city first and big, in a band, then the title; the development, when one is chosen, opens the
+// line under the title
 function Frame({
-  kicker,
+  city,
   title,
   accent,
   accentColor,
@@ -370,7 +413,7 @@ function Frame({
         flexDirection: "column",
         width: "100%",
         height: "100%",
-        padding: "72px 72px 52px",
+        padding: "40px 72px 52px",
         backgroundColor: "#ffffff",
         color: INK,
         fontFamily: "Inter",
@@ -379,27 +422,32 @@ function Frame({
       <div
         style={{
           display: "flex",
-          fontSize: 20,
-          fontWeight: 600,
-          letterSpacing: 5,
-          textTransform: "uppercase",
-          color: SECONDARY,
+          alignSelf: "flex-start",
+          alignItems: "center",
+          height: 72,
+          padding: "0 28px",
+          borderRadius: 14,
+          backgroundColor: GREEN,
+          color: inkOn(GREEN),
+          fontSize: 46,
+          fontWeight: 800,
+          letterSpacing: -0.5,
         }}
       >
-        {kicker}
+        {city}
       </div>
       <div
         style={{
           display: "flex",
-          marginTop: 16,
-          fontSize: 68,
+          marginTop: 12,
+          fontSize: 56,
           fontWeight: 800,
-          letterSpacing: -2,
+          letterSpacing: -1.5,
           lineHeight: 1.05,
         }}
       >
         <span>{title}</span>
-        <span style={{ marginLeft: 18, color: accentColor }}>{accent}</span>
+        <span style={{ marginLeft: 16, color: accentColor }}>{accent}</span>
       </div>
       <div
         style={{
@@ -682,11 +730,9 @@ function ageOf(days) {
   return days === 0 ? "hoje" : `há ${formatAge(days)}`;
 }
 
-function placeOf(report) {
-  return (
-    [report.city, report.development].filter(Boolean).join(" · ") ||
-    "Todas as cidades"
-  );
+// The city of the band on top: the one chosen, or "Todas as cidades"
+function cityOf(report) {
+  return report.city ?? "Todas as cidades";
 }
 
 // "Ricardo Alexandre Rodrigues…": whole words within NAME_LENGTH characters, without a "de" or "da"
