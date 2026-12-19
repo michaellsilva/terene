@@ -18,6 +18,7 @@ import {
   ExportButtons,
   imageHrefFor,
   Legend,
+  positionOf,
   ReportTabs,
   StackedBar,
 } from "#components/report-parts.js";
@@ -84,6 +85,9 @@ function ReportContent({ user, summary, databaseError }) {
       <main className={`${layout.page} ${layout.wide}`}>
         <ReportTabs
           current="summary"
+          position={
+            summary?.reading && !seesNoCity ? positionOf(summary.reading) : null
+          }
           place={summary}
           pickers={
             summary?.reading &&
@@ -130,10 +134,11 @@ function ReportContent({ user, summary, databaseError }) {
               <div className={`${styles.filters} ${styles.noPrint}`}>
                 <ChipRow
                   label="Envio"
+                  picker="always"
                   items={[
                     {
                       key: "all",
-                      label: "Todos",
+                      label: "Todos os envios",
                       count: summary.place_total,
                       href: hrefFor(placeOf(summary)),
                       current: summary.day === null,
@@ -361,7 +366,7 @@ function placeOf(summary) {
   return { city: summary.city, development: summary.development };
 }
 
-// "Cidade Alfa · enviados em 01/12 · posição de 06/12 às 14h22 · 49 contratos"
+// "Cidade Alfa · enviados em 01/12 · 49 contratos"; the time of the reading is under the title
 function describe(summary) {
   if (!summary.reading) {
     return "Nenhuma leitura concluída ainda.";
@@ -372,7 +377,6 @@ function describe(summary) {
     summary.day
       ? `enviados em ${formatDayKey(summary.day)}`
       : "todos os envios",
-    `posição de ${formatMoment(summary.reading.finished_at)}`,
     countOf(summary.total, "contrato", "contratos"),
   ].join(" · ");
 }

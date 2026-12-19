@@ -72,6 +72,41 @@
   box-shadow: 0 0 0 1.5px #ffffff;
 }
 
+/* The same choices in a list that opens: always, or only on a small screen (components/chip-row.js) */
+.pickerLine {
+  display: flex;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 0 0 10px;
+}
+
+.pickerLine .chipLabel {
+  width: auto;
+}
+
+.picker {
+  width: 260px;
+}
+
+.phoneOnly {
+  display: none;
+}
+
+@media (max-width: 860px) {
+  .wideOnly {
+    display: none;
+  }
+
+  .phoneOnly {
+    display: flex;
+  }
+
+  .picker {
+    flex: 1;
+    width: auto;
+  }
+}
+
 @media (max-width: 640px) {
   .chipRow {
     flex-direction: column;
@@ -79,5 +114,15 @@
 
   .chipLabel {
     width: auto;
+  }
+
+  /* Wide enough for "Último parecer", so the lists of one page line up */
+  .pickerLine .chipLabel {
+    flex: none;
+    min-width: 96px;
+  }
+
+  .pickerLine {
+    width: 100%;
   }
 }

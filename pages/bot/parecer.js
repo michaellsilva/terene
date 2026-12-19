@@ -1,6 +1,9 @@
 import Head from "next/head";
+import { useState } from "react";
 import BotHeader from "#components/bot-tabs.js";
 import ChipRow from "#components/chip-row.js";
+import ContractGroups from "#components/contract-groups.js";
+import { Card } from "#components/dashboard-card.js";
 import ForbiddenPage from "#components/forbidden-page.js";
 import {
   countOf,
@@ -12,14 +15,16 @@ import NoCities from "#components/no-cities.js";
 import { Notice } from "#components/notice.js";
 import { Cards } from "#components/report-parts.js";
 import PlacePickers from "#components/place-pickers.js";
+import SearchBox, { HeaderTools } from "#components/search-box.js";
 import TopBar from "#components/top-bar.js";
 import controller from "#infra/controller.js";
 import { ServiceError, ValidationError } from "#infra/errors.js";
 import authorization from "#models/authorization.js";
 import botReview from "#models/bot-review.js";
-import contractStatus from "#models/contract-status.js";
+import contractSearch from "#models/contract-search.js";
 import reviewRules from "#models/review-rules.js";
 import review from "#models/review.js";
+import board from "../../styles/bot-dashboard.module.css";
 import lists from "../../styles/list.module.css";
 import layout from "../../styles/layout.module.css";
 import styles from "../../styles/report.module.css";
@@ -69,17 +74,16 @@ async function loadProps({ query }, user) {
   }
 }
 
-export default function Review({
-  user,
-  forbidden,
-  list,
-  overview = null,
-  databaseError,
-}) {
+export default function ReviewPage({ forbidden, ...props }) {
   if (forbidden) {
-    return <ForbiddenPage user={user} title="Bot de conferência" />;
+    return <ForbiddenPage user={props.user} title="Bot de conferência" />;
   }
 
+  return <Review {...props} />;
+}
+
+function Review({ user, list, overview = null, databaseError }) {
+  const [search, setSearch] = useState("");
   const seesNoCity = authorization.visibleCities(user)?.length === 0;
 
   return (
@@ -92,16 +96,24 @@ export default function Review({
         <BotHeader
           current="opinion"
           overview={list?.latestReading && !seesNoCity ? overview : null}
+          positionAt={list?.latestReading?.position_at ?? null}
           place={list}
           pickers={
             list?.latestReading &&
             !seesNoCity && (
-              <PlacePickers
-                data={list}
-                hrefFor={(place) =>
-                  hrefFor({ ...place, verdict: list.verdict })
-                }
-              />
+              <HeaderTools>
+                <PlacePickers
+                  data={list}
+                  hrefFor={(place) =>
+                    hrefFor({ ...place, verdict: list.verdict })
+                  }
+                />
+                <SearchBox
+                  value={search}
+                  onChange={setSearch}
+                  placeholder="Corretor, atendente, QD 12, código"
+                />
+              </HeaderTools>
             )
           }
           line={list?.latestReading && !seesNoCity ? describe(list) : null}
@@ -128,7 +140,7 @@ export default function Review({
             <Filters list={list} />
             <Cards cards={cardsOf(list)} />
             {hasShadow(list.shadow) && <Shadow shadow={list.shadow} />}
-            <ContractTable list={list} />
+            <ContractList list={list} search={search} />
           </>
         )}
       </main>
@@ -142,6 +154,7 @@ function Filters({ list }) {
     <div className={styles.filters}>
       <ChipRow
         label="Parecer"
+        picker="phone"
         items={[
           ...reviewRules.verdicts.map((verdict) => ({
             key: verdict.id,
@@ -189,41 +202,47 @@ function hasShadow(shadow) {
 // What the reviewers did with the contracts the bot had given an opinion of
 function Shadow({ shadow }) {
   return (
-    <section className={styles.section} aria-labelledby="shadow-title">
-      <h2 id="shadow-title" className={styles.sectionTitle}>
-        Parecer e conferentes
-      </h2>
-      <div className={styles.tableScroll}>
-        <table className={styles.table}>
-          <thead>
-            <tr>
-              <th scope="col">Parecer do bot</th>
-              <th scope="col">Aprovados depois</th>
-              <th scope="col">Com pendência depois</th>
-            </tr>
-          </thead>
-          <tbody>
-            {shadow.verdicts.map((counts) => (
-              <tr key={counts.verdict}>
-                <td>{reviewRules.findVerdict(counts.verdict).label}</td>
-                <td className={styles.age}>{formatInteger(counts.approved)}</td>
-                <td className={styles.age}>
-                  {counts.verdict === "pendency"
-                    ? "–"
-                    : formatInteger(counts.turned_pendency)}
-                </td>
+    <div className={board.whole}>
+      <Card title="Parecer e conferentes">
+        <div className={board.scroll}>
+          <table className={board.table}>
+            <thead>
+              <tr>
+                <th scope="col">Parecer do bot</th>
+                <th scope="col" className={board.number}>
+                  Aprovados depois
+                </th>
+                <th scope="col" className={board.number}>
+                  Com pendência depois
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
+            </thead>
+            <tbody>
+              {shadow.verdicts.map((counts) => (
+                <tr key={counts.verdict}>
+                  <td>{reviewRules.findVerdict(counts.verdict).label}</td>
+                  <td className={board.number}>
+                    {formatInteger(counts.approved)}
+                  </td>
+                  <td className={board.number}>
+                    {counts.verdict === "pendency"
+                      ? "–"
+                      : formatInteger(counts.turned_pendency)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+    </div>
   );
 }
 
-function ContractTable({ list }) {
-  const showCity = list.city === null && list.cities.length > 1;
-  const showDevelopment = list.development === null;
+// The contracts by development; the search finds a word in any column
+function ContractList({ list, search }) {
+  const searching = contractSearch.isActive(search);
+  const shown = contractSearch.filter(list.contracts, search);
   const verdict =
     list.verdict === reviewRules.allVerdicts
       ? null
@@ -231,58 +250,34 @@ function ContractTable({ list }) {
 
   return (
     <section className={lists.list} aria-labelledby="list-title">
-      <div className={lists.listHeader}>
-        <h2 id="list-title" className={lists.listTitle}>
+      <div className={lists.toolbar}>
+        <h2 id="list-title" className={lists.title}>
           {verdict?.label ?? "Todos os contratos"}
-          <span className={lists.listCount}>
-            {countOf(list.contracts.length, "contrato", "contratos")}
+          <span className={lists.count}>
+            {searching
+              ? `${formatInteger(shown.length)} de ${countOf(list.contracts.length, "contrato", "contratos")}`
+              : countOf(list.contracts.length, "contrato", "contratos")}
           </span>
         </h2>
       </div>
 
-      {list.contracts.length === 0 ? (
-        <p className={lists.listEmpty}>Nenhum contrato neste filtro.</p>
+      {shown.length === 0 ? (
+        <p className={lists.listEmpty}>
+          {searching
+            ? "Nenhum contrato da lista tem o que foi buscado."
+            : "Nenhum contrato neste filtro."}
+        </p>
       ) : (
-        <div className={lists.tableScroll}>
-          <table className={lists.table}>
-            <thead>
-              <tr>
-                <th scope="col" className={lists.unit}>
-                  Código
-                </th>
-                {showCity && <th scope="col">Cidade</th>}
-                {showDevelopment && <th scope="col">Empreendimento</th>}
-                <th scope="col" className={lists.unit}>
-                  Identificador
-                </th>
-                <th scope="col">Corretor</th>
-                <th scope="col">Atendente</th>
-                <th scope="col">Status</th>
-                <th scope="col">Parecer</th>
-              </tr>
-            </thead>
-            <tbody>
-              {list.contracts.map((item) => (
-                <tr key={item.source_code}>
-                  <td className={lists.unit}>{item.source_code}</td>
-                  {showCity && <td>{item.city ?? "–"}</td>}
-                  {showDevelopment && <td>{item.development}</td>}
-                  <td className={lists.unit}>
-                    {item.block !== null
-                      ? `QD ${item.block} LT ${item.lot}`
-                      : item.identifier}
-                  </td>
-                  <td>{item.broker ?? "–"}</td>
-                  <td>{item.reviewer ?? "–"}</td>
-                  <td>{contractStatus.find(item.status).label}</td>
-                  <td>
-                    <OpinionCell item={item} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ContractGroups
+          contracts={shown}
+          all={list.contracts}
+          searching={searching}
+          showCity={list.city === null && list.cities.length > 1}
+          detail={{
+            label: "Parecer",
+            render: (item) => <OpinionCell item={item} />,
+          }}
+        />
       )}
     </section>
   );
@@ -316,7 +311,7 @@ function OpinionCell({ item }) {
   );
 }
 
-// "Cidade Alfa · 14 de 386 em andamento podem ser aprovados · leitura de 08/12 às 17h30"
+// "Cidade Alfa · 14 de 386 em andamento podem ser aprovados"; the time of the reading is under the title
 function describe(list) {
   if (!list.latestReading) {
     return "Nenhuma leitura concluída ainda.";
@@ -327,7 +322,6 @@ function describe(list) {
   return [
     list.development ?? list.city ?? "Todas as cidades",
     `${formatInteger(ready)} de ${formatInteger(list.verdict_counts[reviewRules.allVerdicts])} em andamento ${ready === 1 ? "pode ser aprovado" : "podem ser aprovados"}`,
-    `leitura de ${formatMoment(list.latestReading.finished_at)}`,
   ].join(" · ");
 }
 

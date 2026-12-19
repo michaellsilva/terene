@@ -1,4 +1,8 @@
-import { formatDollars, formatInteger } from "#components/format.js";
+import {
+  formatDollars,
+  formatInteger,
+  formatMoment,
+} from "#components/format.js";
 import PageTabs from "#components/page-tabs.js";
 
 // The bot's page in four tabs, each its own address (pages/bot/): the dashboard, with what to do now and
@@ -11,15 +15,15 @@ const TABS = [
   { id: "audit", label: "Auditoria dos aprovados", path: "/bot/auditoria" },
 ];
 
-// The title, the numbers of the bot, the tabs with their counts and the line of the tab open, with its
-// action. overview comes from botReview.overview, null where the page has no numbers to show; summary,
-// when given, is a newer one (the queue two of the tabs follow). The dashboard has the numbers of the bot
-// in its cards: position is the line under the title there, in the place of them.
+// The title, the line under it, the tabs with their counts and the line of the tab open, with its
+// action. The line under the title is the same in every tab: when the contracts shown were read
+// (positionAt) and the numbers of the bot. overview comes from botReview.overview, null where the page
+// has no numbers to show; summary, when given, is a newer one (the queue two of the tabs follow).
 export default function BotHeader({
   current,
   overview = null,
   summary = overview?.summary ?? null,
-  position = null,
+  positionAt = null,
   place = null,
   pickers = null,
   line = null,
@@ -31,7 +35,7 @@ export default function BotHeader({
     <PageTabs
       title="Bot de conferência"
       position={
-        position ?? (numbers ? describe(summary, overview.nightly) : null)
+        numbers ? describe(positionAt, summary, overview.nightly) : null
       }
       label="Partes do bot"
       tabs={TABS.map((tab) => ({
@@ -66,9 +70,9 @@ function noteOf(tab, overview, summary) {
   return `${formatInteger(overview.findings)} com achados`;
 }
 
-// "3 na fila · 962 conferidos hoje · rodada às 3h · Haiku 5.5, US$ 0,55 no mês": the numbers of the
-// bot in one line, under the title, so the tabs and their lists stand out
-function describe(summary, nightly) {
+// "Posição de 08/12 às 17h30 · 3 na fila · 962 conferidos hoje · rodada às 3h · Haiku 5.5, US$ 0,55 no
+// mês": the numbers of the bot in one line, under the title, so the tabs and their lists stand out
+function describe(positionAt, summary, nightly) {
   const { vision } = summary;
   const cost =
     vision.cost_this_month === null
@@ -76,6 +80,7 @@ function describe(summary, nightly) {
       : `${formatDollars(vision.cost_this_month)} no mês`;
 
   return [
+    positionAt && `Posição de ${formatMoment(positionAt)}`,
     `${formatInteger(summary.queued + summary.running)} na fila`,
     `${formatInteger(summary.done_today + summary.audited_today)} conferidos hoje`,
     nightlyText(nightly),
@@ -86,7 +91,7 @@ function describe(summary, nightly) {
 }
 
 // "rodada às 3h"
-export function nightlyText(nightly) {
+function nightlyText(nightly) {
   return nightly
     ? `rodada às ${nightlyTime(nightly)}`
     : "rodada da madrugada desligada";

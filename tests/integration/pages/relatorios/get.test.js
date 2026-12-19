@@ -38,18 +38,6 @@ function textOf(html) {
     .replace(/\s+/g, " ");
 }
 
-// A link of a filter, whatever the order of its attributes
-function chip(href, label, count, { current = false } = {}) {
-  const escape = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
-  const selected = current
-    ? '(?=[^>]*aria-current="page")'
-    : "(?![^>]*aria-current)";
-
-  return new RegExp(
-    `<a(?=[^>]*href="${escape(href)}")${selected}[^>]*>${escape(label)}<span[^>]*>${count}<`,
-  );
-}
-
 // A choice of a drop-down list (components/picker.js)
 function choice(href, label, count, { current = false } = {}) {
   const escape = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
@@ -232,21 +220,31 @@ describe("GET /relatorios", () => {
         );
 
         // 18:00 UTC is 15:00 in Brasília, and the cancelled contract stays out
+        expect(text).toContain("Posição de 05/12 às 15h00");
         expect(text).toContain(
-          "Todas as cidades · todos os envios · posição de 05/12 às 15h00 · 7 contratos",
+          "Todas as cidades · todos os envios · 7 contratos",
         );
         expect(text).toContain("Contratos 7 Todos os empreendimentos");
         expect(text).toContain("Aprovado 4 57,1%");
         expect(text).toContain("Com pendência 1 14,3%");
         expect(text).toContain("Aguardando conferência 1 14,3%");
 
-        // Each day as Brasília sees it, the newest first in the filter and the oldest first in the chart
-        expect(html).toMatch(
-          chip("/relatorios", "Todos", 7, { current: true }),
+        // Each day as Brasília sees it, the newest first in the list and the oldest first in the chart
+        expect(text).toContain(
+          "Envio Todos os envios Todos os envios 7 05/12 3",
         );
-        expect(html).toMatch(chip("/relatorios?envio=2026-12-05", "05/12", 3));
-        expect(html).toMatch(chip("/relatorios?envio=2026-12-04", "04/12", 3));
-        expect(html).toMatch(chip("/relatorios?envio=2026-12-03", "03/12", 1));
+        expect(html).toMatch(
+          choice("/relatorios", "Todos os envios", 7, { current: true }),
+        );
+        expect(html).toMatch(
+          choice("/relatorios?envio=2026-12-05", "05/12", 3),
+        );
+        expect(html).toMatch(
+          choice("/relatorios?envio=2026-12-04", "04/12", 3),
+        );
+        expect(html).toMatch(
+          choice("/relatorios?envio=2026-12-03", "03/12", 1),
+        );
         expect(text.indexOf("03/12 qui")).toBeLessThan(
           text.indexOf("04/12 sex"),
         );
@@ -291,13 +289,14 @@ describe("GET /relatorios", () => {
         const html = await getPage("/relatorios?envio=2026-12-04");
         const text = textOf(html);
 
+        expect(text).toContain("Posição de 05/12 às 15h00");
         expect(text).toContain(
-          "Todas as cidades · enviados em 04/12 · posição de 05/12 às 15h00 · 3 contratos",
+          "Todas as cidades · enviados em 04/12 · 3 contratos",
         );
         expect(text).toContain("Enviados em 04/12 3");
-        expect(html).toMatch(chip("/relatorios", "Todos", 7));
+        expect(html).toMatch(choice("/relatorios", "Todos os envios", 7));
         expect(html).toMatch(
-          chip("/relatorios?envio=2026-12-04", "04/12", 3, { current: true }),
+          choice("/relatorios?envio=2026-12-04", "04/12", 3, { current: true }),
         );
         // The day stays when a city is chosen
         expect(html).toMatch(
@@ -322,9 +321,8 @@ describe("GET /relatorios", () => {
         const html = await getPage("/relatorios?cidade=Cidade+Beta");
         const text = textOf(html);
 
-        expect(text).toContain(
-          "Cidade Beta · todos os envios · posição de 05/12 às 15h00 · 1 contrato",
-        );
+        expect(text).toContain("Posição de 05/12 às 15h00");
+        expect(text).toContain("Cidade Beta · todos os envios · 1 contrato");
         expect(html).toMatch(choice("/relatorios", "Todas as cidades", 7));
         expect(html).toMatch(
           choice("/relatorios?cidade=Cidade+Beta", "Cidade Beta", 1, {
@@ -439,9 +437,8 @@ describe("GET /relatorios", () => {
       const html = await getPage("/relatorios?cidade=Cidade+Alfa");
       const text = textOf(html);
 
-      expect(text).toContain(
-        "Cidade Alfa · todos os envios · posição de 06/12 às 15h00 · 1 contrato",
-      );
+      expect(text).toContain("Posição de 06/12 às 15h00");
+      expect(text).toContain("Cidade Alfa · todos os envios · 1 contrato");
       expect(text).toContain("Caio Corretor");
       expect(text).not.toContain("Ana Corretora");
       expect(text).not.toContain("Bruno Corretor");
@@ -453,8 +450,9 @@ describe("GET /relatorios", () => {
     test("Keeps every contract of a city without a launch date", async () => {
       const text = textOf(await getPage("/relatorios"));
 
+      expect(text).toContain("Posição de 06/12 às 15h00");
       expect(text).toContain(
-        "Todas as cidades · todos os envios · posição de 06/12 às 15h00 · 2 contratos",
+        "Todas as cidades · todos os envios · 2 contratos",
       );
       expect(text).toContain("Dani Corretora");
     });

@@ -232,7 +232,15 @@ describe("GET /bot/parecer", () => {
           /<a (?=[^>]*aria-current="page")[^>]*href="\/bot\/parecer">Parecer</,
         );
         expect(text).toContain(
-          "Todas as cidades · 1 de 6 em andamento pode ser aprovado · leitura de 04/12 às 15h00",
+          "Bot de conferência Posição de 04/12 às 15h00 · 0 na fila · 0 conferidos hoje",
+        );
+        expect(text).toContain(
+          "Todas as cidades · 1 de 6 em andamento pode ser aprovado Parecer",
+        );
+        // The search next to the city and the development, and the contracts by development
+        expect(html).toContain('aria-label="Buscar na lista"');
+        expect(text).toContain(
+          "Pode aprovar 1 contrato Código Identificador Corretor Atendente Status Parecer Residencial Alfa 1 contrato",
         );
         // The cards
         expect(text).toContain("Pode aprovar 1 16,7% dos 6 em andamento");

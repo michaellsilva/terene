@@ -30,6 +30,7 @@
   color: var(--ink-secondary);
   font-size: 15px;
   text-decoration: none;
+  white-space: nowrap;
 }
 
 .tab:hover {
@@ -77,11 +78,25 @@
   font-size: 14px;
 }
 
-@media (max-width: 640px) {
+/* A phone: the tabs in a strip that scrolls sideways, as the statuses of the page of contracts */
+@media (max-width: 860px) {
   .tabs {
-    gap: 0 18px;
+    position: relative;
+    flex-wrap: nowrap;
+    gap: 0 20px;
+    overflow-x: auto;
+    margin-right: -16px;
+    margin-left: -16px;
+    padding: 0 16px;
+    scrollbar-width: none;
   }
 
+  .tab {
+    margin: 0;
+  }
+}
+
+@media (max-width: 640px) {
   .tabLine {
     flex-direction: column;
     align-items: flex-start;

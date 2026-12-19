@@ -11,48 +11,6 @@
   margin-right: auto;
 }
 
-.position {
-  margin: 0;
-  color: var(--ink-secondary);
-  font-size: 13px;
-}
-
-.searchBox {
-  position: relative;
-  width: 300px;
-}
-
-.searchBox svg {
-  position: absolute;
-  top: 50%;
-  left: 12px;
-  color: var(--ink-secondary);
-  transform: translateY(-50%);
-  pointer-events: none;
-}
-
-.search {
-  width: 100%;
-  height: 40px;
-  padding: 0 12px 0 36px;
-  border: 1px solid #cfcfcf;
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--ink);
-  font: inherit;
-  font-size: 14px;
-}
-
-.search::placeholder {
-  color: #757575;
-  opacity: 1;
-}
-
-.search:focus-visible {
-  border-color: var(--focus);
-  outline: 1px solid var(--focus);
-}
-
 /* The statuses */
 .tabs {
   display: flex;
@@ -627,7 +585,7 @@
 /* Where the columns do not fit, so the buttons of a row would be out of sight: each contract in a card,
    with the ones of a development one under the other */
 @media (max-width: 1140px) {
-  .searchBox {
+  .header .searchBox {
     width: 100%;
   }
 
@@ -827,18 +785,13 @@
 
   /* The search comes before the place, which is chosen less often */
   .heading,
-  .searchBox {
+  .header .searchBox {
     order: -1;
     width: 100%;
   }
 
   .heading {
     margin: 0 0 4px;
-  }
-
-  .search {
-    height: 44px;
-    font-size: 16px;
   }
 
   .tabs {

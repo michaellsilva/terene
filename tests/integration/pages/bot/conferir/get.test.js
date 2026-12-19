@@ -126,6 +126,12 @@ describe("GET /bot/conferir", () => {
           /<a (?=[^>]*aria-current="page")[^>]*href="\/bot\/conferir">Conferir</,
         );
         expect(text).toContain("Escolher contratos 2 contratos");
+        // The search next to the city and the development, and the contracts by development
+        expect(html).toContain('aria-label="Buscar na lista"');
+        expect(text).toContain(
+          "Corretor Atendente Status Último parecer Residencial Alfa 2 contratos",
+        );
+        expect(html).toContain('aria-label="Selecionar QD 01 LT 01"');
         expect(text).toContain("QD 01 LT 01");
         expect(text).toContain("QD 01 LT 02");
         expect(text).not.toContain("QD 01 LT 03");

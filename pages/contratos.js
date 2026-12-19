@@ -4,6 +4,7 @@ import { useRouter } from "next/router";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { countOf, formatInteger, formatMoment } from "#components/format.js";
 import ChipRow from "#components/chip-row.js";
+import { groupByDevelopment } from "#components/contract-groups.js";
 import ForbiddenPage from "#components/forbidden-page.js";
 import NoCities from "#components/no-cities.js";
 import { AlertIcon, Notice } from "#components/notice.js";
@@ -13,6 +14,7 @@ import PendencyCell, {
 } from "#components/pendency-cell.js";
 import Picker from "#components/picker.js";
 import PlacePickers from "#components/place-pickers.js";
+import SearchBox from "#components/search-box.js";
 import TopBar from "#components/top-bar.js";
 import controller from "#infra/controller.js";
 import { ServiceError, ValidationError } from "#infra/errors.js";
@@ -608,7 +610,7 @@ function ContractsContent({ user, list, databaseError }) {
         <header className={styles.header}>
           <div className={styles.heading}>
             <h1 className={layout.title}>Contratos</h1>
-            <p className={styles.position}>{describePosition(list)}</p>
+            <p className={layout.position}>{describePosition(list)}</p>
           </div>
           {list?.latestReading && !seesNoCity && (
             <>
@@ -619,9 +621,14 @@ function ContractsContent({ user, list, databaseError }) {
                 }
               />
               <SearchBox
-                search={search}
-                onSearch={setSearch}
-                showReviewer={authorization.canSeeReviewers(user)}
+                className={styles.searchBox}
+                value={search}
+                onChange={setSearch}
+                placeholder={
+                  authorization.canSeeReviewers(user)
+                    ? "Corretor, atendente, QD 12, código"
+                    : "Corretor, QD 12, código"
+                }
               />
             </>
           )}
@@ -706,50 +713,6 @@ function ContractsContent({ user, list, databaseError }) {
         )}
       </main>
     </>
-  );
-}
-
-// Finds a word in any column (models/contract-search.js)
-function SearchBox({ search, onSearch, showReviewer }) {
-  return (
-    <div className={styles.searchBox}>
-      <svg
-        width="16"
-        height="16"
-        viewBox="0 0 16 16"
-        aria-hidden="true"
-        focusable="false"
-      >
-        <circle
-          cx="7"
-          cy="7"
-          r="4.5"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.6"
-        />
-        <path
-          d="M10.5 10.5L14 14"
-          stroke="currentColor"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-        />
-      </svg>
-      <input
-        type="search"
-        className={styles.search}
-        value={search}
-        onChange={(event) => onSearch(event.target.value)}
-        placeholder={
-          showReviewer
-            ? "Corretor, atendente, QD 12, código"
-            : "Corretor, QD 12, código"
-        }
-        aria-label="Buscar na lista"
-        autoComplete="off"
-        spellCheck={false}
-      />
-    </div>
   );
 }
 
@@ -1170,26 +1133,6 @@ function ContractTable({
       )}
     </section>
   );
-}
-
-// The list comes by city and development (models/contract.js): one group for each. A development's name
-// may repeat in another city, so the city is part of the key.
-function groupByDevelopment(contracts) {
-  const groups = new Map();
-
-  for (const item of contracts) {
-    const key = JSON.stringify([item.city, item.development]);
-    const group = groups.get(key) ?? {
-      key,
-      city: item.city,
-      development: item.development,
-      contracts: [],
-    };
-    group.contracts.push(item);
-    groups.set(key, group);
-  }
-
-  return [...groups.values()];
 }
 
 // Reads this one contract again. It spins while it works and turns into a check mark once the contract

@@ -4,6 +4,7 @@ import auditRules from "#models/audit-rules.js";
 import authorization from "#models/authorization.js";
 import contract from "#models/contract.js";
 import contractStatus from "#models/contract-status.js";
+import readingPosition from "#models/reading-position.js";
 import reviewRules from "#models/review-rules.js";
 
 // The review bot's opinion of each contract still on its way (models/review-rules.js), from what the
@@ -25,7 +26,7 @@ const RULES = String(reviewRules.version);
 const FRESH_MS = 26 * 60 * 60 * 1000;
 
 const LATEST_READING =
-  "SELECT id, finished_at FROM readings WHERE status = 'done' ORDER BY finished_at DESC LIMIT 1;";
+  "SELECT id, finished_at, cities FROM readings WHERE status = 'done' ORDER BY finished_at DESC LIMIT 1;";
 
 // $1 is the reading, $2 the statuses, $3 the cities and $4 the contracts, each null for all of them
 const OPEN_CONTRACTS = `
@@ -146,6 +147,12 @@ async function listLatest({
     latestReading: reading && {
       id: reading.id,
       finished_at: reading.finished_at.toISOString(),
+      // When the contracts shown were read: of the city chosen, or the oldest time of the user's cities
+      position_at: readingPosition.positionOf(reading, (item) =>
+        place.city
+          ? item.name === place.city
+          : authorization.canSeeCity(user, item.code),
+      ),
     },
     cities: place.cities,
     city: place.city,

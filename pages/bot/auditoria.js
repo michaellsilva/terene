@@ -3,6 +3,8 @@ import { useRouter } from "next/router";
 import { useEffect, useState } from "react";
 import BotHeader from "#components/bot-tabs.js";
 import ChipRow from "#components/chip-row.js";
+import ContractGroups from "#components/contract-groups.js";
+import { Bar, Card } from "#components/dashboard-card.js";
 import ForbiddenPage from "#components/forbidden-page.js";
 import {
   countOf,
@@ -14,6 +16,7 @@ import NoCities from "#components/no-cities.js";
 import { Notice } from "#components/notice.js";
 import { Cards } from "#components/report-parts.js";
 import PlacePickers from "#components/place-pickers.js";
+import SearchBox, { HeaderTools } from "#components/search-box.js";
 import TopBar from "#components/top-bar.js";
 import controller from "#infra/controller.js";
 import { ServiceError, ValidationError } from "#infra/errors.js";
@@ -21,6 +24,8 @@ import auditRules from "#models/audit-rules.js";
 import audit from "#models/audit.js";
 import authorization from "#models/authorization.js";
 import botReview from "#models/bot-review.js";
+import contractSearch from "#models/contract-search.js";
+import board from "../../styles/bot-dashboard.module.css";
 import lists from "../../styles/list.module.css";
 import layout from "../../styles/layout.module.css";
 import styles from "../../styles/report.module.css";
@@ -95,6 +100,7 @@ function AuditContent({ user, list, overview = null, databaseError }) {
   const [queueHint, setQueueHint] = useState(false);
   const [requesting, setRequesting] = useState(false);
   const [requestError, setRequestError] = useState(null);
+  const [search, setSearch] = useState("");
   const running = activeRun !== null;
   const canRun = authorization.can(user, "create:audit_run");
   const seesNoCity = authorization.visibleCities(user)?.length === 0;
@@ -199,16 +205,24 @@ function AuditContent({ user, list, overview = null, databaseError }) {
         <BotHeader
           current="audit"
           overview={list?.latestReading && !seesNoCity ? overview : null}
+          positionAt={list?.latestReading?.position_at ?? null}
           place={list}
           pickers={
             list?.latestReading &&
             !seesNoCity && (
-              <PlacePickers
-                data={list}
-                hrefFor={(place) =>
-                  hrefFor({ ...place, verdict: list.verdict })
-                }
-              />
+              <HeaderTools>
+                <PlacePickers
+                  data={list}
+                  hrefFor={(place) =>
+                    hrefFor({ ...place, verdict: list.verdict })
+                  }
+                />
+                <SearchBox
+                  value={search}
+                  onChange={setSearch}
+                  placeholder="Corretor, atendente, QD 12, código"
+                />
+              </HeaderTools>
             )
           }
           line={list?.latestReading && !seesNoCity ? describe(list) : null}
@@ -262,12 +276,14 @@ function AuditContent({ user, list, overview = null, databaseError }) {
           <>
             <Filters list={list} />
             <Cards cards={cardsOf(list)} />
-            {list.finding_counts.length > 0 && <Findings list={list} />}
-            {list.reviewers.some(({ findings }) => findings > 0) && (
-              <Reviewers list={list} />
+            {list.finding_counts.length > 0 && (
+              <div className={board.halves}>
+                <Findings list={list} />
+                <Reviewers list={list} />
+              </div>
             )}
             {list.agreement.subjects.length > 0 && <Agreement list={list} />}
-            <ContractTable list={list} />
+            <ContractList list={list} search={search} />
           </>
         )}
       </main>
@@ -305,6 +321,7 @@ function Filters({ list }) {
     <div className={styles.filters}>
       <ChipRow
         label="Resultado"
+        picker="phone"
         items={[
           ...auditRules.verdicts.map((verdict) => ({
             key: verdict.id,
@@ -344,76 +361,71 @@ function cardsOf(list) {
   }));
 }
 
+// What the audit found, the most found first: a contract counts in each thing it lacks
 function Findings({ list }) {
+  const color = auditRules.findVerdict("findings").color;
+  const max = list.finding_counts[0].count;
+
   return (
-    <section className={styles.section} aria-labelledby="findings-title">
-      <h2 id="findings-title" className={styles.sectionTitle}>
-        O que falta
-      </h2>
-      <div className={styles.tableScroll}>
-        <table className={styles.table}>
-          <thead>
-            <tr>
-              <th scope="col">Achado</th>
-              <th scope="col">Tipo</th>
-              <th scope="col">Contratos</th>
-            </tr>
-          </thead>
-          <tbody>
-            {list.finding_counts.map((finding) => (
-              <tr key={finding.key}>
-                <td>{finding.label}</td>
-                <td>
-                  {
-                    auditRules.groups.find(({ id }) => id === finding.group)
-                      ?.label
-                  }
-                </td>
-                <td className={styles.age}>{formatInteger(finding.count)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
+    <Card title="O que falta" detail="contratos">
+      <ul className={board.items}>
+        {list.finding_counts.map((finding) => (
+          <li key={finding.key} className={board.lack}>
+            <span>
+              {finding.label}
+              <span className={board.kind}>
+                {
+                  auditRules.groups.find(({ id }) => id === finding.group)
+                    ?.label
+                }
+              </span>
+            </span>
+            <Bar count={finding.count} max={max} color={color} />
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }
 
 // Only who reviewed a contract the audit already read: the others have no part to show yet
 function Reviewers({ list }) {
+  const color = auditRules.findVerdict("findings").color;
   const reviewers = list.reviewers
     .map((reviewer) => ({
       ...reviewer,
       audited: reviewer.findings + reviewer.clear + reviewer.unknown,
     }))
     .filter(({ audited }) => audited > 0);
+  const max = Math.max(...reviewers.map(({ findings }) => findings));
 
   return (
-    <section className={styles.section} aria-labelledby="reviewers-title">
-      <h2 id="reviewers-title" className={styles.sectionTitle}>
-        Por atendente
-      </h2>
-      <div className={styles.tableScroll}>
-        <table className={styles.table}>
+    <Card title="Por atendente">
+      <div className={board.scroll}>
+        <table className={board.table}>
           <thead>
             <tr>
               <th scope="col">Atendente</th>
               <th scope="col">Com achados</th>
-              <th scope="col">Auditados</th>
-              <th scope="col">Parte com achados</th>
+              <th scope="col" className={board.number}>
+                Auditados
+              </th>
+              <th scope="col" className={board.number}>
+                Parte com achados
+              </th>
             </tr>
           </thead>
           <tbody>
             {reviewers.map((reviewer) => (
               <tr key={reviewer.reviewer ?? "nobody"}>
                 <td>{reviewer.reviewer ?? "Sem atendente"}</td>
-                <td className={styles.age}>
-                  {formatInteger(reviewer.findings)}
+                <td className={board.barCell}>
+                  <Bar count={reviewer.findings} max={max} color={color} />
                 </td>
-                <td className={styles.age}>
+                <td className={board.number}>
                   {formatInteger(reviewer.audited)}
                 </td>
-                <td className={styles.age}>
+                <td className={board.number}>
                   {formatShare(reviewer.findings, reviewer.audited)}
                 </td>
               </tr>
@@ -421,50 +433,64 @@ function Reviewers({ list }) {
           </tbody>
         </table>
       </div>
-    </section>
+    </Card>
   );
 }
 
 // The audit next to what the reviewers ask for in the chat of the same contracts, subject by subject
 function Agreement({ list }) {
   return (
-    <section className={styles.section} aria-labelledby="agreement-title">
-      <h2 id="agreement-title" className={styles.sectionTitle}>
-        Auditoria e conferentes
-      </h2>
-      <div className={styles.tableScroll}>
-        <table className={styles.table}>
-          <thead>
-            <tr>
-              <th scope="col">Assunto</th>
-              <th scope="col">Conferentes pedem</th>
-              <th scope="col">Auditoria também aponta</th>
-              <th scope="col">Só lendo o documento</th>
-              <th scope="col">Só a auditoria aponta</th>
-            </tr>
-          </thead>
-          <tbody>
-            {list.agreement.subjects.map((subject) => (
-              <tr key={subject.subject}>
-                <td>{subject.label}</td>
-                <td className={styles.age}>{formatInteger(subject.asked)}</td>
-                <td className={styles.age}>{formatInteger(subject.matched)}</td>
-                <td className={styles.age}>{formatInteger(subject.beyond)}</td>
-                <td className={styles.age}>
-                  {formatInteger(subject.audit_only)}
-                </td>
+    <div className={board.whole}>
+      <Card title="Auditoria e conferentes">
+        <div className={board.scroll}>
+          <table className={board.table}>
+            <thead>
+              <tr>
+                <th scope="col">Assunto</th>
+                <th scope="col" className={board.number}>
+                  Conferentes pedem
+                </th>
+                <th scope="col" className={board.number}>
+                  Auditoria também aponta
+                </th>
+                <th scope="col" className={board.number}>
+                  Só lendo o documento
+                </th>
+                <th scope="col" className={board.number}>
+                  Só a auditoria aponta
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
+            </thead>
+            <tbody>
+              {list.agreement.subjects.map((subject) => (
+                <tr key={subject.subject}>
+                  <td>{subject.label}</td>
+                  <td className={board.number}>
+                    {formatInteger(subject.asked)}
+                  </td>
+                  <td className={board.number}>
+                    {formatInteger(subject.matched)}
+                  </td>
+                  <td className={board.number}>
+                    {formatInteger(subject.beyond)}
+                  </td>
+                  <td className={board.number}>
+                    {formatInteger(subject.audit_only)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+    </div>
   );
 }
 
-function ContractTable({ list }) {
-  const showCity = list.city === null && list.cities.length > 1;
-  const showDevelopment = list.development === null;
+// The contracts by development; the search finds a word in any column
+function ContractList({ list, search }) {
+  const searching = contractSearch.isActive(search);
+  const shown = contractSearch.filter(list.contracts, search);
   const verdict =
     list.verdict === auditRules.allVerdicts
       ? null
@@ -472,56 +498,35 @@ function ContractTable({ list }) {
 
   return (
     <section className={lists.list} aria-labelledby="list-title">
-      <div className={lists.listHeader}>
-        <h2 id="list-title" className={lists.listTitle}>
+      <div className={lists.toolbar}>
+        <h2 id="list-title" className={lists.title}>
           {verdict?.label ?? "Todos os contratos"}
-          <span className={lists.listCount}>
-            {countOf(list.contracts.length, "contrato", "contratos")}
+          <span className={lists.count}>
+            {searching
+              ? `${formatInteger(shown.length)} de ${countOf(list.contracts.length, "contrato", "contratos")}`
+              : countOf(list.contracts.length, "contrato", "contratos")}
           </span>
         </h2>
       </div>
 
-      {list.contracts.length === 0 ? (
-        <p className={lists.listEmpty}>Nenhum contrato neste filtro.</p>
+      {shown.length === 0 ? (
+        <p className={lists.listEmpty}>
+          {searching
+            ? "Nenhum contrato da lista tem o que foi buscado."
+            : "Nenhum contrato neste filtro."}
+        </p>
       ) : (
-        <div className={lists.tableScroll}>
-          <table className={lists.table}>
-            <thead>
-              <tr>
-                <th scope="col" className={lists.unit}>
-                  Código
-                </th>
-                {showCity && <th scope="col">Cidade</th>}
-                {showDevelopment && <th scope="col">Empreendimento</th>}
-                <th scope="col" className={lists.unit}>
-                  Identificador
-                </th>
-                <th scope="col">Corretor</th>
-                <th scope="col">Atendente</th>
-                <th scope="col">Auditoria</th>
-              </tr>
-            </thead>
-            <tbody>
-              {list.contracts.map((item) => (
-                <tr key={item.source_code}>
-                  <td className={lists.unit}>{item.source_code}</td>
-                  {showCity && <td>{item.city ?? "–"}</td>}
-                  {showDevelopment && <td>{item.development}</td>}
-                  <td className={lists.unit}>
-                    {item.block !== null
-                      ? `QD ${item.block} LT ${item.lot}`
-                      : item.identifier}
-                  </td>
-                  <td>{item.broker ?? "–"}</td>
-                  <td>{item.reviewer ?? "–"}</td>
-                  <td>
-                    <AuditCell item={item} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ContractGroups
+          contracts={shown}
+          all={list.contracts}
+          searching={searching}
+          showCity={list.city === null && list.cities.length > 1}
+          showStatus={false}
+          detail={{
+            label: "Auditoria",
+            render: (item) => <AuditCell item={item} />,
+          }}
+        />
       )}
     </section>
   );

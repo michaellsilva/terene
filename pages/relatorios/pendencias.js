@@ -21,6 +21,7 @@ import {
   ExportButtons,
   imageHrefFor,
   Legend,
+  positionOf,
   ReportTabs,
   StackedBar,
 } from "#components/report-parts.js";
@@ -94,6 +95,11 @@ function PendenciesContent({ user, pendencies, databaseError }) {
       <main className={`${layout.page} ${layout.wide} ${className}`}>
         <ReportTabs
           current="pendencies"
+          position={
+            pendencies?.reading && !seesNoCity
+              ? positionOf(pendencies.reading)
+              : null
+          }
           place={pendencies}
           pickers={
             pendencies?.reading &&
@@ -336,7 +342,7 @@ function ageOf(days) {
   return days === null ? "–" : formatAge(days);
 }
 
-// "Cidade Alfa · 137 contratos de 41 corretores · posição de 06/12 às 14h22"
+// "Cidade Alfa · 137 contratos de 41 corretores"; the time of the reading is under the title
 function describe(pendencies) {
   if (!pendencies.reading) {
     return "Nenhuma leitura concluída ainda.";
@@ -347,7 +353,6 @@ function describe(pendencies) {
   return [
     placeOf(pendencies),
     `${countOf(pendencies.total, "contrato", "contratos")} de ${countOf(named, "corretor", "corretores")}`,
-    `posição de ${formatMoment(pendencies.reading.finished_at)}`,
   ].join(" · ");
 }
 

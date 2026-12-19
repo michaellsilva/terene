@@ -224,8 +224,11 @@ describe("GET /bot/auditoria", () => {
         expect(text).toContain(
           "Parte com achados Atendente Ana 1 2 50,0% Atendente Bia 0 1 0,0% Com achados 1 contrato",
         );
-        // The contract and its findings
-        expect(text).toContain("Com achados 1 contrato");
+        // The contract and its findings, by development, with the search next to the city
+        expect(html).toContain('aria-label="Buscar na lista"');
+        expect(text).toContain(
+          "Com achados 1 contrato Código Identificador Corretor Atendente Auditoria Residencial Alfa 1 contrato",
+        );
         expect(text).toContain(
           "QD 01 LT 02 Corretor Um Atendente Ana Nome da mãe em branco Endereço secundário em branco 1 contato de referência (mínimo 2) Falta anexar: certidão de nascimento Conferir nos anexos: documento de identidade",
         );

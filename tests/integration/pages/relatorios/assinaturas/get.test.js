@@ -270,8 +270,9 @@ describe("GET /relatorios/assinaturas", () => {
 
         // 18:00 UTC is 15:00 in Brasília
         expect(text).toContain(
-          "Todas as cidades · 7 de 11 aprovados · posição de 05/12 às 15h00",
+          "Posição de 05/12 às 15h00 · assinaturas de 05/12 às 15h40",
         );
+        expect(text).toContain("Todas as cidades · 7 de 11 aprovados");
         expect(text).toContain("Sem assinatura 7 63,6% dos 11 aprovados");
         expect(text).toContain("Falta o comprador 5 o corretor já assinou");
         expect(text).toContain(
@@ -368,8 +369,9 @@ describe("GET /relatorios/assinaturas", () => {
         const text = textOf(html);
 
         expect(text).toContain(
-          "Cidade Beta · 1 de 1 aprovado · posição de 05/12 às 15h00",
+          "Posição de 05/12 às 15h00 · assinaturas de 05/12 às 15h40",
         );
+        expect(text).toContain("Cidade Beta · 1 de 1 aprovado");
         // One development and only Aprovado: no column for either
         expect(text).toContain("11 QD 9 LT 9 Lia Atendente Falta o comprador");
         // A name in capitals reads as "Nome Sobrenome", on the screen and on the sheet
