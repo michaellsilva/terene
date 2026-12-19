@@ -451,6 +451,18 @@
           "attendant": "isAttendant"
         }
       },
+      "limits": {
+        "path": "/limits",
+        "body": {},
+        "bodyFormat": "json",
+        "general": "data.general",
+        "items": "data.users",
+        "fields": {
+          "code": "userId",
+          "limit": "user.maxReviews",
+          "teams": { "items": "user.memberships", "name": "team.name" }
+        }
+      },
       "path": "/assign",
       "body": {
         "sale": "{contract}",

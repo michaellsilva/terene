@@ -168,8 +168,13 @@ async function findById(id, user) {
 
 // Run by the worker for each refresh in the queue. A contract action (models/contract-action.js) passes
 // the connection it already has. With onTheirWay (the review bot, models/bot-review.js) the chat and the
-// signatures of a contract on its way are read whatever its status, as the nightly round does.
-async function run(refreshId, { connection: given, onTheirWay = false } = {}) {
+// signatures of a contract on its way are read whatever its status, as the nightly round does, and of a
+// contract awaiting review, who may receive it, unless receivers is false (the reading after a
+// "Direcionar atendimento" was written).
+async function run(
+  refreshId,
+  { connection: given, onTheirWay = false, receivers = true } = {},
+) {
   const started = await database.query({
     text: "UPDATE contract_refreshes SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING contract_id;",
     values: [refreshId],
@@ -203,10 +208,11 @@ async function run(refreshId, { connection: given, onTheirWay = false } = {}) {
       withSignature(stored.status)
         ? signature.checkContract(connection, stored)
         : null,
-      onTheirWay && stored.status === "awaiting" && connection.writes?.assign
-        ? connection
-            .readAttendants(stored.source_code)
-            .then((people) => attendants.save(stored.city_code, people))
+      onTheirWay &&
+      receivers &&
+      stored.status === "awaiting" &&
+      connection.writes?.assign
+        ? readAttendants(connection, stored, { limits: !given })
         : null,
     ]);
 
@@ -265,6 +271,24 @@ async function run(refreshId, { connection: given, onTheirWay = false } = {}) {
   }
 }
 
+// Who may receive the contract, saved as the city's list. With "limits" (a refresh asked for on the
+// screen, for a menu or for handing out the city's contracts) and the limits in the profile, also how
+// many contracts each one may have in review at once and their teams; the list is saved first, so a
+// failure of the limits leaves it there.
+async function readAttendants(connection, stored, { limits }) {
+  await attendants.save(
+    stored.city_code,
+    await connection.readAttendants(stored.source_code),
+  );
+
+  if (limits && connection.writes.reviewLimits) {
+    await attendants.saveLimits(
+      stored.city_code,
+      await connection.readReviewLimits(),
+    );
+  }
+}
+
 async function saveContract(refreshId, contractId, listed, timeZone) {
   const result = await database.query({
     text: SAVE_CONTRACT,
@@ -310,7 +334,11 @@ async function recordFailure(refreshId, error) {
 // already on its way for the contract (someone's click) is waited for first.
 const ACTIVE_WAIT_MS = 120_000;
 
-async function readNow(contractId, connection, { onTheirWay = false } = {}) {
+async function readNow(
+  contractId,
+  connection,
+  { onTheirWay = false, receivers = true } = {},
+) {
   const giveUpAt = Date.now() + ACTIVE_WAIT_MS;
 
   while (Date.now() < giveUpAt) {
@@ -321,7 +349,7 @@ async function readNow(contractId, connection, { onTheirWay = false } = {}) {
 
     if (inserted.rowCount === 1) {
       const { id } = inserted.rows[0];
-      await run(id, { connection, onTheirWay });
+      await run(id, { connection, onTheirWay, receivers });
       const { rows } = await database.query({
         text: "SELECT status, status_before, status_after, error FROM contract_refreshes WHERE id = $1;",
         values: [id],

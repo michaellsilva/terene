@@ -431,6 +431,45 @@ async function waitForContractAction(id) {
   }
 }
 
+// Hands out the city's contracts awaiting review among the people of those codes
+async function requestDistribution(city, people, options = {}) {
+  const response = await fetch(
+    `${origin}/api/v1/contract-distributions`,
+    await asApprover({
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ city, people, ...options }),
+    }),
+  );
+
+  if (response.status !== 201) {
+    throw new Error(
+      `Distribution request returned ${response.status}: ${await response.text()}`,
+    );
+  }
+
+  return response.json();
+}
+
+// Waits until the worker finishes the last contract of the distribution, however each one ends
+async function waitForDistribution(id) {
+  return retry(fetchDistribution, waitingFor(60));
+
+  async function fetchDistribution() {
+    const response = await fetch(
+      `${origin}/api/v1/contract-distributions/${id}`,
+      await asApprover(),
+    );
+    const distribution = await response.json();
+
+    if (distribution.status !== "done") {
+      throw new Error(`Distribution is still ${distribution.status}`);
+    }
+
+    return distribution;
+  }
+}
+
 async function stopDatabase() {
   await compose("stop", "database");
 }
@@ -527,6 +566,8 @@ const orchestrator = {
   waitForContractRefresh,
   requestContractAction,
   waitForContractAction,
+  requestDistribution,
+  waitForDistribution,
   requestAuditRun,
   waitForAuditRun,
   sendNightlyJob,
