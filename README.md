@@ -107,7 +107,7 @@ Durante o dia, as leituras são pedidas na tela. Às 3h (horário de Brasília) 
 
 ### Ritmo e limites do dia
 
-O Terene pesa no sistema de origem como uma pessoa usando-o: o worker manda um pedido de cada vez, venha ele da leitura, da varredura, da auditoria, do bot ou do "Atualizar", e espera 5 segundos entre o fim de um e o começo do próximo. Os pedidos de trabalhos diferentes esperam a vez uns dos outros, por isso o "Atualizar" e o menu levam meio minuto ou mais, e a rodada da madrugada, uma hora ou duas. `SOURCE_PAUSE_MS` muda os 5 segundos (5000).
+O Terene pesa no sistema de origem como uma pessoa usando-o: o worker manda um pedido de cada vez, venha ele da leitura, da varredura, da auditoria, do bot ou do "Atualizar", e espera 5 segundos entre o fim de um e o começo do próximo. Os pedidos de trabalhos diferentes esperam a vez uns dos outros, por isso o "Atualizar" e o menu levam meio minuto ou mais, e a rodada da madrugada, uma hora ou duas. `SOURCE_PAUSE_MS` muda os 5 segundos (5000). Para pesar ainda menos, `READING_CHATS=off` tira os chats das leituras (veja [Pendências](#pendências)).
 
 Os dois pedidos que mais pesam têm um limite por dia (horário de Brasília), contado no banco:
 
@@ -184,6 +184,8 @@ Em Com pendência e Aprovado com pendência, a lista tem a coluna "Pendência", 
 - Quem escreveu por último e quando, sem o texto.
 
 Fora da leitura da madrugada (a rodada do lançamento, o "Ler agora"), o chat lido há menos de 2 horas não é lido de novo enquanto o contrato tiver o mesmo status daquela leitura: o pedido de um conferente quase sempre vem com uma mudança de status, e é o chat que mais pesa no sistema de origem. O contrato que mudou de status, o que nunca teve o chat lido e o que teve o chat recusado são lidos sempre; a leitura da madrugada lê todos; o "Atualizar" e o menu de ações leem o chat do contrato na hora. Esses chats saem do total da leitura, e o log do worker conta quantos ficaram de fora. `CHAT_KEPT_MINUTES` muda as 2 horas (120), e 0 lê todos os chats em toda leitura.
+
+`READING_CHATS=off` tira os chats de toda leitura, a da madrugada também. A leitura só atualiza quantos contratos há em cada status, e cada contrato fica com a pendência lida por último; o que entrou em pendência depois mostra "Chat ainda não lido.". O "Atualizar", o menu de ações e o bot continuam lendo o chat do contrato deles. Sem a variável, a leitura lê os chats; qualquer valor que não seja `on` os desliga.
 
 Nada pessoal é guardado: nem o texto da conversa, nem o nome de quem falta assinar (só se é corretor ou comprador). O nome do cliente, números (CPF, RG, telefone, datas) e e-mails são mascarados nas listas da conferência automática e nas descrições das solicitações; uma descrição que era só uma data, um número ou o nome do cliente é descartada. Outros nomes escritos na descrição, como o de um cônjuge, não são reconhecidos. Se o sistema recusar um chat, fica o que foi visto na leitura anterior, com o aviso ao lado.
 

@@ -175,8 +175,8 @@ async function findKnownCities() {
 }
 
 // Run by the worker for each reading in the queue. Once the contracts are saved the reading is done,
-// and it goes on to read the chat of the contracts with a pendência; the signal stops that between two
-// chats when the worker shuts down.
+// and it goes on to read the chat of the contracts with a pendência, unless the chats are out of the
+// readings (READING_CHATS); the signal stops that between two chats when the worker shuts down.
 async function collect(readingId, { signal, sweepAfter = false } = {}) {
   const started = await database.query({
     text: "UPDATE readings SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING id, only_cities;",
@@ -198,7 +198,7 @@ async function collect(readingId, { signal, sweepAfter = false } = {}) {
   });
   const onTheirWay = readsOnTheirWay(connection, sweepAfter);
 
-  if (connection?.readsChat) {
+  if (readsChats(connection)) {
     await pendency.readChats(readingId, connection, {
       signal,
       onTheirWay,
@@ -221,6 +221,17 @@ async function collect(readingId, { signal, sweepAfter = false } = {}) {
       );
     }
   }
+}
+
+// READING_CHATS=off takes the chats out of every reading, the nightly one too: the list alone gives how
+// many contracts there are in each status, and each contract keeps the pendência read last. The
+// "Atualizar" of a row and the review bot still read the chat of their contract. Any value but "on"
+// turns the chats off; left out, the readings read them.
+function readsChats(connection) {
+  return (
+    connection?.readsChat === true &&
+    (process.env.READING_CHATS ?? "on").trim() === "on"
+  );
 }
 
 // The bot only has an opinion where the registrations are audited: without that in the profile, a
@@ -402,8 +413,9 @@ async function save(
   { onTheirWay = false, partial = false } = {},
 ) {
   const chatStatuses = pendency.statusesOf({ onTheirWay });
+  // No chats to read: null, as the pages show a reading without them
   const chatTotalOf = (some) =>
-    connection.readsChat
+    readsChats(connection)
       ? some.filter((contract) => chatStatuses.includes(contract.status)).length
       : null;
   const citiesWithCounters = cities.map((city) => {
