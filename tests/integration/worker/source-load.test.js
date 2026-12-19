@@ -1,3 +1,4 @@
+import retry from "async-retry";
 import database from "#infra/database.js";
 import fakeSource from "#tests/fake-source.js";
 import orchestrator from "#tests/orchestrator.js";
@@ -10,6 +11,7 @@ const {
   sourceProposal,
   sourcePerson,
   signersOf,
+  correctionRequest,
 } = fakeSource;
 const PAUSE_MS = 150;
 const LIMITED =
@@ -89,6 +91,34 @@ function openRequests(ids) {
       signersOf({ broker: SIGNATURE.signed, buyer: SIGNATURE.waiting }),
     );
   }
+}
+
+function pending(id) {
+  return sourceContract(id, { review: { status: STATUS.pending } });
+}
+
+// The pendência of each contract with one, by code
+async function pendencies() {
+  const response = await fetch(
+    `${orchestrator.origin}/api/v1/contracts?${new URLSearchParams({ status: "pending", signature: "all" })}`,
+    await orchestrator.asOperator(),
+  );
+  expect(response.status).toBe(200);
+  const body = await response.json();
+
+  return Object.fromEntries(
+    body.contracts.map((contract) => [contract.source_code, contract.pendency]),
+  );
+}
+
+// A reviewer's request still open in the chat of the contract
+function askedFor(id) {
+  source.setChat(id, [
+    correctionRequest(id * 100, "2026-12-01T10:00:00.000", {
+      field: "Documents › Address",
+      note: "ENVIAR O COMPROVANTE DE ENDEREÇO",
+    }),
+  ]);
 }
 
 // What the worker counted today, by kind
@@ -259,6 +289,93 @@ describe("Worker process", () => {
         ],
       });
       expect(await usedToday()).toEqual({ registration: 9 });
+    });
+  });
+
+  describe("The readings without the chats (READING_CHATS=off)", () => {
+    beforeAll(async () => {
+      worker = await orchestrator.startWorker({
+        env: { READING_CHATS: "off" },
+      });
+    });
+
+    afterAll(async () => {
+      await orchestrator.stopWorker(worker);
+    });
+
+    test("A reading counts the contracts from the list alone, without opening a chat", async () => {
+      askedFor(1);
+
+      const reading = await read([pending(1), pending(2), sourceContract(3)]);
+
+      expect(source.state.chatRequests).toEqual([]);
+      expect(reading).toMatchObject({
+        status: "done",
+        contract_count: 3,
+        chat_total: null,
+        chat_finished_at: null,
+        cities: [expect.objectContaining({ code: "10", chat_total: null })],
+      });
+      expect(await pendencies()).toEqual({
+        1: expect.objectContaining({ items: null }),
+        2: expect.objectContaining({ items: null }),
+      });
+    });
+
+    test("Each contract keeps the pendência read last, and the refresh of a row still reads its chat", async () => {
+      askedFor(1);
+      await read([pending(1)]);
+
+      expect((await refresh(1)).status).toBe("done");
+      expect(source.state.chatRequests).toEqual([1]);
+
+      const refreshed = (await pendencies())[1];
+
+      expect(refreshed.items).toHaveLength(1);
+
+      source.state.chatRequests.length = 0;
+      await read([pending(1)]);
+
+      expect(source.state.chatRequests).toEqual([]);
+      expect((await pendencies())[1]).toEqual(refreshed);
+    });
+
+    test("The nightly round goes from the list straight to the signatures and the registrations", async () => {
+      source.setContracts([pending(1), sourceContract(2)]);
+      askedFor(1);
+      openRequests([2]);
+      source.setPeople([1, 2].map((id) => sourcePerson(id)));
+      // The round ends keeping the review bot's opinions, after the audit run
+      const timesKept = () =>
+        worker.readOutput().split("[worker] review opinions:").length - 1;
+      const keptBefore = timesKept();
+      const before = new Date();
+
+      await orchestrator.sendNightlyJob();
+      await retry(() => {
+        if (timesKept() === keptBefore) {
+          throw new Error("The nightly round is not over yet");
+        }
+      }, orchestrator.waitingFor(60));
+
+      const since = async (table, columns) => {
+        const { rows } = await database.query({
+          text: `SELECT ${columns} FROM ${table} WHERE created_at > $1;`,
+          values: [before],
+        });
+        return rows;
+      };
+
+      expect(source.state.chatRequests).toEqual([]);
+      expect(await since("readings", "status, chat_total")).toEqual([
+        { status: "done", chat_total: null },
+      ]);
+      expect(await since("signature_sweeps", "status, checked_count")).toEqual([
+        { status: "done", checked_count: 1 },
+      ]);
+      expect(await since("audit_runs", "status, audited_count")).toEqual([
+        { status: "done", audited_count: 2 },
+      ]);
     });
   });
 });
