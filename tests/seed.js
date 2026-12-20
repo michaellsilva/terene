@@ -249,12 +249,73 @@ async function insertBotReviews(code, rows) {
   }
 }
 
+// A contract the review bot is attending, or attended (models/bot-attendance.js): { status, verdict,
+// reasons, error } of the attendance and its steps in order, [{ kind, status, text, result, error }].
+// Gives the attendance's id.
+async function insertBotAttendance(
+  code,
+  {
+    status = "open",
+    verdict = null,
+    reasons = null,
+    error = null,
+    integrated = true,
+    steps = [{ kind: "take", status: "queued" }],
+  } = {},
+) {
+  const { rows } = await database.query({
+    text: `
+      INSERT INTO bot_attendances (
+        contract_id, status, verdict, reasons, error, integrated, finished_at
+      )
+      SELECT id, $2::varchar, $3, $4, $5, $6, CASE WHEN $2::varchar <> 'open' THEN now() END
+      FROM contracts WHERE source_code = $1
+      RETURNING id;
+    `,
+    values: [
+      code,
+      status,
+      verdict,
+      reasons && JSON.stringify(reasons),
+      error && JSON.stringify(error),
+      integrated,
+    ],
+  });
+  const { id } = rows[0];
+
+  // One at a time, for each to come after the one before
+  for (const step of steps) {
+    await database.query({
+      text: `
+        INSERT INTO bot_attendance_steps (
+          attendance_id, kind, status, text, result, error, finished_at
+        )
+        VALUES (
+          $1, $2::varchar, $3::varchar, $4, $5, $6,
+          CASE WHEN $3::varchar NOT IN ('waiting', 'queued', 'running') THEN now() END
+        );
+      `,
+      values: [
+        id,
+        step.kind,
+        step.status,
+        step.text ?? null,
+        step.result ? JSON.stringify(step.result) : null,
+        step.error ? JSON.stringify(step.error) : null,
+      ],
+    });
+  }
+
+  return id;
+}
+
 const seed = {
   CITY,
   insertDoneReading,
   insertContracts,
   insertReviews,
   insertBotReviews,
+  insertBotAttendance,
 };
 
 export default seed;

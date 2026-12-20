@@ -5,14 +5,16 @@ import {
 } from "#components/format.js";
 import PageTabs from "#components/page-tabs.js";
 
-// The bot's page in four tabs, each its own address (pages/bot/): the dashboard, with what to do now and
+// The bot's page in five tabs, each its own address (pages/bot/): the dashboard, with what to do now and
 // how the bot is doing; send contracts to the bot and follow its queue; the bot's opinion of the
-// contracts on their way; and the audit of the approved ones, the quality control of the review.
+// contracts on their way; the audit of the approved ones, the quality control of the review; and hand it
+// a contract awaiting review, which it takes and reviews by itself, step by step.
 const TABS = [
   { id: "dashboard", label: "Painel", path: "/bot" },
   { id: "check", label: "Conferir", path: "/bot/conferir" },
   { id: "opinion", label: "Parecer", path: "/bot/parecer" },
   { id: "audit", label: "Auditoria dos aprovados", path: "/bot/auditoria" },
+  { id: "attend", label: "Atendimento", path: "/bot/atendimento" },
 ];
 
 // The title, the line under it, the tabs with their counts and the line of the tab open, with its
@@ -53,7 +55,7 @@ export default function BotHeader({
 
 // "2 na fila", "3 podem aprovar", "9 com achados"
 function noteOf(tab, overview, summary) {
-  if (tab === "dashboard") {
+  if (tab === "dashboard" || tab === "attend") {
     return null;
   }
 

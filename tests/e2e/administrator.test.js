@@ -336,6 +336,7 @@ test.describe("An administrator", () => {
         "/bot/conferir",
         "/bot/parecer",
         "/bot/auditoria",
+        "/bot/atendimento",
       ]) {
         await adminPage.goto(path);
         await person.expectToFitPhone(adminPage);

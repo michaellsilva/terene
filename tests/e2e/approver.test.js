@@ -351,5 +351,49 @@ test.describe("A person who may change contracts in the source system", () => {
         page.getByRole("button", { name: "Ações: QD 01 LT 06" }),
       ).toBeHidden();
     });
+
+    await test.step("Hands the one left awaiting to the bot, changes its greeting, lets it check and stops it", async () => {
+      await page.goto("/bot/atendimento");
+      await expect(
+        page.getByRole("heading", { name: /^Aguardando conferência/ }),
+      ).toBeVisible();
+
+      await page
+        .getByRole("button", { name: "Deixar o contrato 8 com o bot" })
+        .click();
+      await page.getByRole("button", { name: "Confirmar" }).click();
+      await expect(
+        page.getByRole("heading", { name: /^Com o bot: QD 01 LT 08/ }),
+      ).toBeVisible();
+
+      // Taken for the robot's account, the bot waits for the go-ahead to write in the chat
+      const message = page.getByLabel(
+        "Mensagem no chat do contrato, em nome da conta do bot",
+      );
+      await expect(message).toBeVisible({ timeout: 30_000 });
+      await message.fill("Olá! Comecei a conferência deste contrato.");
+      await page.getByRole("button", { name: "Escrever no chat" }).click();
+
+      // Then it checks the contract by itself and stops at what it cannot settle
+      await expect(page.getByText(/^O bot achou algo a resolver/)).toBeVisible({
+        timeout: 60_000,
+      });
+      expect(source.state.writes.slice(-2)).toEqual([
+        { kind: "take", sale: 8 },
+        {
+          kind: "chat",
+          sale: 8,
+          body: "Olá! Comecei a conferência deste contrato.",
+        },
+      ]);
+
+      await page.getByRole("button", { name: "Parar o bot" }).click();
+      await page.getByRole("button", { name: "Parar", exact: true }).click();
+      await expect(
+        page.getByRole("heading", { name: "Últimos atendimentos" }),
+      ).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByText("Parado por uma pessoa")).toBeVisible();
+      expect(source.state.writes.at(-1).kind).toBe("chat");
+    });
   });
 });

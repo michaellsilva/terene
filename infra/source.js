@@ -115,6 +115,8 @@ const writeCall = z.object({
   body: z.record(z.string(), z.unknown()),
   bodyFormat,
   success: fieldPath,
+  // What "success" holds when it worked, where that is not `true` (a code 0, for one)
+  successValue: z.union([z.boolean(), z.number(), z.string()]).optional(),
   message: fieldPath,
   failures: fieldPath.optional(),
 });
@@ -186,6 +188,18 @@ const profileSchema = z.object({
         z.string(),
         z.enum(["open", "finished", "cancelled"]),
       ),
+      // Whether each contract was sent to the ERP: where its integrations are listed and, in each one,
+      // its status. The ones whose status is in "void" (deleted, cancelled) do not count.
+      // "beforeReview", when given, is false for a contract the source only sends once its review is
+      // approved.
+      integrations: z
+        .object({
+          items: fieldPath,
+          status: fieldPath,
+          void: z.array(z.union([z.number(), z.string()])),
+          beforeReview: fieldPath.optional(),
+        })
+        .optional(),
     })
     .optional(),
   // One request, signer by signer: "{request}" is filled in with the request's code. The answer is a
@@ -417,6 +431,28 @@ const profileSchema = z.object({
       }),
     })
     .optional(),
+  // The notifications of the robot's account, newest first (the bell of the source system's header):
+  // one read tells of every contract the account attends, so the review bot does not read the chat of
+  // each one again and again (models/bot-attendance.js). A GET; "{size}" is how many are asked for.
+  // Reading it marks nothing as read. Only the code, the kind, the contract and the time of each notice
+  // leave the answer: the title and the summary, with people's names and the text of a message, are
+  // dropped. "contract" names the parameter that holds the contract's code in the address of "context".
+  notifications: z
+    .object({
+      path: z.string().startsWith("/"),
+      query: z.record(z.string(), z.string()),
+      size: z.number().int().positive().max(50),
+      success: fieldPath,
+      items: fieldPath,
+      fields: z.object({
+        code: fieldPath,
+        kind: fieldPath,
+        context: fieldPath,
+        at: fieldPath,
+      }),
+      contract: z.string().min(1),
+    })
+    .optional(),
   // The changes a person asks for from a contract's menu (models/contract-action.js), with a list of
   // paths of their own that only these calls use. Off unless the worker has SOURCE_WRITES=on.
   // "{contract}" is filled in with the contract's code, "{document}" with the code of the document sent
@@ -429,6 +465,13 @@ const profileSchema = z.object({
       approve: writeCall.optional(),
       // Approves it with its pendência, in the same shape
       approveWithPending: writeCall.optional(),
+      // The review bot's own steps (models/bot-attendance.js), answered like the approvals: it takes a
+      // contract awaiting review for the robot's account, gives it back to the queue, writes a message
+      // in the contract's chat ("{text}") and sends the contract to the ERP
+      take: writeCall.optional(),
+      release: writeCall.optional(),
+      chatMessage: writeCall.optional(),
+      integrate: writeCall.optional(),
       // Gives a contract awaiting review to an attendant: the list of who may receive it (a read, JSON;
       // "attendant", when given, is true for the review team's attendants and the others are left out),
       // then the change, answered like the approvals
@@ -566,6 +609,17 @@ const chatSchema = z.array(
     sentAt: z.string().min(1),
     text: z.string().nullable(),
     data: z.unknown(),
+  }),
+);
+
+// Of each notice only its code, its kind, the address it leads to and when it was made: the title and
+// the summary are dropped before this
+const notificationsSchema = z.array(
+  z.object({
+    code: z.number().int().positive(),
+    kind: z.union([z.number().int(), z.string()]),
+    context: z.string().nullable(),
+    at: z.string().min(1),
   }),
 );
 
@@ -779,6 +833,7 @@ async function connect() {
       profile.signatureList?.path,
       profile.signatureDetail?.path,
       profile.chatHistory?.path,
+      profile.notifications?.path,
       profile.registration?.search.path,
       profile.registration?.detail.path,
       profile.registration?.attachments.path,
@@ -792,6 +847,7 @@ async function connect() {
       [profile.signatureList?.path, "signature_list"],
       [profile.signatureDetail?.path, "signature_detail"],
       [profile.chatHistory?.path, "chat"],
+      [profile.notifications?.path, "notifications"],
       [profile.registration?.search.path, "registration"],
       [profile.registration?.detail.path, "registration"],
       [profile.registration?.attachments.path, "registration"],
@@ -807,7 +863,7 @@ async function connect() {
       throw new SourceError({
         message: "Consulta fora da lista permitida.",
         action:
-          "O Terene só lê a lista de contratos, o andamento das assinaturas, o chat dos contratos e o cadastro dos clientes.",
+          "O Terene só lê a lista de contratos, o andamento das assinaturas, o chat dos contratos, as notificações da conta do robô e o cadastro dos clientes.",
       });
     }
 
@@ -1172,6 +1228,16 @@ async function connect() {
   // The signature requests of one contract, searched by its code in the list of its city: null when the
   // list does not have it
   async function findSignatureRequests(code, cityCode) {
+    return (
+      (await searchSignatureList(code, cityCode))
+        .map(toSignatureRequests)
+        .find((contract) => Number(contract.code) === Number(code))?.requests ??
+      null
+    );
+  }
+
+  // The rows the list of signature requests gives for a contract's code in its city
+  async function searchSignatureList(code, cityCode) {
     requireSearch(signatureSettings("signatureList").body, "signatureList");
     const search = { city: cityCode, search: String(code) };
     let result = await fetchSignaturePage(0, search);
@@ -1187,12 +1253,142 @@ async function connect() {
       });
     }
 
-    return (
-      result.items
-        .map(toSignatureRequests)
-        .find((contract) => Number(contract.code) === Number(code))?.requests ??
-      null
+    return result.items;
+  }
+
+  // Whether one contract was sent to the ERP, from its row in the list of signature requests:
+  // { integrated, beforeReview }, or null when the list does not have the contract. beforeReview is
+  // false when the source only sends it once its review is approved.
+  async function readIntegration(code, cityCode) {
+    const settings = signatureSettings("signatureList");
+
+    if (!settings.integrations) {
+      throw new SourceError({
+        message:
+          "O perfil do sistema de origem não diz onde ler a integração do contrato.",
+        action:
+          "Acrescente signatureList.integrations ao perfil apontado por SOURCE_PROFILE.",
+      });
+    }
+
+    const { items, status, beforeReview } = settings.integrations;
+    const row = (await searchSignatureList(code, cityCode)).find(
+      (item) => Number(get(item, settings.fields.code)) === Number(code),
     );
+
+    if (!row) {
+      return null;
+    }
+
+    const listed = get(row, items) ?? [];
+
+    if (!Array.isArray(listed)) {
+      throw unexpectedFields([items]);
+    }
+
+    const voided = new Set(settings.integrations.void.map(String));
+
+    return {
+      integrated: listed.some((item) => {
+        const value = get(item, status);
+
+        if (value === undefined || value === null) {
+          throw unexpectedFields([`${items}.${status}`]);
+        }
+
+        return !voided.has(String(value));
+      }),
+      beforeReview: beforeReview ? get(row, beforeReview) !== false : true,
+    };
+  }
+
+  // The newest notices of the robot's account, newest first: [{ code, kind, contract, at }]. contract
+  // is the contract a notice is about, or null when it is about something else. A read: nothing is
+  // marked as read.
+  async function readNotifications() {
+    const settings = profile.notifications;
+
+    if (!settings) {
+      throw new SourceError({
+        message:
+          "O perfil do sistema de origem não tem a consulta das notificações.",
+        action:
+          "Acrescente notifications ao perfil apontado por SOURCE_PROFILE.",
+      });
+    }
+
+    let body = null;
+
+    for (let attempt = 1; attempt <= 2 && body === null; attempt++) {
+      const answer = await call(settings.path, {
+        method: "GET",
+        query: fillTemplate(settings.query, { size: String(settings.size) }),
+      });
+
+      if (!SESSION_STATUSES.includes(answer.status)) {
+        if (answer.status !== 200) {
+          throw new SourceError({
+            message: `O sistema de origem recusou a consulta das notificações (HTTP ${answer.status}).`,
+          });
+        }
+
+        try {
+          body = JSON.parse(answer.text);
+        } catch {
+          // A page instead of data: the sign-in page of a session that ended
+        }
+      }
+
+      if (body === null && attempt === 1) {
+        await renewSession();
+      }
+    }
+
+    if (body === null) {
+      throw new SourceError({
+        message: "O sistema de origem não manteve a sessão do robô.",
+      });
+    }
+
+    if (get(body, settings.success) !== true) {
+      throw new SourceError({
+        message: "O sistema de origem recusou a consulta das notificações.",
+      });
+    }
+
+    const items = get(body, settings.items) ?? [];
+    const parsed = notificationsSchema.safeParse(
+      Array.isArray(items)
+        ? items.map((item) => ({
+            code: get(item, settings.fields.code),
+            kind: get(item, settings.fields.kind),
+            context: get(item, settings.fields.context) ?? null,
+            at: get(item, settings.fields.at),
+          }))
+        : items,
+    );
+
+    if (!parsed.success) {
+      throw unexpectedFormat(parsed.error);
+    }
+
+    return parsed.data
+      .map((notice) => {
+        // "2026-12-19 10:41:16", in the source's time zone
+        const at = notice.at.replace(" ", "T");
+
+        if (Number.isNaN(Date.parse(at))) {
+          throw unexpectedFields([settings.fields.at]);
+        }
+
+        return {
+          code: notice.code,
+          kind: String(notice.kind),
+          contract: contractOfContext(notice.context, settings.contract),
+          at: toInstant(at, profile.timeZone),
+        };
+      })
+      .sort((first, second) => second.code - first.code);
   }
 
   // One pass over the list of signature requests of every city of SOURCE_CITIES. Like the contract
@@ -1916,6 +2112,10 @@ async function connect() {
     [
       writes?.approve?.path,
       writes?.approveWithPending?.path,
+      writes?.take?.path,
+      writes?.release?.path,
+      writes?.chatMessage?.path,
+      writes?.integrate?.path,
       writes?.assign?.path,
       writes?.assign?.attendants.path,
       writes?.assign?.limits?.path,
@@ -2045,7 +2245,7 @@ async function connect() {
       throw unexpectedFields(["(raiz)"]);
     }
 
-    if (get(answer, settings.success) === true) {
+    if (get(answer, settings.success) === (settings.successValue ?? true)) {
       return;
     }
 
@@ -2084,6 +2284,49 @@ async function connect() {
         doing: "aprovar o contrato com pendência",
         done: "aprovou o contrato com pendência",
       },
+    );
+  }
+
+  // The review bot's steps (models/bot-attendance.js). Takes a contract awaiting review for the
+  // robot's own account.
+  async function take(contractCode) {
+    await writeJson(
+      "take",
+      { contract: Number(contractCode) },
+      { doing: "assumir o contrato", done: "assumiu o contrato" },
+    );
+  }
+
+  // Gives the contract the robot's account has in review back to the queue
+  async function release(contractCode) {
+    await writeJson(
+      "release",
+      { contract: Number(contractCode) },
+      {
+        doing: "devolver o contrato para a fila",
+        done: "devolveu o contrato para a fila",
+      },
+    );
+  }
+
+  // Writes a message in the contract's chat, in the name of the robot's account
+  async function sendChatMessage(contractCode, text) {
+    await writeJson(
+      "chatMessage",
+      { contract: Number(contractCode), text: String(text) },
+      {
+        doing: "escrever no chat do contrato",
+        done: "escreveu no chat do contrato",
+      },
+    );
+  }
+
+  // Sends the contract to the ERP
+  async function integrate(contractCode) {
+    await writeJson(
+      "integrate",
+      { contract: Number(contractCode) },
+      { doing: "integrar o contrato", done: "integrou o contrato" },
     );
   }
 
@@ -2399,6 +2642,8 @@ async function connect() {
     timeZone: profile.timeZone,
     pauseMs,
     readsChat: Boolean(profile.chatHistory),
+    readsNotifications: Boolean(profile.notifications),
+    readsIntegration: Boolean(profile.signatureList?.integrations),
     readsRegistration: Boolean(profile.registration),
     // Changes when the profile changes what the registration has to have: the audit starts over
     registrationVersion: profile.registration
@@ -2410,6 +2655,8 @@ async function connect() {
     findSignatureRequests,
     readSignatureDetail,
     readChat,
+    readNotifications,
+    readIntegration,
     readRegistration,
     // Whether this worker may change contracts: SOURCE_WRITES=on and the calls in the profile
     writes: {
@@ -2420,9 +2667,17 @@ async function connect() {
       reviewLimits: Boolean(writes?.assign?.limits),
       collectSignature: Boolean(writes?.collectSignature),
       cancelSignature: Boolean(writes?.cancelSignature),
+      take: Boolean(writes?.take),
+      release: Boolean(writes?.release),
+      chatMessage: Boolean(writes?.chatMessage),
+      integrate: Boolean(writes?.integrate),
     },
     approve,
     approveWithPending,
+    take,
+    release,
+    sendChatMessage,
+    integrate,
     readAttendants,
     readReviewLimits,
     assign,
@@ -2938,6 +3193,26 @@ function fillTemplate(template, values) {
   return Object.fromEntries(
     Object.entries(template).map(([key, value]) => [key, fill(value)]),
   );
+}
+
+// The contract's code in the address a notice leads to ("/review?chat=1234", with "chat" as the
+// parameter), or null when the address is about something else
+function contractOfContext(context, parameter) {
+  if (!context) {
+    return null;
+  }
+
+  let code;
+
+  try {
+    code = Number(
+      new URL(context, "http://source.invalid").searchParams.get(parameter),
+    );
+  } catch {
+    return null;
+  }
+
+  return Number.isSafeInteger(code) && code > 0 ? code : null;
 }
 
 // An answer that comes as text or as a JSON string, trimmed

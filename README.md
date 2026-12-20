@@ -364,6 +364,24 @@ O worker confere um contrato de cada vez (`models/bot-review.js`), com um só lo
 
 As rotas são `GET` e `POST /api/v1/bot-reviews` (`{ "source_codes": [1234, 1235] }`) e `PUT /api/v1/reviews/<id>/feedback` (`{ "agrees": false, "note": "..." }`), com as permissões `create:bot_review` e `create:review_feedback` dos administradores.
 
+### Atendimento do bot
+
+A aba "Atendimento" da página do bot (`/bot/atendimento`) deixa um contrato Aguardando conferência com o bot, que o atende como um conferente, um contrato de cada vez (`models/bot-attendance.js`; os passos e o que cada um permite em `models/bot-attendance-rules.js`). Cada passo que muda o sistema de origem espera o ok de quem acompanha, na própria aba:
+
+1. **Assumir o contrato**: o "Deixar com o bot", com uma confirmação, é o ok. O contrato passa para a conta do robô no sistema de origem.
+2. **Avisar no chat** que a conferência começou, com uma mensagem que a pessoa pode mudar antes de mandar (até 1.000 caracteres). Pode ser pulado, como os outros avisos.
+3. **Integrar com o ERP**, quando o contrato ainda não foi integrado e o produto dele permite integrar antes da conferência aprovada. Nas cidades de `BOT_NO_INTEGRATION_CITIES` (códigos separados por vírgula), onde outra equipe integra, o bot nunca integra.
+4. **Conferir**: a mesma leitura, auditoria e parecer do "Conferir", sem ok, porque não muda nada.
+5. Com o parecer "Pode aprovar" ou "Só falta assinatura", **enviar para assinatura**, se o contrato ainda não foi, e **avisar no chat**. Com outro parecer o bot para e mostra o que achou: abrir as solicitações de correção e devolver o contrato ainda não é com ele.
+6. **Esperar as assinaturas** do corretor e do comprador por `BOT_SIGNATURE_WAIT_MINUTES` (10), contados do envio. O bot não fica lendo o contrato: lê a central de notificações da conta do robô a cada `BOT_BELL_SECONDS` (60), uma consulta para todos os contratos, e só lê o contrato quando chega uma notificação dele ou quando o tempo acaba. Sem as duas assinaturas no prazo, ele para e espera a pessoa; se a notificação chegar depois, até `BOT_LATE_LISTEN_MINUTES` (120), ele vê sozinho.
+7. **Aprovar**, com as duas assinaturas e o parecer "Pode aprovar" lido de novo na hora, e **avisar no chat**.
+
+Em qualquer ponto a pessoa pode pedir para conferir de novo, olhar as assinaturas de novo depois do prazo, devolver o contrato para a fila ou parar o bot, que deixa o contrato como está. Cada escrita vai uma vez só, nunca repetida (o passo guarda a hora da escrita antes de mandar), e o contrato é lido de novo antes e depois, como nas ações do menu. Um passo que falhou é oferecido de novo, para a pessoa decidir; se alguém mudar o status do contrato no sistema de origem enquanto o bot o tem, ele para.
+
+Para ligar valem as mesmas três coisas das ações no contrato: `SOURCE_WRITES=on` no worker, as chamadas no perfil (`writes.take`, `writes.release`, `writes.chatMessage` e `writes.integrate`, além das de aprovar e enviar para assinatura) e a permissão `create:contract_action`. O perfil precisa também de `notifications`, a central de notificações, e de `signatureList.integrations`, onde a lista de propostas diz se o contrato foi integrado (o formato está em `tests/fake-source.profile.json`). Quem vê o bot sem a permissão vê o atendimento, sem os botões. Sem `SOURCE_WRITES=on`, o primeiro passo termina recusado sem entrar no sistema de origem.
+
+As rotas são `GET` e `POST /api/v1/bot-attendances` (`{ "source_code": 1234 }`), `GET /api/v1/bot-attendances/<id>` e `POST /api/v1/bot-attendances/<id>/decisions` (`{ "decision": "go", "step_id": "...", "text": "..." }`, ou `skip`, `review`, `look`, `release` e `stop`), com `read:audit` para ler e também `create:contract_action` para mandar.
+
 ## Status
 
 A barra do topo tem o link da tela de status (`/status`), que se atualiza sozinha a cada 10 segundos:
