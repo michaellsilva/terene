@@ -175,8 +175,8 @@ async function findKnownCities() {
 }
 
 // Run by the worker for each reading in the queue. Once the contracts are saved the reading is done,
-// and it goes on to read the chat of the contracts with a pendência, unless the chats are out of the
-// readings (READING_CHATS); the signal stops that between two chats when the worker shuts down.
+// and it goes on to read the chat of the contracts with a pendência, unless the chats are out of this
+// reading (READING_CHATS); the signal stops that between two chats when the worker shuts down.
 async function collect(readingId, { signal, sweepAfter = false } = {}) {
   const started = await database.query({
     text: "UPDATE readings SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING id, only_cities;",
@@ -197,14 +197,15 @@ async function collect(readingId, { signal, sweepAfter = false } = {}) {
     onlyCities,
   });
   const onTheirWay = readsOnTheirWay(connection, sweepAfter);
+  const nightly = sweepAfter && onlyCities === null;
 
-  if (readsChats(connection)) {
+  if (readsChats(connection, nightly)) {
     await pendency.readChats(readingId, connection, {
       signal,
       onTheirWay,
       cityCodes: onlyCities,
       // The nightly reading, of every city, reads every chat again
-      everyChat: sweepAfter && onlyCities === null,
+      everyChat: nightly,
     });
   }
 
@@ -223,15 +224,20 @@ async function collect(readingId, { signal, sweepAfter = false } = {}) {
   }
 }
 
-// READING_CHATS=off takes the chats out of every reading, the nightly one too: the list alone gives how
-// many contracts there are in each status, and each contract keeps the pendência read last. The
-// "Atualizar" of a row and the review bot still read the chat of their contract. Any value but "on"
-// turns the chats off; left out, the readings read them.
-function readsChats(connection) {
-  return (
-    connection?.readsChat === true &&
-    (process.env.READING_CHATS ?? "on").trim() === "on"
-  );
+// READING_CHATS says which readings read the chats. Left out or "on", every one. "night", only the
+// nightly reading, of every city, which reads every chat as it always did, outside business hours:
+// the readings of the day (asked for on the screen, the launch round's) count the contracts from the
+// list alone, and each contract keeps the pendência the night read. "off", or any other value, none,
+// the nightly one included. Whatever the value, the "Atualizar" of a row and the review bot read the
+// chat of their contract.
+function readsChats(connection, nightly) {
+  if (connection?.readsChat !== true) {
+    return false;
+  }
+
+  const chats = (process.env.READING_CHATS ?? "on").trim();
+
+  return chats === "on" || (chats === "night" && nightly);
 }
 
 // The bot only has an opinion where the registrations are audited: without that in the profile, a
@@ -312,6 +318,7 @@ async function readAndSave(
     await save(readingId, connection, contracts, cities, {
       onTheirWay: readsOnTheirWay(connection, scheduled),
       partial: onlyCities !== null,
+      nightly: scheduled && onlyCities === null,
     });
     return connection;
   } catch (error) {
@@ -414,12 +421,12 @@ async function save(
   connection,
   contracts,
   cities,
-  { onTheirWay = false, partial = false } = {},
+  { onTheirWay = false, partial = false, nightly = false } = {},
 ) {
   const chatStatuses = pendency.statusesOf({ onTheirWay });
   // No chats to read: null, as the pages show a reading without them
   const chatTotalOf = (some) =>
-    readsChats(connection)
+    readsChats(connection, nightly)
       ? some.filter((contract) => chatStatuses.includes(contract.status)).length
       : null;
   const citiesWithCounters = cities.map((city) => {

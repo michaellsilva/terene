@@ -378,4 +378,107 @@ describe("Worker process", () => {
       ]);
     });
   });
+
+  describe("Only the nightly reading reads the chats (READING_CHATS=night)", () => {
+    // Today in Brasília, the launch date that puts city 10 in its launch round
+    const today = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Sao_Paulo",
+    }).format(new Date());
+
+    beforeAll(async () => {
+      worker = await orchestrator.startWorker({
+        env: { READING_CHATS: "night", SOURCE_LAUNCH_DATES: `10:${today}` },
+      });
+    });
+
+    afterAll(async () => {
+      await orchestrator.stopWorker(worker);
+    });
+
+    // The rows of a table created after a moment, once they are all done
+    async function doneSince(table, columns, moment) {
+      return retry(async () => {
+        const { rows } = await database.query({
+          text: `SELECT status, ${columns} FROM ${table} WHERE created_at > $1 ORDER BY created_at;`,
+          values: [moment],
+        });
+
+        if (rows.length === 0 || rows.some((row) => row.status !== "done")) {
+          throw new Error(`The ${table} are not done yet`);
+        }
+
+        return rows;
+      }, orchestrator.waitingFor(60));
+    }
+
+    function inReview(id) {
+      return sourceContract(id, { review: { status: STATUS.inReview } });
+    }
+
+    test("A reading asked for on the screen counts the contracts from the list alone", async () => {
+      askedFor(1);
+
+      const reading = await read([pending(1), inReview(3)]);
+
+      expect(source.state.chatRequests).toEqual([]);
+      expect(reading).toMatchObject({
+        status: "done",
+        contract_count: 2,
+        chat_total: null,
+      });
+      expect((await pendencies())[1]).toEqual(
+        expect.objectContaining({ items: null }),
+      );
+    });
+
+    test("The nightly round reads every chat, and the readings of the day keep what it read", async () => {
+      source.setContracts([pending(1), inReview(3)]);
+      askedFor(1);
+      source.setPeople([1, 3].map((id) => sourcePerson(id)));
+      const timesKept = () =>
+        worker.readOutput().split("[worker] review opinions:").length - 1;
+      const keptBefore = timesKept();
+      const before = new Date();
+
+      await orchestrator.sendNightlyJob();
+      await retry(() => {
+        if (timesKept() === keptBefore) {
+          throw new Error("The nightly round is not over yet");
+        }
+      }, orchestrator.waitingFor(60));
+
+      expect([...source.state.chatRequests].sort()).toEqual([1, 3]);
+      expect(await doneSince("readings", "chat_total", before)).toEqual([
+        { status: "done", chat_total: 2 },
+      ]);
+      expect(await doneSince("audit_runs", "audited_count", before)).toEqual([
+        { status: "done", audited_count: 2 },
+      ]);
+
+      const night = (await pendencies())[1];
+
+      expect(night.items).toHaveLength(1);
+
+      source.state.chatRequests.length = 0;
+      const day = await read([pending(1), inReview(3)]);
+
+      expect(source.state.chatRequests).toEqual([]);
+      expect(day.chat_total).toBeNull();
+      expect((await pendencies())[1]).toEqual(night);
+    });
+
+    test("The launch round's reading counts the contracts from the list alone too", async () => {
+      askedFor(1);
+      source.setContracts([pending(1), inReview(3)]);
+      const before = new Date();
+
+      await orchestrator.sendLaunchRoundJob();
+
+      expect(
+        await doneSince("readings", "only_cities, chat_total", before),
+      ).toEqual([{ status: "done", only_cities: ["10"], chat_total: null }]);
+      expect(await doneSince("signature_sweeps", "id", before)).toHaveLength(1);
+      expect(source.state.chatRequests).toEqual([]);
+    });
+  });
 });
