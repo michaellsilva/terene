@@ -65,7 +65,11 @@ test.beforeAll(async () => {
   source.setReviewLimits({
     general: 2,
     own: { 501: 1 },
-    teams: { 501: ["Equipe Alfa"], 502: ["Equipe Alfa", "Equipe Beta"] },
+    teams: {
+      501: ["Equipe Alfa"],
+      502: ["Equipe Alfa", "Equipe Beta"],
+      504: ["Equipe Alfa"],
+    },
   });
   source.setSignatures(
     101,
@@ -284,7 +288,14 @@ test.describe("A person who may change contracts in the source system", () => {
       });
     });
 
-    await test.step("Hands out the contracts awaiting review among the attendants, each within their limit", async () => {
+    await test.step("Hands out the contracts awaiting review among the attendants who are online, each within their limit", async () => {
+      // By now two attendants are online and a third of the same team is not
+      source.setAttendants([
+        fakeSource.attendant(501, "Paula Conferente", { online: true }),
+        fakeSource.attendant(502, "Rafael Conferente", { online: true }),
+        fakeSource.attendant(503, "Corretor Qualquer", { isAttendant: false }),
+        fakeSource.attendant(504, "Silvio Conferente"),
+      ]);
       await page.goto("/contratos?status=awaiting");
       await expect(
         page.getByRole("heading", { name: /^Aguardando conferência/ }),
@@ -301,7 +312,15 @@ test.describe("A person who may change contracts in the source system", () => {
       // Only the review team's attendants, not everyone the source lists
       await expect(dialog).not.toContainText("Corretor Qualquer");
 
-      // A whole team at once
+      // Only who is online receives: who is offline is on the list and cannot be picked
+      await expect(
+        dialog.getByRole("checkbox", { name: /Silvio Conferente/ }),
+      ).toBeDisabled({ timeout: 30_000 });
+      await expect(
+        dialog.getByRole("listitem").filter({ hasText: "Silvio Conferente" }),
+      ).toContainText("offline");
+
+      // A whole team at once: the two of its three who are online
       await dialog.getByRole("button", { name: "Equipe Alfa · 2" }).click();
       await expect(
         dialog.getByRole("checkbox", { name: /Paula Conferente/ }),

@@ -4,7 +4,7 @@ import orchestrator from "#tests/orchestrator.js";
 import seed from "#tests/seed.js";
 import distributionSeed from "#tests/distribution-seed.js";
 
-const { PAULA, RAFAEL, ERICA } = distributionSeed;
+const { PAULA, RAFAEL, ERICA, SILVIO, NEIDE } = distributionSeed;
 
 beforeAll(async () => {
   await orchestrator.waitForAllServices();
@@ -109,7 +109,7 @@ describe("GET /api/v1/contract-distributions", () => {
       );
     });
 
-    test("The city's contracts awaiting review, the oldest first, and who may receive them", async () => {
+    test("The city's contracts awaiting review, the oldest first, and who a distribution may give them to", async () => {
       const response = await get({ city: "Cidade Alfa" });
       expect(response.status).toBe(200);
       expect(response.headers.get("cache-control")).toBe("no-store");
@@ -137,6 +137,14 @@ describe("GET /api/v1/contract-distributions", () => {
         attendants: {
           read_at: expect.any(String),
           people: [
+            // The contract with a pendency is not in review
+            {
+              ...ERICA,
+              online: true,
+              limit: 2,
+              teams: ["Equipe Alfa", "Equipe Geral"],
+              load: 0,
+            },
             // In review with her in the two cities, however the list of contracts writes the name
             {
               ...PAULA,
@@ -145,20 +153,22 @@ describe("GET /api/v1/contract-distributions", () => {
               teams: ["Equipe Alfa"],
               load: 3,
             },
-            // The contract with a pendency is not in review
+            { ...RAFAEL, online: true, limit: null, teams: [], load: 1 },
+            // Offline: on the list, last, for the screen to say why they receive nothing
             {
-              ...ERICA,
+              ...SILVIO,
               online: false,
-              limit: 2,
-              teams: ["Equipe Alfa", "Equipe Geral"],
+              limit: 4,
+              teams: ["Equipe Alfa"],
               load: 0,
             },
-            { ...RAFAEL, online: false, limit: null, teams: [], load: 1 },
           ],
         },
         active: null,
       });
       expect(JSON.stringify(body)).not.toContain("Cliente Secreto");
+      // Whoever the worker's settings leave out of every distribution is not on the list
+      expect(JSON.stringify(body)).not.toContain(NEIDE.name);
     });
 
     test("Only the contracts of the development chosen", async () => {
@@ -191,9 +201,10 @@ describe("GET /api/v1/contract-distributions", () => {
 
       const { attendants } = await response.json();
       expect(attendants.people.map(({ name, load }) => [name, load])).toEqual([
-        [PAULA.name, 2],
         [ERICA.name, 0],
+        [PAULA.name, 2],
         [RAFAEL.name, 1],
+        [SILVIO.name, 0],
       ]);
     });
 

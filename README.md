@@ -92,6 +92,7 @@ SOURCE_PROFILE=docs/source-profile.json  # caminhos, campos e códigos de status
 SOURCE_CITIES=...  # as cidades lidas; veja abaixo
 SOURCE_LAUNCH_DATES=...  # opcional: o dia do lançamento de cada cidade, onde os relatórios começam
 SOURCE_IGNORED_BROKERS=...  # opcional: os corretores de vendas de teste ou internas, que ficam de fora
+SOURCE_DISTRIBUTION_EXCLUDED=...  # opcional: os assistentes a quem o "Distribuir" nunca manda contrato
 ```
 
 O perfil é um JSON no formato de `tests/fake-source.profile.json`, o perfil do sistema falso dos testes.
@@ -160,9 +161,11 @@ Na aba Aguardando conferência, com uma cidade escolhida, quem tem a permissão 
 
 A janela lê de novo um contrato da cidade, para o worker trazer quem pode receber. Com `writes.assign.limits` no perfil, ele traz também o limite de contratos em conferência de cada pessoa (o dela, ou o geral) e as equipes de conferência em que ela está; do registro de cada pessoa que o sistema de origem manda, só o código, o limite e o nome da equipe ficam. A lista mostra, para cada assistente, quantos contratos ele tem em conferência (pela última leitura, nas cidades que a conta vê), o limite e quantos vai receber. Dá para marcar um a um ou uma equipe inteira; ninguém vem marcado.
 
-A divisão é sempre a mesma: o contrato enviado há mais tempo vai primeiro, para quem tem menos contratos em conferência, contando os que acabou de receber, e ninguém passa do limite. No empate, quem recebeu menos nesta distribuição, depois quem está online. O que não cabe em ninguém continua em Aguardando, e a janela diz quantos. No máximo 200 contratos por distribuição.
+Só recebe quem está online, como na atribuição do próprio sistema de origem: quem está offline aparece na lista, sem poder ser marcado. `SOURCE_DISTRIBUTION_EXCLUDED`, opcional, no ambiente do worker, tem os nomes de quem uma distribuição nunca manda contrato, separados por vírgula e comparados como os de `SOURCE_IGNORED_BROKERS`; essas pessoas nem aparecem na janela, e continuam podendo receber um contrato pelo "Direcionar atendimento" do menu.
 
-Confirmada, a distribuição (`contract_distributions`) põe cada contrato na fila `contract-actions` como uma ação à parte, com as mesmas regras: um de cada vez, o contrato lido de novo antes, uma escrita só e a leitura depois. A tela acompanha e, no fim, diz quantos cada pessoa recebeu e o que não foi. O limite que o sistema de origem conta é o que vale: se ele recusa um contrato, só aquele termina com falha e os outros seguem. Uma cidade tem uma distribuição de cada vez, e um contrato que já tem uma ação em andamento fica de fora. A distribuição não tira contrato de quem já está conferindo e nunca roda sozinha.
+A divisão é sempre a mesma: o contrato enviado há mais tempo vai primeiro, para quem tem menos contratos em conferência, contando os que acabou de receber, e ninguém passa do limite. No empate, quem recebeu menos nesta distribuição, depois pelo nome. O que não cabe em ninguém continua em Aguardando, e a janela diz quantos. No máximo 200 contratos por distribuição.
+
+Confirmada, a distribuição (`contract_distributions`) põe cada contrato na fila `contract-actions` como uma ação à parte, com as mesmas regras: um de cada vez, o contrato lido de novo antes, uma escrita só e a leitura depois. A tela acompanha e, no fim, diz quantos cada pessoa recebeu e o que não foi. O limite que o sistema de origem conta é o que vale: se ele recusa um contrato, só aquele termina com falha e os outros seguem. Antes de cada escrita o worker lê de novo quem pode receber: o contrato de quem ficou offline depois da divisão é recusado e continua em Aguardando. Uma cidade tem uma distribuição de cada vez, e um contrato que já tem uma ação em andamento fica de fora. A distribuição não tira contrato de quem já está conferindo e nunca roda sozinha.
 
 ## Contratos por status
 

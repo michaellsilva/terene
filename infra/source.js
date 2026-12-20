@@ -711,15 +711,18 @@ async function loadConfiguration() {
       parseCities(process.env.SOURCE_CITIES),
       process.env.SOURCE_LAUNCH_DATES,
     ),
-    ignoredBrokers: parseIgnoredBrokers(process.env.SOURCE_IGNORED_BROKERS),
+    ignoredBrokers: parseNames(process.env.SOURCE_IGNORED_BROKERS),
+    distributionExcluded: parseNames(process.env.SOURCE_DISTRIBUTION_EXCLUDED),
     profile,
   };
 }
 
-// "Name One,Name Two" (SOURCE_IGNORED_BROKERS, optional): the brokers whose contracts the Terene leaves
-// out, the ones of sales made to test the source system and of the company's own. Each name as its
-// words. A setting apart from SOURCE_CITIES, so a worker that does not know it reads as before.
-function parseIgnoredBrokers(setting = "") {
+// "Name One,Name Two", each name as its words. Two optional settings have this form, each apart from
+// SOURCE_CITIES, so a worker that does not know them reads as before: SOURCE_IGNORED_BROKERS, the
+// brokers whose contracts the Terene leaves out (the ones of sales made to test the source system and
+// of the company's own), and SOURCE_DISTRIBUTION_EXCLUDED, the people of the review teams a
+// distribution never gives a contract to.
+function parseNames(setting = "") {
   return setting
     .split(/[,;\n]/)
     .map(nameWords)
@@ -736,15 +739,15 @@ function nameWords(name) {
     .filter(Boolean);
 }
 
-// A broker is one of the ignored when the words of an ignored name come together, whole and in order,
-// anywhere in the broker's name: "Ana Souza" leaves out "ANA SOUZA LIMA" and "Maria Ana Souza", and
-// keeps "Ana Lima Souza" and "Mariana Souza"
-function isIgnoredBroker(ignoredBrokers, name) {
+// A person is one of the listed when the words of a listed name come together, whole and in order,
+// anywhere in the person's name: "Ana Souza" takes "ANA SOUZA LIMA" and "Maria Ana Souza", and leaves
+// "Ana Lima Souza" and "Mariana Souza"
+function isListed(listed, name) {
   const words = nameWords(name);
 
-  return ignoredBrokers.some((ignored) =>
+  return listed.some((one) =>
     words.some((_, start) =>
-      ignored.every((word, offset) => words[start + offset] === word),
+      one.every((word, offset) => words[start + offset] === word),
     ),
   );
 }
@@ -822,9 +825,16 @@ function isCalendarDay(date) {
 
 // Signs in and returns a session that reads the contract list of one city per call, one pass each time
 async function connect() {
-  const { url, login, password, cities, ignoredBrokers, profile } =
-    await loadConfiguration();
-  const ignoresBroker = (name) => isIgnoredBroker(ignoredBrokers, name);
+  const {
+    url,
+    login,
+    password,
+    cities,
+    ignoredBrokers,
+    distributionExcluded,
+    profile,
+  } = await loadConfiguration();
+  const ignoresBroker = (name) => isListed(ignoredBrokers, name);
   const cookies = new Map();
   const allowedPaths = new Set(
     [
@@ -2331,7 +2341,8 @@ async function connect() {
   }
 
   // Who may receive a contract awaiting review: the review team's attendants, with only their code,
-  // name and whether they are online, online first and then by name
+  // name and whether they are online, online first and then by name. "distributable" is false for the
+  // people of SOURCE_DISTRIBUTION_EXCLUDED, whom a distribution never gives a contract to.
   async function readAttendants(contractCode) {
     const settings = writeSettings("assign").attendants;
     const answer = parseJson(
@@ -2372,6 +2383,7 @@ async function connect() {
         code: personCode,
         name: personName,
         online: isOnline,
+        distributable: !isListed(distributionExcluded, personName),
       }))
       .sort(
         (first, second) =>

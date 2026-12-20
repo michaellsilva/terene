@@ -3,7 +3,7 @@ import authorization from "#models/authorization.js";
 import distributionSeed from "#tests/distribution-seed.js";
 import orchestrator from "#tests/orchestrator.js";
 
-const { PAULA, RAFAEL, ERICA, BRUNO } = distributionSeed;
+const { PAULA, RAFAEL, ERICA, SILVIO, NEIDE, BRUNO } = distributionSeed;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const UUID = /^[0-9a-f-]{36}$/;
 
@@ -138,6 +138,36 @@ describe("POST /api/v1/contract-distributions", () => {
       expect(await storedActions()).toEqual([]);
     });
 
+    test("With someone who is offline", async () => {
+      const response = await post({
+        city: "Cidade Alfa",
+        people: [ERICA.code, SILVIO.code],
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual(
+        refused(
+          "Alguém entre os escolhidos não está online, e a distribuição só manda contrato para quem está online.",
+          "Abra o Distribuir de novo para ler a lista.",
+        ),
+      );
+      expect(await storedActions()).toEqual([]);
+    });
+
+    test("With someone the worker's settings leave out of every distribution", async () => {
+      const response = await post({
+        city: "Cidade Alfa",
+        people: [ERICA.code, NEIDE.code],
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual(
+        refused(
+          "Alguém entre os escolhidos não está na lista do grupo de conferência da cidade.",
+          "Abra o Distribuir de novo para ler a lista.",
+        ),
+      );
+      expect(await storedActions()).toEqual([]);
+    });
+
     test("With nobody who has room", async () => {
       const response = await post({
         city: "Cidade Alfa",
@@ -153,7 +183,7 @@ describe("POST /api/v1/contract-distributions", () => {
       expect(await storedActions()).toEqual([]);
     });
 
-    test("Gives the oldest first, to whoever has the fewest in review, never past the limit", async () => {
+    test("Gives the oldest first, to whoever is online with the fewest in review, never past the limit", async () => {
       const response = await post({
         city: "Cidade Alfa",
         people: [PAULA.code, RAFAEL.code, ERICA.code],
