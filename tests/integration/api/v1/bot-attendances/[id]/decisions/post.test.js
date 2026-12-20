@@ -1,0 +1,253 @@
+import database from "#infra/database.js";
+import orchestrator from "#tests/orchestrator.js";
+import seed from "#tests/seed.js";
+
+const GREETING = "Olá! Iniciei a conferência deste contrato.";
+
+beforeAll(async () => {
+  await orchestrator.waitForAllServices();
+  await orchestrator.clearDatabase();
+  await orchestrator.runPendingMigrations();
+
+  const readingId = await seed.insertDoneReading();
+  await seed.insertContracts(readingId, [
+    [
+      1,
+      "Residencial Alfa",
+      "QD 01 LT 01",
+      "Corretor Um",
+      "Robô de Testes",
+      "in_review",
+      "not_sent",
+    ],
+  ]);
+});
+
+beforeEach(async () => {
+  await database.query("TRUNCATE bot_attendances, bot_attendance_steps;");
+});
+
+// The bot took the contract and waits for the go-ahead to write in its chat
+async function waitingToAnnounce() {
+  return seed.insertBotAttendance(1, {
+    steps: [
+      { kind: "take", status: "done" },
+      { kind: "announce", status: "waiting", text: GREETING },
+    ],
+  });
+}
+
+async function post(id, body, options) {
+  return fetch(
+    `${orchestrator.origin}/api/v1/bot-attendances/${id}/decisions`,
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(body),
+    },
+  );
+}
+
+async function stepsOf(id) {
+  const { rows } = await database.query({
+    text: "SELECT kind, status, text, decided_by IS NOT NULL AS decided FROM bot_attendance_steps WHERE attendance_id = $1 ORDER BY position;",
+    values: [id],
+  });
+  return rows;
+}
+
+async function lastStepId(id) {
+  const { rows } = await database.query({
+    text: "SELECT id FROM bot_attendance_steps WHERE attendance_id = $1 ORDER BY position DESC LIMIT 1;",
+    values: [id],
+  });
+  return rows[0].id;
+}
+
+describe("POST /api/v1/bot-attendances/[id]/decisions", () => {
+  describe("Anonymous user", () => {
+    test("Is refused without the feature", async () => {
+      const id = await waitingToAnnounce();
+      const response = await post(id, { decision: "stop" });
+
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual(
+        orchestrator.forbidden("read:audit"),
+      );
+    });
+  });
+
+  describe("Administrator who may not change contracts", () => {
+    test("Is refused", async () => {
+      const id = await waitingToAnnounce();
+      const response = await post(
+        id,
+        { decision: "stop" },
+        await orchestrator.asAdministrator(),
+      );
+
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual(
+        orchestrator.forbidden("create:contract_action"),
+      );
+      expect((await stepsOf(id)).at(-1).status).toBe("waiting");
+    });
+  });
+
+  describe("Administrator who may change contracts", () => {
+    test("Lets the step go ahead with the message as the person left it", async () => {
+      const id = await waitingToAnnounce();
+
+      const response = await post(
+        id,
+        {
+          decision: "go",
+          step_id: await lastStepId(id),
+          text: "  Comecei a conferência.  ",
+        },
+        await orchestrator.asWritingAdministrator(),
+      );
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        status: "open",
+        options: ["stop"],
+      });
+      expect(await stepsOf(id)).toEqual([
+        { kind: "take", status: "done", text: null, decided: false },
+        {
+          kind: "announce",
+          status: "queued",
+          text: "Comecei a conferência.",
+          decided: true,
+        },
+      ]);
+    });
+
+    test("Refuses a message that is empty or too long", async () => {
+      const id = await waitingToAnnounce();
+
+      for (const text of ["   ", "a".repeat(1001)]) {
+        const response = await post(
+          id,
+          { decision: "go", step_id: await lastStepId(id), text },
+          await orchestrator.asWritingAdministrator(),
+        );
+
+        expect(response.status).toBe(400);
+        expect(await response.json()).toMatchObject({
+          message: "A mensagem do chat precisa ter de 1 a 1000 caracteres.",
+        });
+      }
+
+      expect((await stepsOf(id)).at(-1).status).toBe("waiting");
+    });
+
+    test("Refuses a go-ahead for a step that is no longer the one waiting", async () => {
+      const id = await waitingToAnnounce();
+
+      const response = await post(
+        id,
+        {
+          decision: "go",
+          step_id: "00000000-0000-4000-8000-000000000000",
+        },
+        await orchestrator.asWritingAdministrator(),
+      );
+
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        name: "ValidationError",
+        message: "O passo mudou desde que a tela foi aberta.",
+        action: "Recarregue a página para ver em que passo o bot está.",
+        status_code: 400,
+      });
+    });
+
+    test("Skips the message, and the bot goes on to check the contract by itself", async () => {
+      const id = await waitingToAnnounce();
+
+      const response = await post(
+        id,
+        { decision: "skip", step_id: await lastStepId(id) },
+        await orchestrator.asWritingAdministrator(),
+      );
+
+      expect(response.status).toBe(200);
+      expect(await stepsOf(id)).toEqual([
+        { kind: "take", status: "done", text: null, decided: false },
+        { kind: "announce", status: "skipped", text: GREETING, decided: true },
+        { kind: "review", status: "queued", text: null, decided: false },
+      ]);
+    });
+
+    test("Refuses a decision that does not fit the attendance as it is", async () => {
+      const id = await waitingToAnnounce();
+
+      for (const [body, message] of [
+        [
+          { decision: "dance" },
+          "Informe a decisão em decision: go, skip, review, look, release, stop.",
+        ],
+        [
+          { decision: "look" },
+          '"Olhar as assinaturas de novo" não vale para o atendimento como está agora.',
+        ],
+      ]) {
+        const response = await post(
+          id,
+          body,
+          await orchestrator.asWritingAdministrator(),
+        );
+
+        expect(response.status).toBe(400);
+        expect(await response.json()).toMatchObject({ message });
+      }
+    });
+
+    test("Gives the contract back to the queue: what waited is left out", async () => {
+      const id = await waitingToAnnounce();
+
+      const response = await post(
+        id,
+        { decision: "release" },
+        await orchestrator.asWritingAdministrator(),
+      );
+
+      expect(response.status).toBe(200);
+      expect(await stepsOf(id)).toEqual([
+        { kind: "take", status: "done", text: null, decided: false },
+        { kind: "announce", status: "skipped", text: GREETING, decided: true },
+        { kind: "release", status: "queued", text: null, decided: true },
+      ]);
+    });
+
+    test("Stops the bot, and nothing more can be decided", async () => {
+      const id = await waitingToAnnounce();
+
+      const response = await post(
+        id,
+        { decision: "stop" },
+        await orchestrator.asWritingAdministrator(),
+      );
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        status: "stopped",
+        options: [],
+        finished_at: expect.any(String),
+      });
+
+      const again = await post(
+        id,
+        { decision: "stop" },
+        await orchestrator.asWritingAdministrator(),
+      );
+      expect(again.status).toBe(400);
+      expect(await again.json()).toMatchObject({
+        message: "Este atendimento já terminou.",
+      });
+    });
+  });
+});

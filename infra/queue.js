@@ -23,6 +23,14 @@ const QUEUES = {
   // The contracts sent to the review bot from its page (models/bot-review.js): a job wakes the worker,
   // which checks every contract waiting, at most 100, one at a time, a minute or two each
   "bot-reviews": { retryLimit: 0, expireInSeconds: 14_400 },
+  // The bot attending a contract by itself (models/bot-attendance.js): a job wakes the worker, which goes
+  // on with the open attendance until it waits for a person or for the signatures. One job waiting is
+  // enough ("short"): the worker sends one at every beat of the bell while the bot waits.
+  "bot-attendances": {
+    retryLimit: 0,
+    expireInSeconds: 3_600,
+    policy: "short",
+  },
   // Once a night the worker asks for a reading, and a signature sweep after it
   "nightly-refresh": { retryLimit: 0, expireInSeconds: 300 },
   // At each time of the launch round the worker asks for a reading of the cities in their launch
@@ -82,11 +90,17 @@ async function scheduleLaunchRound(boss) {
   return `${cron} (${NIGHTLY_TIME_ZONE})`;
 }
 
-// Creating a queue that exists changes nothing, so the options are applied again to reach it
+// Creating a queue that exists changes nothing, so the options are applied again to reach it. The
+// policy is set when the queue is made and cannot change.
 async function createQueues(boss) {
   for (const [name, options] of Object.entries(QUEUES)) {
     await boss.createQueue(name, options);
-    await boss.updateQueue(name, options);
+    await boss.updateQueue(
+      name,
+      Object.fromEntries(
+        Object.entries(options).filter(([key]) => key !== "policy"),
+      ),
+    );
   }
 }
 
@@ -130,6 +144,7 @@ const queue = {
     contractActions: "contract-actions",
     auditRuns: "audit-runs",
     botReviews: "bot-reviews",
+    botAttendances: "bot-attendances",
     nightlyRefresh: "nightly-refresh",
     launchRound: "launch-round",
   },

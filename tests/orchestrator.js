@@ -170,6 +170,16 @@ async function asApprover(options = {}) {
   );
 }
 
+// An administrator who may also change contracts in the source system: who follows the bot attending
+// a contract and gives the go-ahead for each of its steps
+async function asWritingAdministrator(options = {}) {
+  return withSession(
+    "administrador.escrita",
+    [...authorization.features.privileged, ...authorization.features.write],
+    options,
+  );
+}
+
 // What the app answers to a user without the feature
 function forbidden(feature) {
   return {
@@ -554,6 +564,7 @@ const orchestrator = {
   asOperator,
   asAdministrator,
   asApprover,
+  asWritingAdministrator,
   forbidden,
   deleteAllEmails,
   getLastEmail,

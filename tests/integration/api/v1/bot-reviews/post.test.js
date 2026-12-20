@@ -63,7 +63,9 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  await database.query("TRUNCATE bot_reviews;");
+  await database.query(
+    "TRUNCATE bot_reviews, bot_attendances, bot_attendance_steps;",
+  );
 });
 
 async function post(body, options) {

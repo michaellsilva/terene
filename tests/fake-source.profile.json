@@ -76,6 +76,12 @@
       "Waiting for signatures": "open",
       "Done": "finished",
       "Dropped": "cancelled"
+    },
+    "integrations": {
+      "items": "integrations",
+      "status": "state",
+      "void": [93, 94],
+      "beforeReview": "product.integratesBeforeReview"
     }
   },
   "signatureDetail": {
@@ -179,6 +185,22 @@
         }
       ]
     }
+  },
+  "notifications": {
+    "path": "/notifications",
+    "query": {
+      "size": "{size}"
+    },
+    "size": 30,
+    "success": "ok",
+    "items": "data.items",
+    "fields": {
+      "code": "id",
+      "kind": "kind",
+      "context": "link",
+      "at": "at"
+    },
+    "contract": "chat"
   },
   "registration": {
     "search": {
@@ -460,7 +482,10 @@
         "fields": {
           "code": "userId",
           "limit": "user.maxReviews",
-          "teams": { "items": "user.memberships", "name": "team.name" }
+          "teams": {
+            "items": "user.memberships",
+            "name": "team.name"
+          }
         }
       },
       "path": "/assign",
@@ -512,6 +537,49 @@
         "request": "{request}"
       },
       "bodyFormat": "form"
+    },
+    "take": {
+      "path": "/assign",
+      "body": {
+        "sale": "{contract}",
+        "take": true,
+        "user": null
+      },
+      "bodyFormat": "json",
+      "success": "ok",
+      "message": "message"
+    },
+    "release": {
+      "path": "/assign",
+      "body": {
+        "sale": "{contract}",
+        "take": false,
+        "user": null
+      },
+      "bodyFormat": "json",
+      "success": "ok",
+      "message": "message"
+    },
+    "chatMessage": {
+      "path": "/chat-send",
+      "body": {
+        "module": 1,
+        "key": "{contract}",
+        "body": "{text}"
+      },
+      "bodyFormat": "form",
+      "success": "ok",
+      "message": "message"
+    },
+    "integrate": {
+      "path": "/integrate",
+      "body": {
+        "id": "{contract}"
+      },
+      "bodyFormat": "form",
+      "success": "code",
+      "successValue": 0,
+      "message": "message"
     }
   }
 }

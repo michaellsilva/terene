@@ -531,6 +531,50 @@ async function checkOne(claimed, { connection, reader, looker, signal }) {
   return "done";
 }
 
+// One contract checked right away, inside the worker, for the bot's own attendance of it
+// (models/bot-attendance.js): the same reading, audit and opinion as a contract of the queue, kept as a
+// row of it. Gives the row as it ended: { id, status, verdict, reasons, status_after, error }.
+async function checkNow(
+  contractId,
+  { userId = null, connection, reader = null, looker = null, signal } = {},
+) {
+  const inserted = await database.query({
+    text: `
+      INSERT INTO bot_reviews (contract_id, user_id, status, started_at)
+      VALUES ($1, $2, 'running', now())
+      ON CONFLICT DO NOTHING
+      RETURNING id, contract_id;
+    `,
+    values: [contractId, userId],
+  });
+
+  if (inserted.rowCount === 0) {
+    throw new ServiceError({
+      message: "O bot já está conferindo este contrato pela fila dele.",
+      action: "Espere a fila terminar e peça para conferir de novo.",
+    });
+  }
+
+  const claimed = inserted.rows[0];
+
+  try {
+    await checkOne(claimed, { connection, reader, looker, signal });
+  } catch (error) {
+    if (signal?.aborted) {
+      await saveFailure(claimed.id, INTERRUPTED);
+    } else {
+      await recordFailure(claimed.id, error);
+    }
+  }
+
+  const { rows } = await database.query({
+    text: "SELECT id, status, verdict, reasons, status_after, error FROM bot_reviews WHERE id = $1;",
+    values: [claimed.id],
+  });
+
+  return rows[0];
+}
+
 // What the model with vision was asked between two counts, or null when it was not asked at all
 function usedBetween(before, after) {
   const used = {
@@ -631,6 +675,7 @@ const botReview = {
   summarize,
   overview,
   drain,
+  checkNow,
   failInterrupted,
   hasQueued,
 };

@@ -1,0 +1,254 @@
+/* The "Atendimento" tab of the review bot's page (pages/bot/atendimento.js): the contract the bot has,
+   step by step, and the contracts awaiting review to hand it */
+.hint {
+  margin: 0;
+  padding: 0 20px 12px;
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+
+.confirm {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-bottom: 24px;
+  padding: 20px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.cardHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cardTitle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.cardPlace,
+.code {
+  color: var(--ink-secondary);
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.code {
+  font-variant-numeric: tabular-nums;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 12px 24px;
+  margin: 0;
+}
+
+.facts dt {
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+
+.facts dd {
+  margin: 2px 0 0;
+  font-size: 14px;
+}
+
+.reasons {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding-left: 18px;
+  font-size: 14px;
+}
+
+.steps {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  display: flex;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--gridline);
+}
+
+.marker {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-top: 5px;
+  border: 2px solid #9c9c9c;
+  border-radius: 50%;
+}
+
+.done .marker {
+  border-color: #0b4a38;
+  background: #0b4a38;
+}
+
+.waiting .marker,
+.late .marker {
+  border-color: #c47913;
+  background: var(--warning);
+}
+
+.queued .marker,
+.running .marker {
+  border-color: var(--focus);
+  background: var(--focus);
+}
+
+.failed .marker,
+.refused .marker {
+  border-color: var(--critical);
+  background: var(--critical);
+}
+
+.stepBody {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.stepHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.stepLabel {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.skipped .stepLabel {
+  color: var(--ink-secondary);
+  font-weight: 400;
+  text-decoration: line-through;
+}
+
+.stepState {
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+
+.stepNote,
+.quote {
+  margin: 0;
+  font-size: 13px;
+}
+
+.quote {
+  padding-left: 10px;
+  border-left: 3px solid var(--gridline);
+  color: var(--ink-secondary);
+}
+
+.decide {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.messageLabel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+
+.message {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 88px;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  resize: vertical;
+}
+
+.message:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.question {
+  flex-basis: 100%;
+  font-size: 14px;
+}
+
+.recent {
+  margin-top: 24px;
+  padding: 16px 20px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.recentTitle {
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.recentList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.recentItem {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--gridline);
+  font-size: 14px;
+}
+
+.recentUnit {
+  font-weight: 600;
+}
+
+.recentError {
+  flex-basis: 100%;
+  color: var(--ink-secondary);
+  font-size: 13px;
+}

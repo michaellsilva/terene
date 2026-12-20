@@ -6,6 +6,7 @@ import queue from "#infra/queue.js";
 import source from "#infra/source.js";
 import vision from "#infra/vision.js";
 import audit from "#models/audit.js";
+import botAttendance from "#models/bot-attendance.js";
 import botReview from "#models/bot-review.js";
 import contractAction from "#models/contract-action.js";
 import contractRefresh from "#models/contract-refresh.js";
@@ -51,6 +52,7 @@ await contractRefresh.failInterrupted();
 await contractAction.failInterrupted();
 await audit.failInterrupted();
 await botReview.failInterrupted();
+await botAttendance.failInterrupted();
 
 // Each queue is asked for a new job this often (infra/queue.js)
 const pollingIntervalSeconds = queue.pollingSeconds();
@@ -143,6 +145,25 @@ await boss.work(
 if (await botReview.hasQueued()) {
   await boss.send(queue.names.botReviews, {});
 }
+
+// The bot attending a contract by itself, a step at a time; the attachments are read here too
+await boss.work(
+  queue.names.botAttendances,
+  { pollingIntervalSeconds },
+  async ([job]) => {
+    await botAttendance.work({
+      signal: stopSignal(job),
+      documents,
+      vision,
+    });
+  },
+);
+
+// While the bot waits for the signatures of a contract, it is woken at every beat of the bell to read
+// the source system's notification center; with nothing to wait for, nothing is asked. A step left
+// with its go-ahead when the worker stopped goes on at the first beat.
+await ringBell();
+const bellTimer = setInterval(ringBell, botAttendance.bellMs());
 
 // Once a night: a reading, the chats of the contracts with a pendência and of the ones on their way, a
 // signature sweep of the same contracts, then the audit of the registrations and the bot's opinions
@@ -245,6 +266,20 @@ async function checkPause() {
   }
 }
 
+async function ringBell() {
+  if (paused) {
+    return;
+  }
+
+  try {
+    if (await botAttendance.hasWork()) {
+      await boss.send(queue.names.botAttendances, {});
+    }
+  } catch (error) {
+    console.error(`[worker] the bot's bell did not ring: ${error.message}`);
+  }
+}
+
 // "[worker] source system, last 300 s: 75 requests (chat 46, signature_detail 22, list 4, ...)"
 function logUsage() {
   const { requests, bytes, kinds } = source.takeUsage();
@@ -268,6 +303,7 @@ async function stop(signal) {
   console.log(`[worker] ${signal} received, stopping`);
   clearInterval(pauseTimer);
   clearInterval(usageTimer);
+  clearInterval(bellTimer);
   logUsage();
   shutdown.abort();
   await boss.stop({ graceful: true, timeout: 30_000 });

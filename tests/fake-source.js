@@ -107,6 +107,34 @@ function attendant(userId, name, { online = false, isAttendant = true } = {}) {
   };
 }
 
+// Codes of tests/fake-source.profile.json for a contract's integrations with the ERP: the deleted and
+// the cancelled ones do not count
+const INTEGRATION = {
+  active: 91,
+  confirmed: 92,
+  deleted: 93,
+  cancelled: 94,
+  sold: 95,
+};
+
+// A notice of the account's notification center, with a person's name and the text of the message
+// around what the app keeps. With a contract it leads to that contract's chat; without, elsewhere.
+const NOTICE = { message: 1, requestStatus: 2, credit: 6 };
+
+function notice(id, { contract = null, kind = NOTICE.message, at } = {}) {
+  return {
+    id,
+    kind,
+    title: contract
+      ? `Corretor Teste - Sale #${contract}`
+      : `Credit policy ${70000 + id}`,
+    summary: "Cliente Fulano de Tal assinou, pode aprovar",
+    link: contract ? `/review?chat=${contract}` : `/proposals-page?sale=${id}`,
+    at: at ?? "2026-12-13 10:00:00",
+    readAt: null,
+  };
+}
+
 // Codes of tests/fake-source.profile.json for the chat
 const CHAT = { text: 10, request: 11, requestStatus: 12 };
 const AUTHOR = { reviewer: 20, admin: 21, broker: 22 };
@@ -385,6 +413,23 @@ async function start() {
       assignAnswer: null,
       // The answer of a cancellation, when it is not an empty 200
       cancelAnswer: null,
+      // The robot's own account in the review: who has a contract the bot takes
+      account: { userId: 500, name: "Robô de Testes" },
+      // The answers of the bot's own writes: null takes them, { message } refuses
+      takeAnswer: null,
+      releaseAnswer: null,
+      chatAnswer: null,
+      integrateAnswer: null,
+      // Contract code to its integrations with the ERP: [{ number, state }]. A contract without an
+      // entry was sent already, as the ones a stand sends before the review.
+      integrations: new Map(),
+      // Contract codes the source only sends to the ERP once their review is approved
+      integratesAfterReview: new Set(),
+      // Whether an integration the source took shows in the list
+      integrationShows: true,
+      // The account's notices, newest first, and how many times the list was read
+      notifications: [],
+      notificationReads: 0,
     });
   }
 
@@ -491,6 +536,18 @@ async function start() {
       return startSigning(request, body, response);
     }
 
+    if (request.method === "GET" && request.url.startsWith("/notifications?")) {
+      return listNotifications(request, response);
+    }
+
+    if (request.method === "POST" && request.url === "/chat-send") {
+      return chatSend(request, body, response);
+    }
+
+    if (request.method === "POST" && request.url === "/integrate") {
+      return integrate(request, body, response);
+    }
+
     return send(response, 404, "text/plain", "Not found");
   });
 
@@ -574,7 +631,18 @@ async function start() {
       200,
       "application/json",
       JSON.stringify({
-        rows: found.slice(offset, offset + limit),
+        rows: found.slice(offset, offset + limit).map((proposal) => ({
+          ...proposal,
+          integrations: state.integrations.get(proposal.id) ?? [
+            { number: 9000 + proposal.id, state: INTEGRATION.confirmed },
+          ],
+          product: {
+            name: "Lote",
+            integratesBeforeReview: !state.integratesAfterReview.has(
+              proposal.id,
+            ),
+          },
+        })),
         count: found.length,
       }),
     );
@@ -1020,6 +1088,13 @@ async function start() {
     }
 
     const { sale: code, take, user } = JSON.parse(body);
+
+    if (user === null) {
+      return take
+        ? takeForAccount(request, code, response)
+        : releaseToQueue(request, code, response);
+    }
+
     state.writes.push({ kind: "assign", sale: code, take, user });
     const contract = state.contracts.find((item) => item.id === code);
     const chosen = state.attendants.find((item) => item.userId === user);
@@ -1044,6 +1119,154 @@ async function start() {
     }
 
     return jsonAnswer(request, response, refused);
+  }
+
+  // Without a user the contract goes to the account that asks: in review, with its name. Refused when
+  // the contract is not awaiting review any more.
+  function takeForAccount(request, code, response) {
+    state.writes.push({ kind: "take", sale: code });
+    const contract = state.contracts.find((item) => item.id === code);
+    const refused =
+      state.takeAnswer ??
+      (contract?.review?.status === STATUS.awaiting
+        ? null
+        : { message: "O contrato já está em atendimento." });
+
+    if (!refused) {
+      contract.review = { ...contract.review, status: STATUS.inReview };
+      contract.reviewer = { name: state.account.name };
+    }
+
+    return jsonAnswer(request, response, refused);
+  }
+
+  // The contract goes back to the queue: awaiting review, with no one
+  function releaseToQueue(request, code, response) {
+    state.writes.push({ kind: "release", sale: code });
+    const contract = state.contracts.find((item) => item.id === code);
+    const refused =
+      state.releaseAnswer ??
+      (contract?.review?.status === STATUS.inReview
+        ? null
+        : { message: "O contrato não está em conferência." });
+
+    if (!refused) {
+      contract.review = { ...contract.review, status: STATUS.awaiting };
+      contract.reviewer = null;
+    }
+
+    return jsonAnswer(request, response, refused);
+  }
+
+  // A message in a contract's chat, in the name of the account
+  function chatSend(request, body, response) {
+    if (!hasSession(request)) {
+      return redirectToSignIn(response);
+    }
+
+    const form = new URLSearchParams(body);
+    const code = Number(form.get("key"));
+    const text = form.get("body");
+
+    if (form.get("module") !== "1" || !Number.isInteger(code) || !text) {
+      return send(response, 400, "text/plain", "Bad request");
+    }
+
+    state.writes.push({ kind: "chat", sale: code, body: text });
+
+    if (!state.chatAnswer) {
+      const messages = state.chats.get(code) ?? [];
+      const id = 900_000 + state.writes.length;
+      state.chats.set(code, [
+        ...messages,
+        chatText(id, localNow(), {
+          role: AUTHOR.admin,
+          name: state.account.name,
+          body: text,
+        }),
+      ]);
+    }
+
+    return jsonAnswer(request, response, state.chatAnswer);
+  }
+
+  // The contract is sent to the ERP: the answer is a code, 0 when it worked. Refused, like the real
+  // one, for a product that only goes once its review is approved.
+  function integrate(request, body, response) {
+    if (!hasSession(request)) {
+      return redirectToSignIn(response);
+    }
+
+    const code = Number(new URLSearchParams(body).get("id"));
+    state.writes.push({ kind: "integrate", sale: code });
+
+    if (state.dropWriteAnswer) {
+      request.socket.destroy();
+      return;
+    }
+
+    const contract = state.contracts.find((item) => item.id === code);
+    const approved = [STATUS.approved, STATUS.approvedWithPending].includes(
+      contract?.review?.status,
+    );
+    const refused =
+      state.integrateAnswer ??
+      (state.integratesAfterReview.has(code) && !approved
+        ? { message: "Integration blocked: the review must be approved first." }
+        : null);
+
+    if (!refused && state.integrationShows) {
+      state.integrations.set(code, [
+        { number: 9000 + code, state: INTEGRATION.active },
+      ]);
+    }
+
+    return send(
+      response,
+      200,
+      "application/json",
+      JSON.stringify(
+        refused
+          ? { code: 1, message: refused.message }
+          : { code: 0, message: "Sent to the ERP." },
+      ),
+    );
+  }
+
+  // The account's notices, newest first. Reading them marks nothing as read.
+  function listNotifications(request, response) {
+    const query = new URL(request.url, address.origin).searchParams;
+    const size = Number(query.get("size"));
+
+    if (!Number.isInteger(size) || size < 1 || size > 50) {
+      return send(response, 400, "text/plain", "Bad request");
+    }
+
+    if (!hasSession(request)) {
+      return redirectToSignIn(response);
+    }
+
+    state.notificationReads++;
+
+    return send(
+      response,
+      200,
+      "application/json",
+      JSON.stringify({
+        ok: true,
+        data: {
+          unread: state.notifications.filter((item) => !item.readAt).length,
+          items: state.notifications.slice(0, size),
+        },
+      }),
+    );
+  }
+
+  // Now as the source writes it: without offset, in its own time zone
+  function localNow() {
+    return new Date()
+      .toLocaleString("sv-SE", { timeZone: "America/Sao_Paulo" })
+      .replace(" ", "T");
   }
 
   // The request is dropped: the sale has no request left to sign
@@ -1243,6 +1466,14 @@ async function start() {
     setReviewLimits({ general = null, own = {}, teams = {} }) {
       state.reviewLimits = { general, own, teams };
     },
+    // The integrations of a contract with the ERP: [] for one that was never sent
+    setIntegrations(code, rows) {
+      state.integrations.set(code, rows);
+    },
+    // A new notice of the account, on top of the others
+    addNotification(row) {
+      state.notifications = [row, ...state.notifications];
+    },
     expireSessions() {
       state.sessions.clear();
     },
@@ -1265,6 +1496,9 @@ const fakeSource = {
   CHAT,
   AUTHOR,
   REQUEST_STATE,
+  INTEGRATION,
+  NOTICE,
+  notice,
   PERSON,
   PHONE,
   LINKED,
