@@ -29,6 +29,26 @@ beforeEach(async () => {
   );
 });
 
+// Who the source lists for a contract of the city: the two attendants, online unless the test says not.
+// Left alone, the fake source lists Paula online and Rafael offline.
+function listAttendants({ rafaelOnline = true } = {}) {
+  source.setAttendants([
+    fakeSource.attendant(PAULA.code, PAULA.name, { online: true }),
+    fakeSource.attendant(RAFAEL.code, RAFAEL.name, { online: rafaelOnline }),
+  ]);
+}
+
+async function askDistribution(people) {
+  return fetch(
+    `${orchestrator.origin}/api/v1/contract-distributions`,
+    await orchestrator.asApprover({
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ city: "Cidade Alfa", people }),
+    }),
+  );
+}
+
 function awaiting(id, sentAt = "2026-12-01T10:00:00") {
   return sourceContract(id, {
     review: { status: STATUS.awaiting },
@@ -134,6 +154,7 @@ describe("Worker process", () => {
         Array(2).fill([
           "city_code",
           "code",
+          "distributable",
           "name",
           "online",
           "read_at",
@@ -149,6 +170,7 @@ describe("Worker process", () => {
     });
 
     test("Gives each contract with one write, the oldest first, to whoever has the fewest in review", async () => {
+      listAttendants();
       source.setReviewLimits({ general: 3 });
       await read([
         awaiting(1, "2026-12-03T10:00:00"),
@@ -208,6 +230,7 @@ describe("Worker process", () => {
     });
 
     test("Stops at each one's limit and leaves the rest awaiting review", async () => {
+      listAttendants();
       source.setReviewLimits({ general: 1 });
       await read([awaiting(1), awaiting(2), awaiting(3)]);
       await open(1);
@@ -216,7 +239,7 @@ describe("Worker process", () => {
 
       expect(asked.left).toEqual([3]);
       expect(done.counts).toMatchObject({ total: 2, done: 2 });
-      // With nothing else to tell them apart, who is online first
+      // With nothing else to tell them apart, by name
       expect(source.state.writes).toEqual([
         assigned(1, PAULA),
         assigned(2, RAFAEL),
@@ -228,17 +251,7 @@ describe("Worker process", () => {
       });
 
       // Now nobody has room
-      const response = await fetch(
-        `${orchestrator.origin}/api/v1/contract-distributions`,
-        await orchestrator.asApprover({
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            city: "Cidade Alfa",
-            people: [PAULA.code, RAFAEL.code],
-          }),
-        }),
-      );
+      const response = await askDistribution([PAULA.code, RAFAEL.code]);
       expect(response.status).toBe(400);
       expect((await response.json()).message).toBe(
         "Ninguém entre os escolhidos tem vaga: todos estão no limite de contratos em conferência.",
@@ -247,6 +260,7 @@ describe("Worker process", () => {
 
     test("Goes on with the others when the source refuses one, past the limit it counts itself", async () => {
       const contracts = [awaiting(1), awaiting(2), awaiting(3), awaiting(4)];
+      listAttendants();
       source.setReviewLimits({ general: 2 });
       await read(contracts);
       await open(1);
@@ -286,6 +300,133 @@ describe("Worker process", () => {
         { code: 2, status: "in_review", reviewer: RAFAEL.name },
         { code: 3, status: "awaiting", reviewer: null },
         { code: 4, status: "in_review", reviewer: RAFAEL.name },
+      ]);
+    });
+  });
+
+  describe("Only to who is online", () => {
+    beforeAll(async () => {
+      worker = await orchestrator.startWorker({ env: WRITES_ON });
+    });
+
+    afterAll(async () => {
+      await orchestrator.stopWorker(worker);
+    });
+
+    test("Refuses a split with someone offline, and the contracts of whoever goes offline before their turn", async () => {
+      source.setReviewLimits({ general: 3 });
+      await read([awaiting(1), awaiting(2), awaiting(3)]);
+
+      // Rafael is offline when the window opens
+      const preview = await open(1);
+      expect(
+        preview.attendants.people.map(({ name, online }) => [name, online]),
+      ).toEqual([
+        [PAULA.name, true],
+        [RAFAEL.name, false],
+      ]);
+
+      const response = await askDistribution([PAULA.code, RAFAEL.code]);
+      expect(response.status).toBe(400);
+      expect((await response.json()).message).toBe(
+        "Alguém entre os escolhidos não está online, e a distribuição só manda contrato para quem está online.",
+      );
+      expect(source.state.writes).toEqual([]);
+
+      // He comes online and the window, opened again, counts on him; then he leaves before his turn
+      listAttendants();
+      await open(1);
+      listAttendants({ rafaelOnline: false });
+
+      const { done } = await distribute([PAULA.code, RAFAEL.code]);
+
+      expect(done).toMatchObject({
+        status: "done",
+        counts: { total: 3, done: 2, refused: 1, failed: 0 },
+        actions: [
+          { source_code: 1, assignee_name: PAULA.name, status: "done" },
+          {
+            source_code: 2,
+            assignee_name: RAFAEL.name,
+            status: "refused",
+            result: null,
+            error: {
+              message:
+                "O assistente escolhido não está online agora, e a distribuição só manda contrato para quem está online.",
+            },
+          },
+          { source_code: 3, assignee_name: PAULA.name, status: "done" },
+        ],
+      });
+      // Nothing was written for the contract that was his
+      expect(source.state.writes).toEqual([
+        assigned(1, PAULA),
+        assigned(3, PAULA),
+      ]);
+      expect(await savedContracts()).toEqual([
+        { code: 1, status: "in_review", reviewer: PAULA.name },
+        { code: 2, status: "awaiting", reviewer: null },
+        { code: 3, status: "in_review", reviewer: PAULA.name },
+      ]);
+    });
+  });
+
+  describe("With someone in SOURCE_DISTRIBUTION_EXCLUDED", () => {
+    beforeAll(async () => {
+      // However the setting writes the name
+      worker = await orchestrator.startWorker({
+        env: {
+          ...WRITES_ON,
+          SOURCE_DISTRIBUTION_EXCLUDED: " rafael  CONFERENTE ; Ninguém",
+        },
+      });
+    });
+
+    afterAll(async () => {
+      await orchestrator.stopWorker(worker);
+    });
+
+    test("A distribution never gives them a contract, and one may still be directed to them by name", async () => {
+      listAttendants();
+      await read([awaiting(1), awaiting(2)]);
+
+      const preview = await open(1);
+      expect(preview.attendants.people.map(({ name }) => name)).toEqual([
+        PAULA.name,
+      ]);
+
+      const response = await askDistribution([PAULA.code, RAFAEL.code]);
+      expect(response.status).toBe(400);
+      expect((await response.json()).message).toBe(
+        "Alguém entre os escolhidos não está na lista do grupo de conferência da cidade.",
+      );
+
+      // The menu of a contract still offers him, and the contract goes to him
+      const menu = await fetch(
+        `${orchestrator.origin}/api/v1/contract-actions?source_code=2`,
+        await orchestrator.asApprover(),
+      );
+      expect(
+        (await menu.json()).attendants.people.map(({ name }) => name),
+      ).toEqual([PAULA.name, RAFAEL.name]);
+
+      const { id } = await orchestrator.requestContractAction(
+        2,
+        "assign",
+        "awaiting",
+        { assignee: RAFAEL.code },
+      );
+      expect(await orchestrator.waitForContractAction(id)).toMatchObject({
+        status: "done",
+        result: "assigned",
+      });
+
+      const { done } = await distribute([PAULA.code]);
+
+      expect(done.counts).toMatchObject({ total: 1, done: 1 });
+      expect(source.state.writes).toEqual([
+        assigned(2, RAFAEL),
+        assigned(1, PAULA),
       ]);
     });
   });

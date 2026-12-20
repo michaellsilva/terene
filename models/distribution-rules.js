@@ -35,13 +35,30 @@ function loadsOf(contracts) {
   return loads;
 }
 
+// Why a distribution gives this person of the city's list no contract, or null when it may. As the
+// source system's own assignment does, it gives contracts only to who is online; and never to the
+// people the worker's settings leave out of every distribution.
+function whyNot(person) {
+  if (person.distributable === false) {
+    return "O assistente escolhido não recebe contratos pela distribuição.";
+  }
+
+  if (!person.online) {
+    return "O assistente escolhido não está online agora, e a distribuição só manda contrato para quem está online.";
+  }
+
+  return null;
+}
+
 // The split. contracts: [{ source_code, sent_at }]; people: who takes part, [{ code, name, online,
-// load, limit }], with limit null for no limit. The oldest contract goes first, each to whoever has the
-// fewest contracts in review, the ones just given counted, among those still under their limit. A tie
-// goes to who received fewer in this round, then to who is online, then by name. What nobody has room
-// for is left awaiting.
+// load, limit }], with limit null for no limit. Only who may receive (whyNot) takes any. The oldest
+// contract goes first, each to whoever has the fewest contracts in review, the ones just given counted,
+// among those still under their limit. A tie goes to who received fewer in this round, then by name.
+// What nobody has room for is left awaiting.
 function propose({ contracts, people }) {
-  const takers = people.map((person) => ({ ...person, receives: 0 }));
+  const takers = people
+    .filter((person) => whyNot(person) === null)
+    .map((person) => ({ ...person, receives: 0 }));
   const assignments = [];
   const left = [];
   const total = (person) => person.load + person.receives;
@@ -58,7 +75,6 @@ function propose({ contracts, people }) {
         (first, second) =>
           total(first) - total(second) ||
           first.receives - second.receives ||
-          Number(second.online) - Number(first.online) ||
           collator.compare(first.name, second.name) ||
           first.code - second.code,
       );
@@ -84,6 +100,7 @@ const distributionRules = {
   maxContracts: MAX_CONTRACTS,
   nameKey,
   loadsOf,
+  whyNot,
   propose,
 };
 

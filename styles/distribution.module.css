@@ -98,8 +98,14 @@
   overflow-wrap: anywhere;
 }
 
-.online {
+/* Who is offline receives nothing: the row stays, dimmed, and cannot be picked */
+.offline {
   color: var(--ink-secondary);
+  cursor: default;
+}
+
+.offline .name,
+.offline .receives {
   font-weight: 400;
 }
 

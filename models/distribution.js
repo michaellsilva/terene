@@ -11,8 +11,8 @@ import contract from "#models/contract.js";
 import distributionRules from "#models/distribution-rules.js";
 
 // The contracts awaiting review of one city handed out among the people who may receive them, at a
-// person's request: who takes part is the person's choice, and the split is the one of
-// models/distribution-rules.js. Each contract becomes a "Direcionar atendimento" of its own
+// person's request: who takes part is the person's choice, among who is online, and the split is the
+// one of models/distribution-rules.js. Each contract becomes a "Direcionar atendimento" of its own
 // (models/contract-action.js), which the worker does one at a time: it reads the contract again, writes
 // once and reads it once more. Nothing is written without SOURCE_WRITES=on in the worker.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -37,9 +37,10 @@ const LATEST_CONTRACTS = `
 `;
 
 // What the screen needs to propose a split: the contracts awaiting review of the city (and of the
-// development, when one is chosen), the oldest first, and who may receive them, each with how many
-// contracts they have in review in the cities the user sees, their limit and their teams. "attendants"
-// is null until the worker reads the list; "active" is a distribution of the city still on its way.
+// development, when one is chosen), the oldest first, and who a distribution may give them to, each
+// with whether they are online (only who is receives), how many contracts they have in review in the
+// cities the user sees, their limit and their teams. "attendants" is null until the worker reads the
+// list; "active" is a distribution of the city still on its way.
 async function preview(input, user) {
   assertSeesAttendants(user);
   const scope = await scopeOf(input, user);
@@ -64,7 +65,7 @@ async function preview(input, user) {
     ),
     attendants: listed && {
       read_at: listed.read_at,
-      people: withLoads(listed.people, scope.loads),
+      people: takersOf(listed, scope.loads),
     },
     active: await findActive(scope.cityCode, user),
   };
@@ -96,7 +97,7 @@ async function request(input, user) {
     });
   }
 
-  const people = withLoads(listed.people, scope.loads).filter(({ code }) =>
+  const people = takersOf(listed, scope.loads).filter(({ code }) =>
     chosen.includes(code),
   );
 
@@ -104,6 +105,14 @@ async function request(input, user) {
     throw new ValidationError({
       message:
         "Alguém entre os escolhidos não está na lista do grupo de conferência da cidade.",
+      action: "Abra o Distribuir de novo para ler a lista.",
+    });
+  }
+
+  if (people.some((person) => !person.online)) {
+    throw new ValidationError({
+      message:
+        "Alguém entre os escolhidos não está online, e a distribuição só manda contrato para quem está online.",
       action: "Abra o Distribuir de novo para ler a lista.",
     });
   }
@@ -325,11 +334,19 @@ async function scopeOf(input, user) {
   };
 }
 
-function withLoads(people, loads) {
-  return people.map((person) => ({
-    ...person,
-    load: loads.get(distributionRules.nameKey(person.name)) ?? 0,
-  }));
+// Who a distribution may give contracts to: the city's list without the people the worker's settings
+// leave out of every distribution, each with how many contracts they have in review
+function takersOf(listed, loads) {
+  return listed.people
+    .filter((person) => person.distributable)
+    .map(({ code, name, online, limit, teams }) => ({
+      code,
+      name,
+      online,
+      limit,
+      teams,
+      load: loads.get(distributionRules.nameKey(name)) ?? 0,
+    }));
 }
 
 // The codes of the people chosen, each once

@@ -5,8 +5,9 @@ import styles from "../styles/distribution.module.css";
 import layout from "../styles/layout.module.css";
 
 // "Distribuir": the contracts awaiting review of a city handed out among the people who may receive
-// them. The person picks who takes part, by name or a whole team at once, and sees the split before
-// anything changes: the oldest contract first, to whoever has the fewest in review, never past the limit.
+// them. The person picks who takes part, by name or a whole team at once, among who is online, and sees
+// the split before anything changes: the oldest contract first, to whoever has the fewest in review,
+// never past the limit. Who is offline shows in the list and cannot be picked.
 // Before the split, onRefreshQueue reads the city's review queue again and gives what went wrong, or
 // null; then onRefresh reads one of its contracts, which is when the worker reads who may receive it.
 export default function DistributeDialog({
@@ -113,7 +114,9 @@ export default function DistributeDialog({
   }, []);
 
   const people = data?.attendants?.people ?? [];
-  const taking = people.filter(({ code }) => chosen.has(code));
+  // Only who is online receives, as in the source system's own assignment
+  const online = people.filter((person) => person.online);
+  const taking = online.filter(({ code }) => chosen.has(code));
   // The oldest come first, and one distribution takes only so many
   const total = Math.min(
     data?.contracts.length ?? 0,
@@ -126,16 +129,26 @@ export default function DistributeDialog({
   const receives = new Map(
     plan.people.map(({ code, receives: count }) => [code, count]),
   );
-  const teams = [...new Set(people.flatMap((person) => person.teams))].sort(
+  const teams = [...new Set(online.flatMap((person) => person.teams))].sort(
     (one, other) => one.localeCompare(other, "pt-BR"),
   );
   const groups = [
-    { name: "Todos", members: people },
+    { name: "Todos", members: online },
     ...teams.map((team) => ({
       name: team,
-      members: people.filter((person) => person.teams.includes(team)),
+      members: online.filter((person) => person.teams.includes(team)),
     })),
   ];
+  // The end of a person's row: what they receive, or why they receive nothing
+  const outcomeOf = (person) => {
+    if (!person.online) {
+      return "offline";
+    }
+
+    return chosen.has(person.code)
+      ? `recebe ${receives.get(person.code) ?? 0}`
+      : "";
+  };
 
   function toggle(codes) {
     setChosen((previous) => {
@@ -196,7 +209,7 @@ export default function DistributeDialog({
 
       {data && (
         <p>
-          {`${countOf(data.contracts.length, "contrato aguardando conferência", "contratos aguardando conferência")}${development ? ` em ${development}` : ""}. O mais antigo vai primeiro, para quem tem menos contratos em conferência, sem passar do limite.${data.contracts.length > total ? ` Só os ${total} mais antigos entram numa distribuição.` : ""}`}
+          {`${countOf(data.contracts.length, "contrato aguardando conferência", "contratos aguardando conferência")}${development ? ` em ${development}` : ""}. O mais antigo vai primeiro, para quem está online e tem menos contratos em conferência, sem passar do limite.${data.contracts.length > total ? ` Só os ${total} mais antigos entram numa distribuição.` : ""}`}
         </p>
       )}
 
@@ -213,7 +226,7 @@ export default function DistributeDialog({
       {data && people.length > 0 && (
         <>
           <div className={styles.groups} role="group" aria-label="Equipes">
-            {groups.map((group) => (
+            {(online.length > 0 ? groups : []).map((group) => (
               <button
                 key={group.name}
                 type="button"
@@ -232,33 +245,31 @@ export default function DistributeDialog({
           <ul className={styles.people} aria-label="Quem recebe">
             {people.map((person) => (
               <li key={person.code}>
-                <label className={styles.person}>
+                <label
+                  className={
+                    person.online
+                      ? styles.person
+                      : `${styles.person} ${styles.offline}`
+                  }
+                >
                   <input
                     type="checkbox"
-                    checked={chosen.has(person.code)}
+                    checked={person.online && chosen.has(person.code)}
+                    disabled={!person.online}
                     onChange={() => toggle([person.code])}
                   />
-                  <span className={styles.name}>
-                    {formatName(person.name)}
-                    {person.online && (
-                      <span className={styles.online}> · online</span>
-                    )}
-                  </span>
+                  <span className={styles.name}>{formatName(person.name)}</span>
                   <span className={styles.load}>
                     {`${person.load} em conferência · ${person.limit === null ? "sem limite" : `limite ${person.limit}`}`}
                   </span>
-                  <span className={styles.receives}>
-                    {chosen.has(person.code)
-                      ? `recebe ${receives.get(person.code) ?? 0}`
-                      : ""}
-                  </span>
+                  <span className={styles.receives}>{outcomeOf(person)}</span>
                 </label>
               </li>
             ))}
           </ul>
 
           <p className={styles.summary} role="status">
-            {describePlan({ total, plan, taking })}
+            {describePlan({ total, plan, taking, online })}
           </p>
         </>
       )}
@@ -316,7 +327,11 @@ function describeState({ data, reading, error }) {
 }
 
 // "8 de 10 contratos para 3 pessoas. 2 ficam em Aguardando: ninguém mais tem vaga."
-function describePlan({ total, plan, taking }) {
+function describePlan({ total, plan, taking, online }) {
+  if (online.length === 0) {
+    return "Ninguém do grupo de conferência está online agora, e a distribuição só manda contrato para quem está online.";
+  }
+
   if (taking.length === 0) {
     return "Escolha quem vai receber os contratos.";
   }

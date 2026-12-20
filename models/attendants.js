@@ -3,20 +3,24 @@ import database from "#infra/database.js";
 // Who may receive a contract awaiting review, by city: the list the source gives for a contract of the
 // city, read by the worker when a menu opens on one (models/contract-refresh.js) and again before a
 // "Direcionar atendimento" (models/contract-action.js). Only the code, the name and whether the person
-// was online; each read replaces the city's list. With the limits in the profile, also how many
-// contracts each one may have in review at once and the review teams they are in, for handing out the
-// contracts of a city (models/distribution.js).
+// was online; each read replaces the city's list. For handing out the contracts of a city
+// (models/distribution.js), also whether a distribution may give the person contracts (false for the
+// ones the worker's settings leave out) and, with the limits in the profile, how many contracts each
+// one may have in review at once and the review teams they are in.
 
-// Saves the city's list as just read: { code, name, online }. What was read of the limits stays.
+// Saves the city's list as just read: { code, name, online, distributable }. What was read of the
+// limits stays.
 async function save(cityCode, people) {
   await database.query({
     text: `
       WITH saved AS (
-        INSERT INTO source_attendants (city_code, code, name, online, read_at)
-        SELECT $1, code, name, online, now()
-        FROM unnest($2::bigint[], $3::text[], $4::boolean[]) AS person(code, name, online)
+        INSERT INTO source_attendants (city_code, code, name, online, distributable, read_at)
+        SELECT $1, code, name, online, distributable, now()
+        FROM unnest($2::bigint[], $3::text[], $4::boolean[], $5::boolean[])
+          AS person(code, name, online, distributable)
         ON CONFLICT (city_code, code)
-        DO UPDATE SET name = EXCLUDED.name, online = EXCLUDED.online, read_at = EXCLUDED.read_at
+        DO UPDATE SET name = EXCLUDED.name, online = EXCLUDED.online,
+          distributable = EXCLUDED.distributable, read_at = EXCLUDED.read_at
         RETURNING code
       )
       DELETE FROM source_attendants
@@ -27,6 +31,7 @@ async function save(cityCode, people) {
       people.map(({ code }) => code),
       people.map(({ name }) => name),
       people.map(({ online }) => online),
+      people.map(({ distributable = true }) => distributable),
     ],
   });
 }
@@ -62,11 +67,12 @@ async function saveLimits(cityCode, { general, people }) {
 }
 
 // The city's list, online first and then by name, with when it was read; null when it never was.
-// With "limits", each person's limit of contracts in review at once (null: none known) and teams too.
+// With "limits", what a distribution needs of each person too: their limit of contracts in review at
+// once (null: none known), their teams and whether a distribution may give them contracts.
 async function ofCity(cityCode, { limits = false } = {}) {
   const { rows } = await database.query({
     text: `
-      SELECT code, name, online, review_limit, teams, read_at
+      SELECT code, name, online, review_limit, teams, distributable, read_at
       FROM source_attendants
       WHERE city_code = $1
       ORDER BY online DESC, name;
@@ -83,12 +89,14 @@ async function ofCity(cityCode, { limits = false } = {}) {
       .map((row) => row.read_at)
       .reduce((latest, at) => (at > latest ? at : latest))
       .toISOString(),
-    people: rows.map(({ code, name, online, review_limit, teams }) => ({
-      code: Number(code),
-      name,
-      online,
-      ...(limits && { limit: review_limit, teams }),
-    })),
+    people: rows.map(
+      ({ code, name, online, review_limit, teams, distributable }) => ({
+        code: Number(code),
+        name,
+        online,
+        ...(limits && { limit: review_limit, teams, distributable }),
+      }),
+    ),
   };
 }
 
