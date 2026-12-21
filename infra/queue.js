@@ -35,6 +35,8 @@ const QUEUES = {
   "nightly-refresh": { retryLimit: 0, expireInSeconds: 300 },
   // At each time of the launch round the worker asks for a reading of the cities in their launch
   "launch-round": { retryLimit: 0, expireInSeconds: 300 },
+  // At each time of the daytime audit the worker asks for a run of a few approved contracts
+  "daytime-audit": { retryLimit: 0, expireInSeconds: 300 },
 };
 
 // How often the worker looks for a new job in each queue: every second, or every QUEUE_POLLING_SECONDS,
@@ -87,6 +89,20 @@ async function scheduleLaunchRound(boss) {
   }
 
   await boss.schedule("launch-round", cron, null, { tz: NIGHTLY_TIME_ZONE });
+  return `${cron} (${NIGHTLY_TIME_ZONE})`;
+}
+
+// The daytime audit (models/audit.js), in Brasília's time: a few approved contracts at each time. It adds
+// to what the source system gets in business hours, so it only runs where DAYTIME_AUDIT_CRON says when.
+async function scheduleDaytimeAudit(boss) {
+  const cron = (process.env.DAYTIME_AUDIT_CRON ?? "").trim();
+
+  if (cron === "") {
+    await boss.unschedule("daytime-audit");
+    return null;
+  }
+
+  await boss.schedule("daytime-audit", cron, null, { tz: NIGHTLY_TIME_ZONE });
   return `${cron} (${NIGHTLY_TIME_ZONE})`;
 }
 
@@ -147,11 +163,13 @@ const queue = {
     botAttendances: "bot-attendances",
     nightlyRefresh: "nightly-refresh",
     launchRound: "launch-round",
+    daytimeAudit: "daytime-audit",
   },
   createQueues,
   pollingSeconds,
   scheduleNightly,
   scheduleLaunchRound,
+  scheduleDaytimeAudit,
   send,
 };
 

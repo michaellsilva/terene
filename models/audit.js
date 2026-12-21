@@ -38,6 +38,8 @@ const SETTLED_STATUSES = new Set(
 // A run reads this many registrations and leaves the rest for the next one, so no run weighs on the
 // external system for hours: AUDIT_RUN_LIMIT changes it
 const DEFAULT_RUN_LIMIT = 500;
+// The daytime audit reads this many at each of its times: DAYTIME_AUDIT_CONTRACTS changes it
+const DEFAULT_DAYTIME_LIMIT = 10;
 const MAX_BACKOFF_MS = 30_000;
 const MAX_FAILURES_IN_A_ROW = 8;
 const RECENT_LIMIT = 20;
@@ -136,8 +138,9 @@ const collator = new Intl.Collator("pt-BR", {
 });
 
 // Creates a run and hands it to the worker, or returns the one already queued or running. With a
-// scope the run audits only that group of contracts; without one, all of them.
-async function request({ scope = null } = {}) {
+// scope the run audits only that group of contracts; without one, all of them. A daytime run reads only a
+// few of them (requestDaytime).
+async function request({ scope = null, daytime = false } = {}) {
   if (scope !== null && !SCOPES.some((candidate) => candidate.id === scope)) {
     throw new ValidationError({
       message: `Grupo desconhecido: use ${listIds(SCOPES)}.`,
@@ -159,7 +162,10 @@ async function request({ scope = null } = {}) {
       const [run] = inserted.rows;
 
       try {
-        await queue.send(queue.names.auditRuns, { runId: run.id });
+        await queue.send(queue.names.auditRuns, {
+          runId: run.id,
+          ...(daytime ? { daytime } : {}),
+        });
       } catch (error) {
         await recordFailure(run.id, error);
         throw error;
@@ -196,6 +202,14 @@ async function requestAfterSweep(connection) {
       `[worker] the audit after the nightly sweep was not queued: ${error.message}`,
     );
   }
+}
+
+// At each time of the daytime audit (DAYTIME_AUDIT_CRON, in infra/queue.js): a run of a few approved
+// contracts. The nightly run starts with the contracts on their way, which come back every night, and
+// its share of the day's limit ends before the approved ones; these are read here, a few an hour, with a
+// limit of their own. With a run already on its way, this time is skipped.
+async function requestDaytime() {
+  return request({ scope: DEFAULT_SCOPE, daytime: true });
 }
 
 async function findRecent() {
@@ -245,7 +259,10 @@ async function findLatest() {
 
 // Run by the worker for each run in the queue. The signal stops it between two contracts when the
 // worker shuts down; whatever it saved until then stays.
-async function run(runId, { signal, documents = null, vision = null } = {}) {
+async function run(
+  runId,
+  { signal, documents = null, vision = null, daytime = false } = {},
+) {
   const started = await database.query({
     text: "UPDATE audit_runs SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING scope;",
     values: [runId],
@@ -264,7 +281,8 @@ async function run(runId, { signal, documents = null, vision = null } = {}) {
       throw noReading();
     }
 
-    const connection = await source.connect();
+    const registrationKind = daytime ? "daytime_registration" : "registration";
+    const connection = await source.connect({ registrationKind });
 
     if (!connection.readsRegistration) {
       throw new SourceError({
@@ -282,7 +300,11 @@ async function run(runId, { signal, documents = null, vision = null } = {}) {
         values: [reading.id, scope?.statuses ?? AUDITED_STATUSES],
       })
     ).rows;
-    const plan = planRun(candidates, rules, readLimit());
+    const plan = planRun(
+      candidates,
+      rules,
+      daytime ? readDaytimeLimit() : readLimit(),
+    );
 
     await database.query({
       text: `
@@ -321,6 +343,7 @@ async function run(runId, { signal, documents = null, vision = null } = {}) {
         signal,
         reader,
         looker,
+        registrationKind,
       });
     } finally {
       await reader?.close();
@@ -452,6 +475,7 @@ async function auditTargets({
   signal,
   reader,
   looker = null,
+  registrationKind = "registration",
 }) {
   const outcome = { audited: 0, failed: 0, left: [] };
   let failuresInARow = 0;
@@ -469,7 +493,7 @@ async function auditTargets({
       );
     }
 
-    if (!(await sourceLimit.allowsRound("registration"))) {
+    if (!(await sourceLimit.allowsRound(registrationKind))) {
       outcome.left = targets.slice(index);
       break;
     }
@@ -902,6 +926,11 @@ function readLimit() {
   return Number.isInteger(value) && value > 0 ? value : DEFAULT_RUN_LIMIT;
 }
 
+function readDaytimeLimit() {
+  const value = Number(process.env.DAYTIME_AUDIT_CONTRACTS);
+  return Number.isInteger(value) && value > 0 ? value : DEFAULT_DAYTIME_LIMIT;
+}
+
 function listIds(items) {
   return items.map(({ id }) => `"${id}"`).join(", ");
 }
@@ -972,6 +1001,7 @@ function serialize(row) {
 const audit = {
   request,
   requestAfterSweep,
+  requestDaytime,
   auditContract,
   findRecent,
   findById,
