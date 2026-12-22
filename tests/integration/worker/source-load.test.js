@@ -292,6 +292,138 @@ describe("Worker process", () => {
     });
   });
 
+  describe("The daytime audit", () => {
+    // Three requests a contract (the search, the registration and its attachments): room for three
+    beforeAll(async () => {
+      worker = await orchestrator.startWorker({
+        env: {
+          DAYTIME_AUDIT_CRON: "0 4 29 2 *",
+          DAYTIME_AUDIT_CONTRACTS: "2",
+          DAYTIME_REGISTRATION_DAILY_LIMIT: "9",
+          REGISTRATION_DAILY_LIMIT: "10",
+        },
+      });
+    });
+
+    afterAll(async () => {
+      await orchestrator.stopWorker(worker);
+    });
+
+    async function runs() {
+      const { rows } = await database.query(
+        "SELECT status, scope, target_count, audited_count, waiting_count FROM audit_runs ORDER BY created_at;",
+      );
+      return rows;
+    }
+
+    // Asks for the next daytime run and waits until it is over
+    async function daytimeAudit() {
+      const before = (await runs()).length;
+      await orchestrator.sendDaytimeAuditJob();
+
+      return retry(async () => {
+        const run = (await runs())[before];
+
+        if (run?.status !== "done") {
+          throw new Error("The daytime run is not over yet");
+        }
+
+        return run;
+      }, orchestrator.waitingFor(30));
+    }
+
+    async function auditedContracts() {
+      const { rows } = await database.query(
+        "SELECT source_code FROM contracts JOIN contract_audits ON contract_audits.contract_id = contracts.id ORDER BY source_code;",
+      );
+      return rows.map((row) => Number(row.source_code));
+    }
+
+    test("Is scheduled where DAYTIME_AUDIT_CRON says when, in Brasília's time", async () => {
+      const { rows } = await database.query(
+        "SELECT cron, timezone FROM pgboss.schedule WHERE name = 'daytime-audit';",
+      );
+
+      expect(rows).toEqual([
+        { cron: "0 4 29 2 *", timezone: "America/Sao_Paulo" },
+      ]);
+      expect(worker.readOutput()).toContain(
+        "[worker] daytime audit at 0 4 29 2 * (America/Sao_Paulo)",
+      );
+    });
+
+    test("Reads a few approved contracts at a time, with a limit apart from the night's", async () => {
+      await read([
+        pending(1),
+        ...[2, 3, 4, 5, 6].map((id) => sourceContract(id)),
+      ]);
+      source.setPeople([1, 2, 3, 4, 5, 6].map((id) => sourcePerson(id)));
+      // The day's limit of the night, the menu and the bot is over
+      await database.query(
+        "INSERT INTO source_usage (day, kind, count, daily_limit) VALUES ((now() AT TIME ZONE 'America/Sao_Paulo')::date, 'registration', 10, 10);",
+      );
+
+      expect(await daytimeAudit()).toEqual({
+        status: "done",
+        scope: "approved",
+        target_count: 2,
+        audited_count: 2,
+        waiting_count: 3,
+      });
+      // The newest ones never audited; the one on its way is the night's
+      expect(await auditedContracts()).toEqual([5, 6]);
+      expect(await usedToday()).toEqual({
+        registration: 10,
+        daytime_registration: 6,
+      });
+
+      // The next time goes on with the ones left, up to the limit of its own
+      expect(await daytimeAudit()).toMatchObject({
+        target_count: 1,
+        audited_count: 1,
+        waiting_count: 2,
+      });
+      expect(await auditedContracts()).toEqual([4, 5, 6]);
+      expect(await usedToday()).toEqual({
+        registration: 10,
+        daytime_registration: 9,
+      });
+    });
+
+    test("Leaves the room of the night's audit as it was", async () => {
+      await read([1, 2, 3, 4, 5].map((id) => sourceContract(id)));
+      source.setPeople([1, 2, 3, 4, 5].map((id) => sourcePerson(id)));
+      await daytimeAudit();
+
+      // Its share of 8 of the day's 10, as if the daytime audit had not run
+      expect(await audit()).toMatchObject({ audited_count: 3 });
+      expect(await usedToday()).toEqual({
+        registration: 9,
+        daytime_registration: 6,
+      });
+    });
+
+    test("Skips its time while another run is on its way", async () => {
+      await read([sourceContract(1)]);
+      await database.query(
+        "INSERT INTO audit_runs (status) VALUES ('running');",
+      );
+      const skipped =
+        "[worker] daytime audit skipped: an audit run is on its way";
+
+      expect(worker.readOutput()).not.toContain(skipped);
+      await orchestrator.sendDaytimeAuditJob();
+      await retry(() => {
+        if (!worker.readOutput().includes(skipped)) {
+          throw new Error("The daytime audit was not asked for yet");
+        }
+      }, orchestrator.waitingFor(30));
+
+      expect(await runs()).toHaveLength(1);
+      expect(await usedToday()).toEqual({});
+    });
+  });
+
   describe("The readings without the chats (READING_CHATS=off)", () => {
     beforeAll(async () => {
       worker = await orchestrator.startWorker({

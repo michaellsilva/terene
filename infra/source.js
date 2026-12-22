@@ -51,6 +51,12 @@ const LIMIT_REFUSALS = {
     action:
       "O Terene volta a consultar os cadastros amanhã; até lá fica o que foi lido por último.",
   },
+  daytime_registration: {
+    message:
+      "Acabou o limite do dia de consultas de cadastro da auditoria de dia.",
+    action:
+      "A auditoria de dia continua amanhã; até lá fica o que foi lido por último.",
+  },
 };
 // What this process asked of the source system, by kind, since the worker last logged it (takeUsage)
 let usage = emptyUsage();
@@ -820,8 +826,10 @@ function isCalendarDay(date) {
   );
 }
 
-// Signs in and returns a session that reads the contract list of one city per call, one pass each time
-async function connect() {
+// Signs in and returns a session that reads the contract list of one city per call, one pass each time.
+// registrationKind is what its registration requests count as, in the log and in the daily limits: the
+// daytime audit has a limit of its own (models/source-limit.js).
+async function connect({ registrationKind = "registration" } = {}) {
   const { url, login, password, cities, ignoredBrokers, profile } =
     await loadConfiguration();
   const ignoresBroker = (name) => isIgnoredBroker(ignoredBrokers, name);
@@ -848,9 +856,9 @@ async function connect() {
       [profile.signatureDetail?.path, "signature_detail"],
       [profile.chatHistory?.path, "chat"],
       [profile.notifications?.path, "notifications"],
-      [profile.registration?.search.path, "registration"],
-      [profile.registration?.detail.path, "registration"],
-      [profile.registration?.attachments.path, "registration"],
+      [profile.registration?.search.path, registrationKind],
+      [profile.registration?.detail.path, registrationKind],
+      [profile.registration?.attachments.path, registrationKind],
     ].filter(([path]) => Boolean(path)),
   );
   // Two calls that find the session gone at the same time sign in once

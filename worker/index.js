@@ -119,7 +119,12 @@ await boss.work(
   async ([job]) => {
     const signal = stopSignal(job);
     // Only the worker reads the attached documents: the reader stays out of the app's pages
-    await audit.run(job.data.runId, { signal, documents, vision });
+    await audit.run(job.data.runId, {
+      signal,
+      documents,
+      vision,
+      daytime: job.data.daytime === true,
+    });
 
     // With the registrations just read, the bot's opinion of each contract on its way is kept
     if (!signal.aborted) {
@@ -214,6 +219,37 @@ await boss.work(
 const round = await queue.scheduleLaunchRound(boss);
 console.log(
   round ? `[worker] launch round at ${round}` : "[worker] launch round off",
+);
+
+// During the day, only where DAYTIME_AUDIT_CRON says when: a few approved contracts audited each time
+await boss.work(
+  queue.names.daytimeAudit,
+  { pollingIntervalSeconds },
+  async () => {
+    if (paused) {
+      console.log("[worker] daytime audit skipped: the worker is stopped");
+      return;
+    }
+
+    try {
+      const { run, created } = await audit.requestDaytime();
+
+      console.log(
+        created
+          ? `[worker] daytime audit: run ${run.id}`
+          : "[worker] daytime audit skipped: an audit run is on its way",
+      );
+    } catch (error) {
+      console.error(`[worker] daytime audit failed: ${error.message}`);
+    }
+  },
+);
+
+const daytimeAudit = await queue.scheduleDaytimeAudit(boss);
+console.log(
+  daytimeAudit
+    ? `[worker] daytime audit at ${daytimeAudit}`
+    : "[worker] daytime audit off",
 );
 
 console.log("[worker] started");

@@ -427,6 +427,8 @@ const LIMITS = {
     rounds: "na auditoria",
     rest: "no bot",
   },
+  // All of it is the rounds'
+  daytime_registration: { label: "Auditoria de dia" },
 };
 
 function LimitCard({ kind, used, limit, rounds }) {
@@ -444,7 +446,11 @@ function LimitCard({ kind, used, limit, rounds }) {
           </span>
         </>
       }
-      note={`consultas ao sistema de origem · até ${formatInteger(rounds)} ${texts.rounds}, o resto ${texts.rest}`}
+      note={
+        texts.rest
+          ? `consultas ao sistema de origem · até ${formatInteger(rounds)} ${texts.rounds}, o resto ${texts.rest}`
+          : "consultas de cadastro ao sistema de origem, à parte das outras"
+      }
     />
   );
 }

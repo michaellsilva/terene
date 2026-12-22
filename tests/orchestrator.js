@@ -507,6 +507,11 @@ async function sendLaunchRoundJob() {
   await queue.send(queue.names.launchRound, null);
 }
 
+// The job pg-boss sends at each time of the daytime audit, which is off without DAYTIME_AUDIT_CRON
+async function sendDaytimeAuditJob() {
+  await queue.send(queue.names.daytimeAudit, null);
+}
+
 // `env` replaces settings for this worker only: an empty value stands for a setting left out
 async function startWorker({ env } = {}) {
   const worker = spawn(process.execPath, ["worker/index.js"], {
@@ -583,6 +588,7 @@ const orchestrator = {
   waitForAuditRun,
   sendNightlyJob,
   sendLaunchRoundJob,
+  sendDaytimeAuditJob,
   stopDatabase,
   startDatabase,
   startWorker,

@@ -6,15 +6,30 @@ import database from "#infra/database.js";
 // request past the day's limit; the count is kept in the database, so a worker started again goes on
 // from it. The day is Brasília's. SIGNATURE_DETAIL_DAILY_LIMIT and REGISTRATION_DAILY_LIMIT change the
 // limits; an empty value takes the limit away.
+//
+// The rounds (signature sweeps, audit runs) stop at their share of a day's limit: the rest is kept for
+// one contract at a time, the menu, the row's refresh and the review bot. The registrations the daytime
+// audit reads (models/audit.js) are counted apart, with a limit of their own that is all theirs
+// (DAYTIME_REGISTRATION_DAILY_LIMIT): they never take the room of the night, the menu or the bot.
 const TIME_ZONE = "America/Sao_Paulo";
 const TODAY = `(now() AT TIME ZONE '${TIME_ZONE}')::date`;
 const KINDS = {
-  signature_detail: { setting: "SIGNATURE_DETAIL_DAILY_LIMIT", standard: 300 },
-  registration: { setting: "REGISTRATION_DAILY_LIMIT", standard: 400 },
+  signature_detail: {
+    setting: "SIGNATURE_DETAIL_DAILY_LIMIT",
+    standard: 300,
+    roundShare: 0.8,
+  },
+  registration: {
+    setting: "REGISTRATION_DAILY_LIMIT",
+    standard: 400,
+    roundShare: 0.8,
+  },
+  daytime_registration: {
+    setting: "DAYTIME_REGISTRATION_DAILY_LIMIT",
+    standard: 200,
+    roundShare: 1,
+  },
 };
-// The rounds (signature sweeps, audit runs) stop at this share of a day's limit: the rest is kept for
-// one contract at a time, the menu, the row's refresh and the review bot
-const ROUND_SHARE = 0.8;
 
 const TAKE = `
   INSERT INTO source_usage (day, kind, count, daily_limit)
@@ -65,6 +80,11 @@ async function take(kind) {
   return result.rowCount === 1;
 }
 
+// How much of a day's limit the rounds may use
+function roundsOf(kind, limit) {
+  return Math.floor(limit * KINDS[kind].roundShare);
+}
+
 // For a round, before each contract: whether it may still go on, with its share of the day's limit
 async function allowsRound(kind) {
   const limit = limitOf(kind);
@@ -79,7 +99,7 @@ async function allowsRound(kind) {
   });
   const used = result.rows[0]?.count ?? 0;
 
-  return used < Math.floor(limit * ROUND_SHARE);
+  return used < roundsOf(kind, limit);
 }
 
 // For the status page: how much of each limit went today, with the limit the worker had when it last
@@ -100,7 +120,7 @@ async function today() {
             kind,
             used: row.today ? row.count : 0,
             limit: row.daily_limit,
-            rounds: Math.floor(row.daily_limit * ROUND_SHARE),
+            rounds: roundsOf(kind, row.daily_limit),
           },
         ]
       : [];
