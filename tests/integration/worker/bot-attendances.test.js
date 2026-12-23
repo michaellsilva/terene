@@ -9,15 +9,22 @@ const {
   REQUEST,
   SIGNATURE,
   NOTICE,
+  INTEGRATION,
   notice,
+  integration,
+  installment,
   sourceContract,
   sourceProposal,
   sourcePerson,
   signersOf,
 } = fakeSource;
 
-// The bell beats every second here, instead of every minute
-const BELL = { SOURCE_WRITES: "on", BOT_BELL_SECONDS: "1" };
+// The bell rings every second here, instead of every five minutes, and a broker who wrote is done writing
+const BELL = {
+  SOURCE_WRITES: "on",
+  BOT_BELL_SECONDS: "1",
+  BOT_REPLY_QUIET_MINUTES: "0",
+};
 const OPENING = "Olá! Iniciei a conferência deste contrato.";
 
 let source;
@@ -37,7 +44,7 @@ afterAll(async () => {
 beforeEach(async () => {
   source.reset();
   await database.query(
-    "TRUNCATE readings, contracts, contract_status_changes, sheet_syncs, signature_sweeps, contract_signatures, contract_pendencies, contract_refreshes, contract_actions, audit_runs, contract_audits, contract_reviews, bot_reviews, review_feedback, document_kinds, bot_attendances, bot_attendance_steps, bot_bell;",
+    "TRUNCATE source_usage, readings, contracts, contract_status_changes, sheet_syncs, signature_sweeps, contract_signatures, contract_pendencies, contract_refreshes, contract_actions, audit_runs, contract_audits, contract_reviews, bot_reviews, review_feedback, document_kinds, bot_attendances, bot_attendance_steps, bot_bell;",
   );
 });
 
@@ -139,6 +146,18 @@ async function ended(id) {
   return until(id, (attendance) => attendance.status !== "open", "the end");
 }
 
+async function overview() {
+  const response = await fetch(
+    `${orchestrator.origin}/api/v1/bot-attendances`,
+    await orchestrator.asWritingAdministrator(),
+  );
+  expect(response.status).toBe(200);
+  return response.json();
+}
+
+const kindsOf = (attendance) =>
+  attendance.steps.map(({ kind, status }) => [kind, status]);
+
 async function held(id, hold) {
   return until(
     id,
@@ -151,6 +170,19 @@ function writes() {
   return source.state.writes.map((write) =>
     write.kind === "chat" ? `chat: ${write.body}` : write.kind,
   );
+}
+
+// "Bom dia", "Boa tarde" or "Boa noite", now in Brasília
+function greeting() {
+  const hour = Number(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: "America/Sao_Paulo",
+      hour: "2-digit",
+      hourCycle: "h23",
+    }).format(new Date()),
+  );
+
+  return hour < 12 ? "Bom dia" : hour < 18 ? "Boa tarde" : "Boa noite";
 }
 
 function signedBoth() {
@@ -204,8 +236,9 @@ describe("The review bot attending a contract", () => {
         integrates: true,
         options: ["go", "skip", "release", "stop"],
       });
-      expect(lastStep(attendance).text).toBe(
-        "Olá! Iniciei a conferência deste contrato. Assim que terminar, aviso aqui o resultado.",
+      // As a reviewer writes to a broker: a greeting, the first name and the lot
+      expect(lastStep(attendance).text).toMatch(
+        new RegExp(`^${greeting()}, Corretor[,!] .*QD 01 LT 01`),
       );
       expect(writes()).toEqual(["take"]);
 
@@ -267,6 +300,10 @@ describe("The review bot attending a contract", () => {
 
       await goAhead(id, "approve");
       await goAhead(id, "notify_approved");
+      // The ERP has nothing to bill: the person ends it
+      attendance = await held(id, "bill_missing");
+      expect(attendance.options).toEqual(["bill", "stop"]);
+      await decide(id, { decision: "stop" });
       attendance = await ended(id);
 
       expect(attendance).toMatchObject({
@@ -281,9 +318,9 @@ describe("The review bot attending a contract", () => {
         `chat: ${OPENING}`,
         "integrate",
         "start-signing",
-        "chat: Conferência concluída, sem pendências. O contrato foi enviado para assinatura. Assim que o corretor e o comprador assinarem, eu aprovo.",
+        expect.stringMatching(/^chat: .*assinatura/),
         "approve",
-        "chat: O corretor e o comprador assinaram. Contrato aprovado.",
+        expect.stringMatching(/^chat: .*[Cc]ontrato aprovado/),
       ]);
     });
 
@@ -306,6 +343,15 @@ describe("The review bot attending a contract", () => {
         status: "skipped",
       });
 
+      // The person would rather not write to the broker: the bot stops
+      attendance = await waitingFor(id, "ask_fix");
+      expect(lastStep(attendance).text).toBe(
+        "Conferi o contrato e falta preencher nome da mãe. Consegue ajustar? Me avisa aqui que eu confiro de novo.",
+      );
+      await decide(id, {
+        decision: "skip",
+        step_id: lastStep(attendance).id,
+      });
       attendance = await held(id, "review");
       expect(attendance).toMatchObject({
         verdict: "pendency",
@@ -333,6 +379,7 @@ describe("The review bot attending a contract", () => {
         ["take", "done"],
         ["announce", "skipped"],
         ["review", "done"],
+        ["ask_fix", "skipped"],
         ["review", "done"],
         ["collect", "skipped"],
         ["release", "done"],
@@ -398,9 +445,276 @@ describe("The review bot attending a contract", () => {
         integrated: false,
         integrates: false,
         why_not: "after_review",
+        integrates_after: true,
       });
 
       await decide(id, { decision: "stop" });
+    });
+
+    test("Asks the broker for what is missing and checks again when they answer, without asking twice", async () => {
+      await read([awaiting(12)]);
+      source.setProposals([sourceProposal(12)]);
+      source.setPeople([sourcePerson(12, { mother: "" })]);
+      source.addNotification(notice(30, { contract: 12 }));
+
+      const { id } = await handOver(12);
+      await goAhead(id, "announce");
+      await goAhead(id, "ask_fix");
+      let attendance = await until(
+        id,
+        (current) => lastStep(current).kind === "wait_broker",
+        "the wait for the broker",
+      );
+      expect(attendance).toMatchObject({
+        hold: null,
+        options: ["review", "release", "stop"],
+        // The notice from before the bot took the contract is not news
+        notices: 0,
+      });
+
+      // "I'll send it later": checked again, the same is missing, and the bot does not repeat itself
+      source.addNotification(notice(31, { contract: 12 }));
+      attendance = await until(
+        id,
+        (current) =>
+          current.steps.filter(({ kind }) => kind === "wait_broker").length ===
+          2,
+        "the second wait",
+      );
+      expect(kindsOf(attendance)).toEqual([
+        ["take", "done"],
+        ["announce", "done"],
+        ["review", "done"],
+        ["ask_fix", "done"],
+        ["wait_broker", "done"],
+        ["review", "done"],
+        ["wait_broker", "running"],
+      ]);
+
+      // Now it is filled in
+      source.setPeople([sourcePerson(12)]);
+      source.addNotification(notice(32, { contract: 12 }));
+      attendance = await waitingFor(id, "collect");
+      expect(attendance).toMatchObject({ verdict: "signature", notices: 2 });
+      expect(writes()).toEqual([
+        "take",
+        expect.stringMatching(/^chat: /),
+        "chat: Conferi o contrato e falta preencher nome da mãe. Consegue ajustar? Me avisa aqui que eu confiro de novo.",
+      ]);
+
+      await decide(id, { decision: "stop" });
+    });
+
+    test("Takes another contract while the first waits for the signatures, and goes on with each at its notice", async () => {
+      await read([awaiting(13), awaiting(14)]);
+      source.setProposals([
+        sourceProposal(13, [[113, REQUEST.open]]),
+        sourceProposal(14, [[114, REQUEST.open]]),
+      ]);
+      const waitingBuyer = signersOf({
+        broker: SIGNATURE.signed,
+        buyer: SIGNATURE.waiting,
+      });
+      source.setSignatures(113, waitingBuyer);
+      source.setSignatures(114, waitingBuyer);
+      source.setPeople([sourcePerson(13), sourcePerson(14)]);
+      source.addNotification(notice(40, { kind: NOTICE.credit }));
+
+      const waitsToSign = (current) =>
+        lastStep(current).kind === "wait_signatures";
+      const first = await handOver(13);
+      await goAhead(first.id, "announce");
+      await until(first.id, waitsToSign, "the first to wait");
+
+      const second = await handOver(14);
+      await goAhead(second.id, "announce");
+      await until(second.id, waitsToSign, "the second to wait");
+      expect(await overview()).toMatchObject({
+        open: [{}, {}],
+        busy: false,
+        waiting_count: 0,
+      });
+
+      // The second signs first
+      source.setSignatures(114, signedBoth());
+      source.addNotification(notice(41, { contract: 14 }));
+      await waitingFor(second.id, "approve");
+      expect(waitsToSign(await find(first.id))).toBe(true);
+      expect((await overview()).open.map((item) => item.id)).toEqual([
+        second.id,
+        first.id,
+      ]);
+
+      source.setSignatures(113, signedBoth());
+      source.addNotification(notice(42, { contract: 13 }));
+      await waitingFor(first.id, "approve");
+
+      await decide(first.id, { decision: "stop" });
+      await decide(second.id, { decision: "stop" });
+    });
+
+    test("Once approved, sends it to the ERP and the broker the bill of the commission, each with a go-ahead", async () => {
+      await read([awaiting(15)]);
+      source.setProposals([sourceProposal(15, [[115, REQUEST.open]])]);
+      source.setSignatures(115, signedBoth());
+      source.setPeople([sourcePerson(15)]);
+      source.setIntegrations(15, []);
+      source.state.integratesAfterReview.add(15);
+      source.setInstallments(15, [
+        installment(2, { due: "2027-02-10" }),
+        installment(1),
+        installment(1, { kind: "PF", value: 900, due: "2026-12-30" }),
+      ]);
+
+      const { id } = await handOver(15);
+      await goAhead(id, "announce");
+      await goAhead(id, "approve");
+      await goAhead(id, "integrate");
+      let attendance = await waitingFor(id, "notify_approved");
+      expect(lastStep(attendance).text).toContain("boleto");
+      await goAhead(id, "notify_approved");
+
+      // The first installment of the commission, not the client's own: the person sees it before the bill
+      attendance = await waitingFor(id, "bill");
+      expect(attendance.steps.at(-2)).toMatchObject({
+        kind: "find_bill",
+        status: "done",
+        result: {
+          integrated: true,
+          installment: {
+            number: "1",
+            type: "CM",
+            amount: 1350.5,
+            due: "2027-01-10",
+            issued: false,
+          },
+        },
+      });
+      expect(attendance.options).toEqual(["go", "skip", "stop"]);
+
+      await goAhead(id, "bill");
+      attendance = await waitingFor(id, "send_bill");
+      expect(lastStep(attendance).text).toMatch(/boleto.*10\/01/i);
+      await goAhead(id, "send_bill", { text: "Segue o boleto, vence dia 10." });
+      attendance = await ended(id);
+
+      expect(attendance).toMatchObject({ status: "done", integrated: true });
+      expect(source.state.writes.slice(-2)).toEqual([
+        {
+          kind: "proposal-bill",
+          sale: 15,
+          item: { number: 1, type: "CM", general: "1/3", value: "1.350,50" },
+        },
+        {
+          kind: "chat",
+          sale: 15,
+          body: "Segue o boleto, vence dia 10.",
+          file: {
+            name: "boleto.pdf",
+            type: "application/pdf",
+            content: "%PDF-1.7 boleto",
+          },
+        },
+      ]);
+      // The bill itself is not kept
+      const kept = await database.query(
+        "SELECT row_to_json(bot_attendance_steps)::text AS step FROM bot_attendance_steps;",
+      );
+      expect(kept.rows.map(({ step }) => step).join()).not.toContain("PDF");
+    });
+
+    test("A bill the ERP refuses is looked at again before another try, and one that exists is not issued twice", async () => {
+      await read([awaiting(16)]);
+      source.setProposals([sourceProposal(16, [[116, REQUEST.open]])]);
+      source.setSignatures(116, signedBoth());
+      source.setPeople([sourcePerson(16)]);
+      source.setIntegrations(16, [integration(16, INTEGRATION.sold)]);
+      source.setInstallments(16, [installment(1)]);
+      source.state.billAnswer = { message: "ERP fora do ar." };
+
+      const { id } = await handOver(16);
+      await goAhead(id, "announce");
+      await goAhead(id, "approve");
+      await goAhead(id, "notify_approved");
+      await goAhead(id, "bill");
+      let attendance = await until(
+        id,
+        (current) => kindsOf(current).at(-1).join() === "bill,waiting",
+        "the bill to be offered again",
+      );
+      expect(kindsOf(attendance).slice(-4)).toEqual([
+        ["find_bill", "done"],
+        ["bill", "failed"],
+        ["find_bill", "done"],
+        ["bill", "waiting"],
+      ]);
+      expect(attendance.steps.at(-3).error.message).toBe(
+        "O sistema de origem não gerou o boleto: ERP fora do ar.",
+      );
+
+      // Someone issued it meanwhile
+      source.setInstallments(16, [installment(1, { billCode: 700_016 })]);
+      await goAhead(id, "bill");
+      attendance = await waitingFor(id, "send_bill");
+      expect(attendance.steps.at(-2).result).toEqual({ already: true });
+      await goAhead(id, "send_bill");
+      expect((await ended(id)).status).toBe("done");
+
+      expect(writes().filter((kind) => kind === "sale-bill")).toHaveLength(1);
+      expect(source.state.writes.at(-1).file.content).toBe("%PDF-1.7 boleto");
+    });
+
+    test("At each of its times, picks the contract waiting the longest and only takes it with the go-ahead", async () => {
+      await read([awaiting(17), awaiting(18), awaiting(19)]);
+      await database.query(`
+        UPDATE contracts SET sent_at = now() - (20 - source_code) * interval '1 day';
+      `);
+      // Someone took the oldest one since the reading
+      source.setContracts([
+        sourceContract(17, { review: { status: STATUS.inReview } }),
+        awaiting(18),
+        awaiting(19),
+      ]);
+
+      await orchestrator.sendBotPickJob();
+      const { open } = await retry(
+        async () => {
+          const current = await overview();
+          expect(current.open).toHaveLength(1);
+          return current;
+        },
+        { retries: 100, minTimeout: 200, factor: 1 },
+      );
+      expect(open[0]).toMatchObject({
+        source_code: 18,
+        scheduled: true,
+        contract_status: "awaiting",
+        options: ["go", "skip"],
+        steps: [{ kind: "take", status: "waiting" }],
+      });
+      expect(writes()).toEqual([]);
+
+      // Left to the reviewers, it is not picked again: the next one is
+      await decide(open[0].id, {
+        decision: "skip",
+        step_id: open[0].steps[0].id,
+      });
+      expect((await find(open[0].id)).status).toBe("passed");
+      await orchestrator.sendBotPickJob();
+      const next = await retry(
+        async () => {
+          const current = await overview();
+          expect(current.open).toHaveLength(1);
+          return current.open[0];
+        },
+        { retries: 100, minTimeout: 200, factor: 1 },
+      );
+      expect(next.source_code).toBe(19);
+      await goAhead(next.id, "take");
+      await waitingFor(next.id, "announce");
+      expect(writes()).toEqual(["take"]);
+
+      await decide(next.id, { decision: "stop" });
     });
 
     test("A message refused by the source system fails, and the same step is offered again", async () => {
@@ -423,6 +737,51 @@ describe("The review bot attending a contract", () => {
       });
 
       await decide(id, { decision: "stop" });
+    });
+  });
+
+  describe("With a limit of contracts in a day", () => {
+    beforeAll(async () => {
+      worker = await orchestrator.startWorker({
+        env: { ...BELL, BOT_DAILY_LIMIT: "1" },
+      });
+    });
+
+    afterAll(async () => {
+      await orchestrator.stopWorker(worker);
+    });
+
+    test("Takes no more than it, by itself or handed by a person", async () => {
+      await read([awaiting(20), awaiting(21)]);
+
+      const { id } = await handOver(20);
+      await waitingFor(id, "announce");
+      await decide(id, { decision: "stop" });
+      expect((await overview()).today).toEqual({ used: 1, limit: 1 });
+
+      const response = await fetch(
+        `${orchestrator.origin}/api/v1/bot-attendances`,
+        await orchestrator.asWritingAdministrator({
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ source_code: 21 }),
+        }),
+      );
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        message: "O bot já assumiu 1 contratos hoje, o limite do dia.",
+      });
+
+      await orchestrator.sendBotPickJob();
+      await retry(
+        () =>
+          expect(worker.readOutput()).toContain(
+            "bot's pick skipped: it already took the day's limit of contracts",
+          ),
+        { retries: 100, minTimeout: 200, factor: 1 },
+      );
+      expect((await overview()).open).toEqual([]);
+      expect(writes()).toEqual(["take"]);
     });
   });
 
@@ -502,6 +861,90 @@ describe("The review bot attending a contract", () => {
       });
       expect(writes()).toEqual(["take"]);
 
+      await decide(id, { decision: "stop" });
+    });
+  });
+
+  describe("Without a notice of the signatures", () => {
+    beforeAll(async () => {
+      worker = await orchestrator.startWorker({
+        env: {
+          ...BELL,
+          BOT_SIGNATURE_WAIT_MINUTES: "0.02",
+          BOT_SIGNATURE_LOOK_MINUTES: "0.05",
+        },
+      });
+    });
+
+    afterAll(async () => {
+      await orchestrator.stopWorker(worker);
+    });
+
+    test("Looks at the contract by itself once in a while, also after the time was up", async () => {
+      await read([awaiting(22)]);
+      source.setProposals([sourceProposal(22, [[122, REQUEST.open]])]);
+      source.setSignatures(
+        122,
+        signersOf({ broker: SIGNATURE.signed, buyer: SIGNATURE.waiting }),
+      );
+      source.setPeople([sourcePerson(22)]);
+
+      const { id } = await handOver(22);
+      await goAhead(id, "announce");
+      await held(id, "signature_late");
+
+      source.setSignatures(122, signedBoth());
+      const attendance = await waitingFor(id, "approve");
+      expect(attendance).toMatchObject({
+        notices: 0,
+        signature_state: "company_only",
+      });
+
+      await decide(id, { decision: "stop" });
+    });
+  });
+
+  describe("Outside the hours of the day in which it watches", () => {
+    beforeAll(async () => {
+      worker = await orchestrator.startWorker({
+        env: {
+          ...BELL,
+          BOT_SIGNATURE_LOOK_MINUTES: "0.01",
+          BOT_WATCH_HOURS: "0-0",
+        },
+      });
+    });
+
+    afterAll(async () => {
+      await orchestrator.stopWorker(worker);
+    });
+
+    test("Asks nothing of the source system while the contract waits", async () => {
+      await read([awaiting(23)]);
+      source.setProposals([sourceProposal(23, [[123, REQUEST.open]])]);
+      source.setSignatures(
+        123,
+        signersOf({ broker: SIGNATURE.signed, buyer: SIGNATURE.waiting }),
+      );
+      source.setPeople([sourcePerson(23)]);
+
+      const { id } = await handOver(23);
+      await goAhead(id, "announce");
+      await until(
+        id,
+        (attendance) =>
+          lastStep(attendance).kind === "wait_signatures" &&
+          lastStep(attendance).status === "running",
+        "the bot to wait for the signatures",
+      );
+
+      const requests = source.state.timeline.length;
+      source.setSignatures(123, signedBoth());
+      source.addNotification(notice(30, { contract: 23 }));
+      // Three beats
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
+
+      expect(source.state.timeline).toHaveLength(requests);
       await decide(id, { decision: "stop" });
     });
   });

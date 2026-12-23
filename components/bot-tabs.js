@@ -7,8 +7,8 @@ import PageTabs from "#components/page-tabs.js";
 
 // The bot's page in five tabs, each its own address (pages/bot/): the dashboard, with what to do now and
 // how the bot is doing; send contracts to the bot and follow its queue; the bot's opinion of the
-// contracts on their way; the audit of the approved ones, the quality control of the review; and hand it
-// a contract awaiting review, which it takes and reviews by itself, step by step.
+// contracts on their way; the audit of the approved ones, the quality control of the review; and the
+// contracts it attends by itself, step by step, each step with a person's go-ahead.
 const TABS = [
   { id: "dashboard", label: "Painel", path: "/bot" },
   { id: "check", label: "Conferir", path: "/bot/conferir" },
@@ -53,10 +53,16 @@ export default function BotHeader({
   );
 }
 
-// "2 na fila", "3 podem aprovar", "9 com achados"
+// "2 na fila", "3 podem aprovar", "9 com achados", "1 espera o seu ok"
 function noteOf(tab, overview, summary) {
-  if (tab === "dashboard" || tab === "attend") {
+  if (tab === "dashboard") {
     return null;
+  }
+
+  if (tab === "attend") {
+    return overview.waiting > 0
+      ? `${formatInteger(overview.waiting)} ${overview.waiting === 1 ? "espera" : "esperam"} o seu ok`
+      : null;
   }
 
   if (tab === "check") {
