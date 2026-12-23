@@ -69,6 +69,39 @@ async function request(input, user) {
     });
   }
 
+  return { refresh: await enqueue(cityCodes), created: true };
+}
+
+// Asked for by the worker at each time of the queue round (REVIEW_QUEUE_CRON, in infra/queue.js): the
+// queue of every city of SOURCE_CITIES, the ones the Terene follows. It does not pile up: with a whole
+// reading or another refresh on its way, or with nothing read yet, this time is skipped, and so it is
+// while the profile does not say how to search the contracts of a status.
+async function startRound() {
+  if (!(await source.searchesStatuses(QUEUE_STATUSES))) {
+    return { skipped: "no_search" };
+  }
+
+  const { rows } = await database.query(`
+    SELECT
+      EXISTS (SELECT 1 FROM readings WHERE status = 'done') AS known,
+      EXISTS (SELECT 1 FROM readings WHERE status IN ('queued', 'running'))
+        OR EXISTS (SELECT 1 FROM review_queue_refreshes WHERE status IN ('queued', 'running'))
+        AS busy;
+  `);
+
+  if (rows[0].busy) {
+    return { skipped: "busy" };
+  }
+
+  if (!rows[0].known) {
+    return { skipped: "no_reading" };
+  }
+
+  return { refresh: await enqueue(null) };
+}
+
+// Creates the refresh of those cities (null: every city) and hands it to the worker
+async function enqueue(cityCodes) {
   const inserted = await database.query({
     text: `INSERT INTO review_queue_refreshes (city_codes) VALUES ($1) RETURNING ${PUBLIC_COLUMNS};`,
     values: [cityCodes],
@@ -84,7 +117,7 @@ async function request(input, user) {
     throw error;
   }
 
-  return { refresh: serialize(refresh), created: true };
+  return serialize(refresh);
 }
 
 async function findById(id) {
@@ -426,6 +459,7 @@ function serialize(refresh) {
 
 const reviewQueue = {
   request,
+  startRound,
   findById,
   findState,
   run,

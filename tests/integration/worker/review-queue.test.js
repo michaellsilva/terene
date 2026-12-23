@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import retry from "async-retry";
 import database from "#infra/database.js";
 import fakeSource from "#tests/fake-source.js";
 import orchestrator from "#tests/orchestrator.js";
@@ -388,6 +389,103 @@ describe("Worker process", () => {
     });
   });
 
+  describe("The queue round", () => {
+    beforeAll(async () => {
+      worker = await orchestrator.startWorker({ env: ENV });
+    });
+
+    afterAll(async () => {
+      await orchestrator.stopWorker(worker);
+    });
+
+    test("Runs at the times of REVIEW_QUEUE_CRON, and empty turns it off", async () => {
+      expect(worker.readOutput()).toContain("[worker] review queue round off");
+
+      const other = await orchestrator.startWorker({
+        env: { ...ENV, REVIEW_QUEUE_CRON: "0 4 29 2 *" },
+      });
+      await orchestrator.stopWorker(other);
+      expect(other.readOutput()).toContain(
+        "[worker] review queue round at 0 4 29 2 * (America/Sao_Paulo)",
+      );
+    });
+
+    test("Reads the queue of every city of SOURCE_CITIES again, and of no other", async () => {
+      const reading = await read([
+        awaiting(1),
+        awaiting(21, inBeta),
+        sourceContract(2),
+      ]);
+      const searched = [];
+      source.state.onSearch = ({ city }) => {
+        searched.push(city);
+      };
+      source.setContracts([
+        inReview(1),
+        awaiting(21, inBeta),
+        sourceContract(2),
+        awaiting(3),
+        // A city the worker does not follow
+        awaiting(31, { city: { id: "30", name: "Cidade Gama" } }),
+      ]);
+
+      const [, id] = await round(/review queue round: refresh ([0-9a-f-]{36})/);
+
+      expect(await orchestrator.waitForQueueRefresh(id)).toMatchObject({
+        status: "done",
+        cities: [
+          { code: "10", status: "done", awaiting: 1, in_review: 1 },
+          { code: "20", status: "done", awaiting: 1, in_review: 0 },
+        ],
+      });
+      expect(await saved(reading)).toEqual({
+        1: "in_review",
+        2: "approved",
+        3: "awaiting",
+        21: "awaiting",
+      });
+      expect(searched).toEqual(["10", "10", "20", "20"]);
+    });
+
+    test("Is skipped before the first reading, and while a reading or a refresh is on its way", async () => {
+      await round("review queue round skipped: nothing was read yet");
+
+      await read([awaiting(1)]);
+      const busy =
+        "review queue round skipped: a reading or a refresh is on its way";
+      await database.query("INSERT INTO readings (status) VALUES ('running');");
+      await round(busy);
+
+      await database.query("DELETE FROM readings WHERE status = 'running';");
+      await database.query(
+        "INSERT INTO review_queue_refreshes (status, city_codes) VALUES ('running', '{20}');",
+      );
+      await round(busy);
+
+      const { rows } = await database.query(
+        "SELECT status, city_codes FROM review_queue_refreshes;",
+      );
+      expect(rows).toEqual([{ status: "running", city_codes: ["20"] }]);
+      expect(source.state.searches).toEqual([]);
+    });
+
+    // Sends the round's job and gives what the worker says of it, after what it had said before
+    async function round(expected) {
+      const before = worker.readOutput().length;
+      await orchestrator.sendQueueRoundJob();
+
+      return retry(() => {
+        const said = worker.readOutput().slice(before).match(expected);
+
+        if (!said) {
+          throw new Error("The round did not run yet");
+        }
+
+        return said;
+      }, orchestrator.waitingFor(30));
+    }
+  });
+
   describe("Without the search by status in the profile", () => {
     let folder;
 
@@ -423,6 +521,23 @@ describe("Worker process", () => {
         },
       });
       expect(await saved(reading)).toEqual({ 1: "awaiting" });
+    });
+
+    test("Skips the queue round, instead of failing every hour", async () => {
+      await read([awaiting(1)]);
+      const skipped =
+        "review queue round skipped: the profile has no contractList.statusSearch";
+      await orchestrator.sendQueueRoundJob();
+      await retry(() => {
+        if (!worker.readOutput().includes(skipped)) {
+          throw new Error("The round did not run yet");
+        }
+      }, orchestrator.waitingFor(30));
+
+      const { rowCount } = await database.query(
+        "SELECT 1 FROM review_queue_refreshes;",
+      );
+      expect(rowCount).toBe(0);
     });
   });
 

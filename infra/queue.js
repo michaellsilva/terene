@@ -38,6 +38,8 @@ const QUEUES = {
   "nightly-refresh": { retryLimit: 0, expireInSeconds: 300 },
   // At each time of the launch round the worker asks for a reading of the cities in their launch
   "launch-round": { retryLimit: 0, expireInSeconds: 300 },
+  // At each time of the queue round the worker asks for a refresh of the review queue
+  "review-queue-round": { retryLimit: 0, expireInSeconds: 300 },
   // At each time of the daytime audit the worker asks for a run of a few approved contracts
   "daytime-audit": { retryLimit: 0, expireInSeconds: 300 },
 };
@@ -92,6 +94,27 @@ async function scheduleLaunchRound(boss) {
   }
 
   await boss.schedule("launch-round", cron, null, { tz: NIGHTLY_TIME_ZONE });
+  return `${cron} (${NIGHTLY_TIME_ZONE})`;
+}
+
+// The queue round (models/review-queue.js), in Brasília's time: once an hour in business hours, from 8:15
+// to 18:15, a quarter past so it does not start together with a launch round. REVIEW_QUEUE_CRON changes
+// the times, and an empty value turns it off.
+const DEFAULT_REVIEW_QUEUE_CRON = "15 8-18 * * *";
+
+async function scheduleReviewQueueRound(boss) {
+  const cron = (
+    process.env.REVIEW_QUEUE_CRON ?? DEFAULT_REVIEW_QUEUE_CRON
+  ).trim();
+
+  if (cron === "") {
+    await boss.unschedule("review-queue-round");
+    return null;
+  }
+
+  await boss.schedule("review-queue-round", cron, null, {
+    tz: NIGHTLY_TIME_ZONE,
+  });
   return `${cron} (${NIGHTLY_TIME_ZONE})`;
 }
 
@@ -167,12 +190,14 @@ const queue = {
     botAttendances: "bot-attendances",
     nightlyRefresh: "nightly-refresh",
     launchRound: "launch-round",
+    reviewQueueRound: "review-queue-round",
     daytimeAudit: "daytime-audit",
   },
   createQueues,
   pollingSeconds,
   scheduleNightly,
   scheduleLaunchRound,
+  scheduleReviewQueueRound,
   scheduleDaytimeAudit,
   send,
 };

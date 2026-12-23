@@ -231,6 +231,43 @@ console.log(
   round ? `[worker] launch round at ${round}` : "[worker] launch round off",
 );
 
+// During business hours: the contracts awaiting review and in review of every city, read again
+const QUEUE_ROUND_SKIPPED = {
+  busy: "a reading or a refresh is on its way",
+  no_reading: "nothing was read yet",
+  no_search: "the profile has no contractList.statusSearch",
+};
+
+await boss.work(
+  queue.names.reviewQueueRound,
+  { pollingIntervalSeconds },
+  async () => {
+    if (paused) {
+      console.log("[worker] review queue round skipped: the worker is stopped");
+      return;
+    }
+
+    try {
+      const { refresh, skipped } = await reviewQueue.startRound();
+
+      console.log(
+        refresh
+          ? `[worker] review queue round: refresh ${refresh.id}`
+          : `[worker] review queue round skipped: ${QUEUE_ROUND_SKIPPED[skipped]}`,
+      );
+    } catch (error) {
+      console.error(`[worker] review queue round failed: ${error.message}`);
+    }
+  },
+);
+
+const queueRound = await queue.scheduleReviewQueueRound(boss);
+console.log(
+  queueRound
+    ? `[worker] review queue round at ${queueRound}`
+    : "[worker] review queue round off",
+);
+
 // During the day, only where DAYTIME_AUDIT_CRON says when: a few approved contracts audited each time
 await boss.work(
   queue.names.daytimeAudit,

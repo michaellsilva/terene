@@ -101,6 +101,8 @@ describe("GET /status", () => {
         );
         // .env.test turns the launch round off
         expect(text).toContain("Rodada do lançamento Desligada");
+        // And the queue round
+        expect(text).toContain("Fila de conferência Desligada");
         expect(text).not.toContain("O worker não está respondendo");
       });
 
@@ -120,6 +122,23 @@ describe("GET /status", () => {
           );
         },
       );
+
+      test.each([
+        [
+          "15 8-18 * * *",
+          "A cada hora das 8h15 às 18h15 · horário de Brasília",
+        ],
+        ["0 9,14 * * 1-5", "Agendada 0 9,14 * * 1-5 · horário de Brasília"],
+      ])("Says when the review queue is read (%s)", async (cron, expected) => {
+        await orchestrator.stopWorker(worker);
+        worker = await orchestrator.startWorker({
+          env: { REVIEW_QUEUE_CRON: cron },
+        });
+
+        expect(textOf(await getPage())).toContain(
+          `Fila de conferência ${expected}`,
+        );
+      });
 
       test("Says when it was shut down", async () => {
         await orchestrator.stopWorker(worker);

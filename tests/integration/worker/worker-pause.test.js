@@ -117,6 +117,10 @@ describe("Worker process", () => {
       await waitForLog(
         "[worker] nightly reading skipped: the worker is stopped",
       );
+      await orchestrator.sendQueueRoundJob();
+      await waitForLog(
+        "[worker] review queue round skipped: the worker is stopped",
+      );
 
       expect(source.state.chatRequests).toHaveLength(asked);
       expect(source.state.signIns).toBe(signIns);

@@ -3437,9 +3437,19 @@ function takeUsage() {
   return taken;
 }
 
+// Whether the profile says how to search the contracts of each of those statuses
+async function searchesStatuses(statuses) {
+  const { profile } = await loadConfiguration();
+
+  return statuses.every(
+    (status) => profile.contractList.statusSearch?.[status],
+  );
+}
+
 const source = {
   connect,
   configuredCities,
+  searchesStatuses,
   halt,
   limit,
   takeUsage,

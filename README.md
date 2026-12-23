@@ -140,6 +140,8 @@ Nas abas Aguardando conferência e Em conferência, o botão "Atualizar fila" l�
 - Os chats e as assinaturas ficam para as leituras e varreduras, e o resto dos contratos continua como a última leitura viu. O topo da página mostra as duas horas: "Posição de 15/12 às 03h10 · fila de 15/12 às 14h32".
 - Cada cidade é gravada assim que é lida (`review_queue_refreshes`): se o sistema de origem parar de responder no meio, as cidades já lidas ficam. Com uma leitura de todos os contratos em andamento, a atualização é recusada, porque a leitura já traz a fila.
 
+O worker faz o mesmo sozinho de hora em hora, das 8h15 às 18h15 (horário de Brasília), com a fila de todas as cidades de `SOURCE_CITIES`, e de nenhuma outra. `REVIEW_QUEUE_CRON` muda os horários, em formato cron (padrão: `15 8-18 * * *`), e vazio desliga. Um horário é pulado com o worker parado, com uma leitura ou outra atualização da fila em andamento, antes da primeira leitura e enquanto o perfil não tiver `contractList.statusSearch`; o log do worker diz qual foi o motivo.
+
 Nessas duas abas, os contratos de cada empreendimento vêm do enviado há mais tempo para o mais novo, com há quantos dias cada um espera.
 
 ### Ações no contrato
@@ -409,6 +411,7 @@ A barra do topo tem o link da tela de status (`/status`), que se atualiza sozinh
 - **Worker**: ligado, sem sinal ou desligado. O worker se registra na fila (pg-boss) e dá sinal a cada 30 segundos. Sem sinal há mais de 90 segundos, ele caiu ou a máquina dele desligou ou perdeu a internet. Enquanto ele estiver fora, as leituras e verificações pedidas esperam na fila.
 - **Leitura automática**: o horário que o worker agendou (`NIGHTLY_REFRESH_CRON`), ou "Desligada".
 - **Rodada do lançamento**: os horários da rodada (`LAUNCH_ROUND_CRON`), ou "Desligada". As leituras e verificações da rodada mostram, embaixo da hora, a cidade que leram.
+- **Fila de conferência**: os horários em que o worker atualiza sozinho a fila (`REVIEW_QUEUE_CRON`), ou "Desligada".
 - **Assinaturas hoje** e **Cadastros hoje**: quanto do limite do dia de cada um desses pedidos já foi usado ("240 de 300"), com a parte das varreduras e da auditoria. O ponto vermelho diz que o limite acabou. **Auditoria de dia** é o mesmo para as consultas dela, desde a primeira vez que ela roda.
 - **Banco de dados**: as conexões abertas; a versão, só para administradores.
 - **Botão de pânico**, só para administradores (`update:worker`): "Parar o worker" (com um segundo clique, "Parar agora") para na hora tudo o que o Terene pede ao sistema de origem. O worker olha o botão a cada 2 segundos; o que estiver rodando (leitura, chats, assinaturas, auditoria, bot, ações) para antes do próximo pedido e termina com falha, guardando o que já leu; as rodadas agendadas são puladas; o que for pedido depois termina com falha, dizendo que o worker está parado. Enquanto isso, a tela mostra a todos quem parou e quando, e o card do worker diz "Parado". "Ligar o worker" volta ao normal a partir do próximo trabalho, e o bot retoma os contratos que esperavam. O worker continua ligado e dando sinal; para desligá-lo de vez na máquina dele, `systemctl --user stop terene-worker`.
