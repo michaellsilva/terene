@@ -59,6 +59,7 @@ function searchableText(contract) {
       contract.identifier?.replace(/\b0+(?=\d)/g, ""),
       contract.broker,
       contract.reviewer,
+      contract.returned_from,
       contract.signature &&
         signatureStatus.find(contract.signature.state).label,
       ...items.flatMap((item) => [item.field, item.description, item.text]),

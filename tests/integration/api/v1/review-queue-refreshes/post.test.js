@@ -121,11 +121,67 @@ describe("POST /api/v1/review-queue-refreshes", () => {
         expect(jobs.rows[0].count).toBe(1);
       });
 
-      test("Queues only the city chosen", async () => {
-        const response = await post({ city: "Cidade Beta" });
+      test("Queues only the cities chosen", async () => {
+        const one = await post({ cities: ["Cidade Beta"] });
+        const two = await post({
+          cities: ["Cidade Gama", "Cidade Alfa", "Cidade Gama"],
+        });
 
-        expect(response.status).toBe(201);
+        expect(one.status).toBe(201);
+        expect(two.status).toBe(201);
+        expect(await askedCities()).toEqual([["20"], ["30", "10"]]);
+      });
+
+      test("For a distribution, only from whoever may ask for one", async () => {
+        const body = { cities: ["Cidade Beta"], for_distribution: true };
+
+        const refused = await post(body);
+        expect(refused.status).toBe(403);
+        expect(await refused.json()).toEqual(
+          orchestrator.forbidden("create:contract_action"),
+        );
+        expect(await askedCities()).toEqual([]);
+
+        const taken = await post(body, await orchestrator.asDistributor());
+        expect(taken.status).toBe(201);
         expect(await askedCities()).toEqual([["20"]]);
+      });
+
+      test("For a distribution, gives the one made for another a moment ago, and never one that read less", async () => {
+        const body = { cities: ["Cidade Beta"], for_distribution: true };
+        const distributor = await orchestrator.asDistributor();
+        const finish = (id, ago) =>
+          database.query({
+            text: `
+              UPDATE review_queue_refreshes
+              SET status = 'done', started_at = now() - interval '2 hours', finished_at = now() - $2::interval
+              WHERE id = $1;`,
+            values: [id, ago],
+          });
+
+        // The queue alone does not say who may receive the contracts, on its way or done
+        const queue = await (await post({ cities: ["Cidade Beta"] })).json();
+        const first = await post(body, distributor);
+        expect(first.status).toBe(201);
+        const { id } = await first.json();
+        expect(id).not.toBe(queue.id);
+        await finish(queue.id, "10 seconds");
+
+        // On its way, then done a moment ago, for this city but not for others
+        const meanwhile = await post(body, distributor);
+        expect(meanwhile.status).toBe(200);
+        expect((await meanwhile.json()).id).toBe(id);
+        await finish(id, "90 seconds");
+        const after = await post(body, distributor);
+        expect(after.status).toBe(200);
+        expect(await after.json()).toMatchObject({ id, status: "done" });
+        const wider = await post({ for_distribution: true }, distributor);
+        expect(wider.status).toBe(201);
+        await finish((await wider.json()).id, "1 hour");
+
+        // Too long ago
+        await finish(id, "3 minutes");
+        expect((await post(body, distributor)).status).toBe(201);
       });
 
       test("Queues only the cities the account sees", async () => {
@@ -136,9 +192,9 @@ describe("POST /api/v1/review-queue-refreshes", () => {
       });
 
       test("Gives the refresh on its way when it covers the same cities, and a new one when it does not", async () => {
-        const beta = await (await post({ city: "Cidade Beta" })).json();
+        const beta = await (await post({ cities: ["Cidade Beta"] })).json();
 
-        const again = await post({ city: "Cidade Beta" });
+        const again = await post({ cities: ["Cidade Beta"] });
         expect(again.status).toBe(200);
         expect((await again.json()).id).toBe(beta.id);
 
@@ -147,7 +203,7 @@ describe("POST /api/v1/review-queue-refreshes", () => {
         const everyId = (await every.json()).id;
 
         // Every city includes this one
-        const gama = await post({ city: "Cidade Gama" });
+        const gama = await post({ cities: ["Cidade Gama"] });
         expect(gama.status).toBe(200);
         expect((await gama.json()).id).toBe(everyId);
         expect(await askedCities()).toEqual([["20"], null]);
@@ -155,17 +211,21 @@ describe("POST /api/v1/review-queue-refreshes", () => {
 
       test("With a city the reading does not have, or the account does not see", async () => {
         const unknown = validationError(
-          "Escolha em city uma cidade da última leitura.",
-          "Sem city, a atualização é de todas as cidades da conta.",
+          "Escolha em cities só cidades da última leitura.",
+          "Sem cities, a atualização é de todas as cidades da conta.",
         );
-        const delta = await post({ city: "Cidade Delta" });
+        const delta = await post({ cities: ["Cidade Beta", "Cidade Delta"] });
         const hidden = await post(
-          { city: "Cidade Alfa" },
+          { cities: ["Cidade Alfa"] },
           await searcherOf(["20"]),
         );
 
         expect(await refusalOf(delta)).toEqual(unknown);
         expect(await refusalOf(hidden)).toEqual(unknown);
+
+        for (const cities of [[], "Cidade Beta", [["Cidade Beta"]]]) {
+          expect(await refusalOf(await post({ cities }))).toEqual(unknown);
+        }
       });
 
       test("With an account that sees no city", async () => {

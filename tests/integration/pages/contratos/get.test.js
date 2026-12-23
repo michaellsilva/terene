@@ -917,26 +917,25 @@ describe("GET /contratos", () => {
       }
     });
 
-    test("Has the Distribuir button over the contracts awaiting review of one city", async () => {
-      const html = await getAsApprover(
-        "/contratos?cidade=Cidade+Alfa&status=awaiting",
-      );
-
-      expect(html).toContain("QD 08 LT 06");
-      expect(html).toContain(">Distribuir</button>");
-    });
-
-    test("Has no Distribuir button with no city chosen or in another status", async () => {
+    test("Has the Distribuir button over the contracts awaiting review, of one city or of all", async () => {
       for (const path of [
-        // Two cities, and a distribution is of one
+        "/contratos?cidade=Cidade+Alfa&status=awaiting",
         "/contratos?status=awaiting",
-        "/contratos?cidade=Cidade+Alfa&status=pending&assinatura=all",
       ]) {
         const html = await getAsApprover(path);
 
-        expect(html).toContain("Contratos");
-        expect(html).not.toContain(">Distribuir</button>");
+        expect(html).toContain("QD 08 LT 06");
+        expect(html).toContain(">Distribuir</button>");
       }
+    });
+
+    test("Has no Distribuir button in another status", async () => {
+      const html = await getAsApprover(
+        "/contratos?cidade=Cidade+Alfa&status=pending&assinatura=all",
+      );
+
+      expect(html).toContain("Contratos");
+      expect(html).not.toContain(">Distribuir</button>");
     });
 
     test("Shows no Distribuir button to whoever may not change contracts or does not see the attendants", async () => {
@@ -999,7 +998,7 @@ describe("GET /contratos", () => {
         INSERT INTO review_queue_refreshes (status, started_at, cities)
         VALUES (
           'done', '2026-12-18T17:32:00Z',
-          '[{"code": "10", "status": "done", "read_at": "2026-12-18T17:32:00.000Z"}]'
+          '[{"code": "10", "status": "done", "read_at": "2026-12-18T17:32:00.000Z", "awaiting": 1, "in_review": 1}]'
         );
       `);
 
@@ -1008,6 +1007,23 @@ describe("GET /contratos", () => {
       );
       expect(textOf(await getPage("/contratos?status=pending"))).not.toContain(
         "fila de",
+      );
+    });
+
+    test("Says who had a contract that came back to the queue", async () => {
+      expect(await getPage("/contratos?status=awaiting")).not.toContain(
+        "estava com",
+      );
+      await database.query(
+        "UPDATE contracts SET returned_from = 'Paula Conferente' WHERE status = 'awaiting';",
+      );
+
+      expect(await getPage("/contratos?status=awaiting")).toContain(
+        "estava com Paula Conferente",
+      );
+      // And the search finds it by the name
+      expect(await getPage("/contratos?status=awaiting&busca=paula")).toContain(
+        "QD 71 LT 1",
       );
     });
 

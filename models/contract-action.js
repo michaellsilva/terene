@@ -413,8 +413,9 @@ async function assignTo({ actionId, asked, current, connection }) {
     );
   }
 
-  // A contract of a distribution goes only to who may receive from one as the list says now: someone
-  // who went offline since the split gets nothing more. A contract directed by name has no such rule.
+  // A contract of a distribution goes only to who may receive from one as things are now: someone who
+  // went offline or was marked as not reviewing since the split gets nothing more. A contract directed by
+  // name has no such rule.
   const unfit = asked.distribution_id ? distributionRules.whyNot(person) : null;
 
   if (unfit) {

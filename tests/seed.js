@@ -76,6 +76,7 @@ async function insertDoneReading({
 
 // [code, development, identifier, broker, reviewer, status, signature state or null, pendency or null,
 // audit or null, approval or null]
+// A reviewer is a name, or { code, name } as a reading saves it when the profile gives the code.
 // A signature is its state, or { state, checkedAt }, checked at 2026-12-01T15:30Z unless it says when.
 // A pendency is { items, automatic, last_message, error, readAt }, read at 2026-12-01T16:00Z unless it
 // says when or items is null.
@@ -83,11 +84,17 @@ async function insertDoneReading({
 // An approval is { since, integration, checkedAt }: when the contract was approved, its state in the ERP
 // ("none", "integrated" or "undone") and when that was seen, 2026-12-01T15:30Z unless it says when.
 // The contracts are of city: { code, name }, sent at sentAt. seenAt: when the signatures and the chats
-// of all of them were seen, in the place of those two moments.
+// of all of them were seen, in the place of those two moments. returnedFrom: who had them in review before
+// they came back to the queue, { code, name }.
 async function insertContracts(
   readingId,
   rows,
-  { city = CITY, sentAt = "2026-12-01T13:00:00Z", seenAt = null } = {},
+  {
+    city = CITY,
+    sentAt = "2026-12-01T13:00:00Z",
+    seenAt = null,
+    returnedFrom = null,
+  } = {},
 ) {
   for (const [
     code,
@@ -105,10 +112,11 @@ async function insertContracts(
       text: `
         INSERT INTO contracts (
           source_code, city_code, city_name, development, identifier, client_name, seller, broker,
-          reviewer, sent_at, status, last_reading_id, status_since
+          reviewer, sent_at, status, last_reading_id, status_since, reviewer_code, returned_from,
+          returned_from_code
         )
         VALUES (
-          $1, $9, $10, $2, $3, $4, 'vendedor.teste', $5, $6, $11, $7, $8, $12
+          $1, $9, $10, $2, $3, $4, 'vendedor.teste', $5, $6, $11, $7, $8, $12, $13, $14, $15
         )
         RETURNING id;
       `,
@@ -118,13 +126,16 @@ async function insertContracts(
         identifier,
         `Cliente Secreto ${code}`,
         broker,
-        reviewer,
+        reviewer?.name ?? reviewer,
         status,
         readingId,
         city.code,
         city.name,
         sentAt,
         approval?.since ?? null,
+        reviewer?.code ?? null,
+        returnedFrom?.name ?? null,
+        returnedFrom?.code ?? null,
       ],
     });
 

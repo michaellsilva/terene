@@ -33,6 +33,7 @@
       "seller": "seller",
       "broker": "broker.name",
       "reviewer": "reviewer.name",
+      "reviewerCode": "reviewer.id",
       "sentAt": "sentAt",
       "status": "review.status",
       "statusSince": "review.since",

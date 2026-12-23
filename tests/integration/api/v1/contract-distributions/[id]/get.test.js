@@ -1,3 +1,4 @@
+import database from "#infra/database.js";
 import authorization from "#models/authorization.js";
 import distributionSeed from "#tests/distribution-seed.js";
 import orchestrator from "#tests/orchestrator.js";
@@ -12,9 +13,10 @@ beforeAll(async () => {
   await orchestrator.clearDatabase();
   await orchestrator.runPendingMigrations();
   await distributionSeed.insert();
-  distribution = await orchestrator.requestDistribution("Cidade Beta", [
-    BRUNO.code,
-  ]);
+  distribution = await orchestrator.requestDistribution(
+    ["Cidade Beta"],
+    [BRUNO.code],
+  );
 });
 
 async function get(id, as = orchestrator.asApprover) {
@@ -70,15 +72,17 @@ describe("GET /api/v1/contract-distributions/[id]", () => {
     expect(skipped).toEqual([]);
     expect(await response.json()).toEqual(asked);
     expect(asked).toMatchObject({
-      city: "Cidade Beta",
+      cities: ["Cidade Beta"],
       status: "running",
       counts: { total: 1, queued: 1 },
       actions: [
         {
           source_code: 10,
+          city: "Cidade Beta",
           identifier: "QD 01 LT 10",
           assignee_name: BRUNO.name,
           status: "queued",
+          returned: false,
         },
       ],
     });
@@ -112,5 +116,62 @@ describe("GET /api/v1/contract-distributions/[id]", () => {
     );
     expect(response.status).toBe(404);
     expect(await response.json()).toEqual(NOT_FOUND);
+  });
+
+  test("Of a distribution of two cities, only the contracts of the one the account sees", async () => {
+    const both = await orchestrator.requestDistribution(
+      ["Cidade Alfa", "Cidade Gama"],
+      [distributionSeed.ERICA.code, distributionSeed.CARLA.code],
+    );
+    expect(both.cities).toEqual(["Cidade Alfa", "Cidade Gama"]);
+    expect(both.actions.map((action) => action.city).sort()).toEqual([
+      "Cidade Alfa",
+      "Cidade Alfa",
+      "Cidade Gama",
+    ]);
+
+    const { cookie } = await orchestrator.createAuthenticatedUser({
+      username: "distribuigama",
+      features: [
+        ...authorization.features.write,
+        ...authorization.features.reviewer,
+      ],
+      cities: [distributionSeed.THIRD_CITY.code],
+    });
+    const response = await fetch(
+      `${orchestrator.origin}/api/v1/contract-distributions/${both.id}`,
+      { headers: { cookie } },
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      cities: ["Cidade Gama"],
+      counts: { total: 1, queued: 1 },
+      actions: [{ source_code: 20, city: "Cidade Gama" }],
+    });
+  });
+
+  test("Says which contracts were given and are awaiting review again", async () => {
+    await database.query({
+      text: "UPDATE contract_actions SET status = 'done', result = 'assigned' WHERE distribution_id = $1;",
+      values: [distribution.id],
+    });
+
+    // The contract is still awaiting: it came back, or never left
+    const back = await (await get(distribution.id)).json();
+    expect(back.status).toBe("done");
+    expect(back.actions).toEqual([
+      expect.objectContaining({
+        source_code: 10,
+        status: "done",
+        returned: true,
+      }),
+    ]);
+
+    await database.query(
+      "UPDATE contracts SET status = 'in_review' WHERE source_code = 10;",
+    );
+    const kept = await (await get(distribution.id)).json();
+    expect(kept.actions[0].returned).toBe(false);
   });
 });

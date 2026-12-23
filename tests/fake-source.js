@@ -412,6 +412,8 @@ async function start() {
         attendant(502, "Rafael Conferente"),
         attendant(503, "Corretor Qualquer", { isAttendant: false }),
       ],
+      // The list of a city that has one of its own, by the city's code
+      cityAttendants: new Map(),
       // The contract codes whose list of attendants was read
       attendantReads: [],
       // How many contracts each person may have in review at once: the limit of whoever has none of
@@ -1045,6 +1047,14 @@ async function start() {
     return jsonAnswer(request, response, state.approveWithPendingAnswer);
   }
 
+  // Who may receive a contract: the list of its city, when a test gives it one of its own
+  function attendantsOf(code) {
+    const contract = state.contracts.find((item) => item.id === code);
+    return (
+      state.cityAttendants.get(String(contract?.city.id)) ?? state.attendants
+    );
+  }
+
   // Everyone who may receive the contract, the brokers included, with an e-mail and a photo around them
   function listAttendants(request, body, response) {
     if (!hasSession(request)) {
@@ -1058,7 +1068,7 @@ async function start() {
       response,
       200,
       "application/json",
-      JSON.stringify({ ok: true, data: state.attendants }),
+      JSON.stringify({ ok: true, data: attendantsOf(code) }),
     );
   }
 
@@ -1072,7 +1082,12 @@ async function start() {
 
     state.limitReads++;
     const { general, own, teams } = state.reviewLimits;
-    const users = state.attendants.flatMap((person) => {
+    const listed = new Map(
+      [state.attendants, ...state.cityAttendants.values()]
+        .flat()
+        .map((person) => [person.userId, person]),
+    );
+    const users = [...listed.values()].flatMap((person) => {
       const memberships = (teams[person.userId] ?? []).map((name, index) => ({
         teamId: index + 1,
         team: { name },
@@ -1116,12 +1131,14 @@ async function start() {
 
     state.writes.push({ kind: "assign", sale: code, take, user });
     const contract = state.contracts.find((item) => item.id === code);
-    const chosen = state.attendants.find((item) => item.userId === user);
+    const chosen = attendantsOf(code).find((item) => item.userId === user);
     const limit = state.reviewLimits.own[user] ?? state.reviewLimits.general;
     const inReview = state.contracts.filter(
       (item) =>
         item.review?.status === STATUS.inReview &&
-        item.reviewer?.name === chosen?.user.name,
+        (item.reviewer?.id === undefined
+          ? item.reviewer?.name === chosen?.user.name
+          : item.reviewer.id === user),
     ).length;
     const refused =
       state.assignAnswer ??
@@ -1134,7 +1151,7 @@ async function start() {
 
     if (!refused && contract && chosen) {
       contract.review = { ...contract.review, status: STATUS.inReview };
-      contract.reviewer = { name: chosen.user.name };
+      contract.reviewer = { id: user, name: chosen.user.name };
     }
 
     return jsonAnswer(request, response, refused);
@@ -1153,7 +1170,10 @@ async function start() {
 
     if (!refused) {
       contract.review = { ...contract.review, status: STATUS.inReview };
-      contract.reviewer = { name: state.account.name };
+      contract.reviewer = {
+        id: state.account.userId,
+        name: state.account.name,
+      };
     }
 
     return jsonAnswer(request, response, refused);
@@ -1478,8 +1498,13 @@ async function start() {
     setSigners(code, rows) {
       state.signers.set(code, rows);
     },
-    setAttendants(rows) {
-      state.attendants = rows;
+    // Who may receive a contract, of any city or only of the one with that code
+    setAttendants(rows, { city = null } = {}) {
+      if (city === null) {
+        state.attendants = rows;
+      } else {
+        state.cityAttendants.set(city, rows);
+      }
     },
     // { general: 5, own: { 501: 2 }, teams: { 501: ["Team Alfa"] } }
     setReviewLimits({ general = null, own = {}, teams = {} }) {

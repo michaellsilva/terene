@@ -170,6 +170,19 @@ async function asApprover(options = {}) {
   );
 }
 
+// Who hands out the contracts: changes them, sees the attendants and has the queue read again
+async function asDistributor(options = {}) {
+  return withSession(
+    "distribuidor",
+    [
+      ...authorization.features.write,
+      ...authorization.features.reviewer,
+      ...authorization.features.search,
+    ],
+    options,
+  );
+}
+
 // An administrator who may also change contracts in the source system: who follows the bot attending
 // a contract and gives the go-ahead for each of its steps
 async function asWritingAdministrator(options = {}) {
@@ -391,14 +404,23 @@ async function waitForContractRefresh(id) {
   }
 }
 
-// Reads the review queue again: of one city, by its name, or of every city
-async function requestQueueRefresh(city = null) {
+// Reads the review queue again: of some cities, by their names, or of every city. With forDistribution,
+// what a distribution needs too, which only whoever may ask for one can do; the one another did a moment
+// ago may come back.
+async function requestQueueRefresh(
+  cities = null,
+  { forDistribution = false } = {},
+) {
+  const as = forDistribution ? asDistributor : asOperator;
   const response = await fetch(
     `${origin}/api/v1/review-queue-refreshes`,
-    await asOperator({
+    await as({
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(city ? { city } : {}),
+      body: JSON.stringify({
+        ...(cities && { cities }),
+        ...(forDistribution && { for_distribution: true }),
+      }),
     }),
   );
 
@@ -480,14 +502,14 @@ async function waitForContractAction(id) {
   }
 }
 
-// Hands out the city's contracts awaiting review among the people of those codes
-async function requestDistribution(city, people, options = {}) {
+// Hands out the cities' contracts awaiting review among the people of those codes
+async function requestDistribution(cities, people, options = {}) {
   const response = await fetch(
     `${origin}/api/v1/contract-distributions`,
     await asApprover({
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ city, people, ...options }),
+      body: JSON.stringify({ cities, people, ...options }),
     }),
   );
 
@@ -614,6 +636,7 @@ const orchestrator = {
   asOperator,
   asAdministrator,
   asApprover,
+  asDistributor,
   asWritingAdministrator,
   forbidden,
   deleteAllEmails,

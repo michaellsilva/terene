@@ -168,6 +168,8 @@ const profileSchema = z.object({
       seller: fieldPath,
       broker: fieldPath,
       reviewer: fieldPath,
+      // The attendant's code, which counts the contracts of each one when two have the same name
+      reviewerCode: fieldPath.optional(),
       sentAt: fieldPath,
       status: fieldPath,
       // Since when the contract is in its status, when the list says it: the time of the approval of an
@@ -677,6 +679,8 @@ const contractSchema = z.object({
   seller: requiredText,
   broker: optionalName,
   reviewer: optionalName,
+  // Zero and the like are nobody
+  reviewerCode: z.number().int().positive().nullable().catch(null),
   sentAt: z.iso.datetime({ local: true }),
   sourceStatus: z.number().int().nullable(),
   // Only the reports of the approved read it, so a date that does not read (an empty one of the source
@@ -1065,6 +1069,9 @@ async function connect({ registrationKind = "registration" } = {}) {
       seller: get(item, fields.seller),
       broker: get(item, fields.broker) ?? null,
       reviewer: get(item, fields.reviewer) ?? null,
+      reviewerCode: fields.reviewerCode
+        ? (get(item, fields.reviewerCode) ?? null)
+        : null,
       sentAt: get(item, fields.sentAt),
       sourceStatus: get(item, fields.status) ?? null,
       statusSince: fields.statusSince

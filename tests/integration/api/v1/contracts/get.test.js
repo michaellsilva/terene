@@ -225,6 +225,7 @@ describe("GET /api/v1/contracts", () => {
           lot: "2",
           broker: "Ana Corretora",
           reviewer: null,
+          returned_from: null,
           status: "approved",
           sent_at: "2026-12-01T13:00:00.000Z",
           refreshed_at: null,
@@ -696,7 +697,13 @@ describe("GET /api/v1/contracts", () => {
           20: "2026-12-03T13:05:00.000Z",
         };
 
-        async function insertRefresh({ status, codes: cities, at }) {
+        // loadsOnly: a city a distribution read only the contracts in review of
+        async function insertRefresh({
+          status,
+          codes: cities,
+          at,
+          loadsOnly = false,
+        }) {
           await database.query({
             text: `
               INSERT INTO review_queue_refreshes (status, cities, created_at, started_at)
@@ -710,6 +717,8 @@ describe("GET /api/v1/contracts", () => {
                   name: code === "10" ? "Cidade Alfa" : BETA.name,
                   status: "done",
                   read_at: refreshedAt[code],
+                  awaiting: loadsOnly ? null : 1,
+                  in_review: 1,
                 })),
               ),
               at,
@@ -760,6 +769,33 @@ describe("GET /api/v1/contracts", () => {
           ]);
         });
 
+        test("Says who had a contract that came back to the queue, only to who sees the attendants", async () => {
+          await database.query(
+            "UPDATE contracts SET returned_from = 'Paula Conferente', returned_from_code = 501 WHERE source_code = 63;",
+          );
+
+          const { contracts } = await getList({ status: "awaiting" });
+          expect(
+            contracts.map((item) => [item.source_code, item.returned_from]),
+          ).toEqual([
+            [63, "Paula Conferente"],
+            [62, null],
+            [61, null],
+            [65, null],
+          ]);
+
+          const { cookie } = await orchestrator.createAuthenticatedUser({
+            username: "semconferentes",
+          });
+          const response = await fetch(
+            `${orchestrator.origin}/api/v1/contracts?status=awaiting`,
+            { headers: { cookie } },
+          );
+          const body = await response.json();
+          expect(body.contracts).toHaveLength(4);
+          expect(JSON.stringify(body)).not.toContain("returned_from");
+        });
+
         test("Says when the queue was read: with the reading, until it is read on its own", async () => {
           const reading = "2026-12-03T06:00:00.000Z";
           const queueOf = async (query = {}) =>
@@ -786,7 +822,14 @@ describe("GET /api/v1/contracts", () => {
           expect((await queueOf({ city: "Cidade Alfa" })).position_at).toBe(
             refreshedAt[10],
           );
-          // The oldest of the two cities
+          // The oldest of the two cities, also when a distribution counted what each one has in review
+          // in the other
+          await insertRefresh({
+            status: "done",
+            codes: ["20"],
+            at: "2026-12-03T13:00:00Z",
+            loadsOnly: true,
+          });
           expect((await queueOf()).position_at).toBe(reading);
 
           // The cities a refresh read before it failed count too

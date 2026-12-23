@@ -58,6 +58,8 @@ const PRIVILEGED_FEATURES = [
   "create:review_feedback",
   // The panic button of the status page: stops and restarts what the worker sends to the source system
   "update:worker",
+  // Saying on the "Distribuir" window that an attendant is not reviewing, or is again
+  "update:attendant",
   // An administrator always sees the attendants
   ...REVIEWER_FEATURES,
 ];
