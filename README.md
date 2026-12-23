@@ -30,7 +30,7 @@ Toda tela e toda rota da API pedem login, menos as de criar conta, entrar, ativa
 Na tela de usuários, o administrador escolhe para cada conta:
 
 - **Cidades**: o que ela vê no resumo, nos contratos e nas leituras. "Todas" inclui as cidades que entrarem depois em `SOURCE_CITIES`; uma lista vale só para aquelas. De uma cidade que não vê, a leitura mostra só que ela existe, sem nome nem números, e o "Atualizar" responde que o contrato não existe. Os contadores do chat e da verificação de assinaturas somam só as cidades dela: cada leitura e cada verificação os guardam cidade por cidade. As leituras e verificações anteriores a essa contagem não mostram contadores a quem vê só algumas cidades.
-- **Pode buscar**: Ler agora, Atualizar e Verificar assinaturas, que consultam o sistema de origem de novo (`create:reading`, `create:contract_refresh` e `create:signature_sweep`). Sem isso, a conta só vê o que as leituras já gravaram, e os botões somem.
+- **Pode buscar**: Ler agora, Atualizar, Atualizar fila e Verificar assinaturas, que consultam o sistema de origem de novo (`create:reading`, `create:contract_refresh` e `create:signature_sweep`). Sem isso, a conta só vê o que as leituras já gravaram, e os botões somem.
 - **Vê atendentes**: o atendente de cada contrato, na lista de contratos (coluna e busca), nos relatórios (o "Por atendente" do resumo e a coluna das listas de cada corretor) e no que se baixa deles, PDF e imagem (`read:reviewer`). Sem isso, o servidor nem manda o nome do atendente, e a imagem do resumo de um dia mostra os corretores no lugar. Serve para um gerente de filial ou supervisor de vendas ver os contratos sem saber quem está com cada um. Conta nova começa sem; administrador sempre vê, e a tela não deixa tirar.
 
 A mudança vale a partir do próximo clique da conta, sem precisar entrar de novo. As contas ativadas antes da tela de usuários continuaram vendo todas as cidades e podendo buscar, e as ativadas antes do "Vê atendentes" continuaram vendo os atendentes.
@@ -133,6 +133,15 @@ Durante o lançamento de uma cidade a equipe aprova centenas de contratos por di
 
 Cada linha de `/contratos` tem o botão "Atualizar", que lê de novo só aquele contrato em poucos segundos: busca o contrato pelo código na lista do sistema de origem e lê o chat e o pedido de assinatura dele, em qualquer status em andamento ou aprovado (a leitura geral lê o chat só dos com pendência). Os outros contratos ficam como a última leitura viu. Se o status mudou, a tela avisa ("passou de Com pendência para Aprovado") e a mudança entra no histórico. A busca usa o campo `{search}` do corpo de `contractList` e de `signatureList` no perfil.
 
+Nas abas Aguardando conferência e Em conferência, o botão "Atualizar fila" lê de novo só os contratos desses dois status, da cidade escolhida ou de todas as da conta, sem passar pelos outros:
+
+- A busca da lista do sistema de origem aceita o nome do status, então uma cidade custa um pedido por status quando a fila cabe numa página. O texto de cada busca fica no perfil, em `contractList.statusSearch` (`awaiting` e `in_review`); sem ele, a atualização falha dizendo o que falta.
+- Os contratos que saíram da fila desde a última leitura são lidos de novo pelo código, para não ficarem na aba errada. Quando são mais do que as páginas da lista da cidade, uma passada pela lista toma o lugar dessas buscas. O que não está mais na lista do sistema de origem sai das telas até uma leitura o ver de novo.
+- Os chats e as assinaturas ficam para as leituras e varreduras, e o resto dos contratos continua como a última leitura viu. O topo da página mostra as duas horas: "Posição de 15/12 às 03h10 · fila de 15/12 às 14h32".
+- Cada cidade é gravada assim que é lida (`review_queue_refreshes`): se o sistema de origem parar de responder no meio, as cidades já lidas ficam. Com uma leitura de todos os contratos em andamento, a atualização é recusada, porque a leitura já traz a fila.
+
+Nessas duas abas, os contratos de cada empreendimento vêm do enviado há mais tempo para o mais novo, com há quantos dias cada um espera.
+
 ### Ações no contrato
 
 É a única parte do Terene que muda o sistema de origem, e fica **desligada**. Para ligar, são precisas as três coisas:
@@ -164,7 +173,7 @@ A ação termina feita, recusada (nada mudou) ou com falha, com o motivo na tela
 
 Na aba Aguardando conferência, com uma cidade escolhida, quem tem a permissão e vê os atendentes tem o botão **Distribuir**: os contratos aguardando conferência da cidade (ou só do empreendimento escolhido) vão para os assistentes que a pessoa marcar, um "Direcionar atendimento" por contrato.
 
-A janela lê de novo um contrato da cidade, para o worker trazer quem pode receber. Com `writes.assign.limits` no perfil, ele traz também o limite de contratos em conferência de cada pessoa (o dela, ou o geral) e as equipes de conferência em que ela está; do registro de cada pessoa que o sistema de origem manda, só o código, o limite e o nome da equipe ficam. A lista mostra, para cada assistente, quantos contratos ele tem em conferência (pela última leitura, nas cidades que a conta vê), o limite e quantos vai receber. Dá para marcar um a um ou uma equipe inteira; ninguém vem marcado.
+Antes de mostrar a divisão, a janela atualiza a fila da cidade, a não ser que ela tenha sido lida há menos de 2 minutos; se não der, avisa e mostra os contratos da última posição. Depois lê de novo um contrato da cidade, para o worker trazer quem pode receber. Com `writes.assign.limits` no perfil, ele traz também o limite de contratos em conferência de cada pessoa (o dela, ou o geral) e as equipes de conferência em que ela está; do registro de cada pessoa que o sistema de origem manda, só o código, o limite e o nome da equipe ficam. A lista mostra, para cada assistente, quantos contratos ele tem em conferência (pela última leitura, nas cidades que a conta vê), o limite e quantos vai receber. Dá para marcar um a um ou uma equipe inteira; ninguém vem marcado.
 
 A divisão é sempre a mesma: o contrato enviado há mais tempo vai primeiro, para quem tem menos contratos em conferência, contando os que acabou de receber, e ninguém passa do limite. No empate, quem recebeu menos nesta distribuição, depois quem está online. O que não cabe em ninguém continua em Aguardando, e a janela diz quantos. No máximo 200 contratos por distribuição.
 
@@ -460,6 +469,7 @@ O bot usa o app como uma pessoa, num navegador de verdade (Chromium, com o Playw
   - verifica as assinaturas dos aprovados;
   - atualiza um contrato que mudou no sistema de origem;
   - troca de empreendimento na lista suspensa;
+  - atualiza só a fila de conferência, e vê quem entrou e quem saiu;
   - abre os três relatórios, baixa a imagem do primeiro e troca de empreendimento neles;
   - confere o worker na tela de status.
 - **Aprovadora** (`tests/e2e/approver.test.js`), com a escrita ligada só contra o sistema falso: abre a confirmação e desiste, aprova um contrato assinado, espera uma assinatura que não vem e manda um aprovado para assinatura.

@@ -14,6 +14,9 @@ const QUEUES = {
   // One contract read again by the button on its row: a few calls, which wait for their turn among the
   // requests of the other jobs
   "contract-refreshes": { retryLimit: 0, expireInSeconds: 900 },
+  // The contracts awaiting review and in review read again (models/review-queue.js): a few requests for
+  // each city, or a pass over its list
+  "review-queue-refreshes": { retryLimit: 0, expireInSeconds: 1_800 },
   // A change asked for on a contract's row (approve, send to be signed). An approval may wait up to
   // 10 minutes for the signatures. Never run twice: a write is not repeated.
   "contract-actions": { retryLimit: 0, expireInSeconds: 1_800 },
@@ -157,6 +160,7 @@ const queue = {
     readings: "readings",
     signatureSweeps: "signature-sweeps",
     contractRefreshes: "contract-refreshes",
+    reviewQueueRefreshes: "review-queue-refreshes",
     contractActions: "contract-actions",
     auditRuns: "audit-runs",
     botReviews: "bot-reviews",

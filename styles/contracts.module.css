@@ -133,9 +133,11 @@
   cursor: progress;
 }
 
-/* What is done with the whole list, above it: "Distribuir" on the contracts awaiting review */
+/* What is done with the whole list, above it: "Atualizar fila" on the review queue and "Distribuir" on
+   the contracts awaiting review */
 .listTools {
   display: flex;
+  gap: 8px;
   justify-content: flex-end;
   padding: 12px 20px;
 }
@@ -241,6 +243,10 @@
 
 .lastMessage {
   min-width: 140px;
+}
+
+.wait {
+  white-space: nowrap;
 }
 
 .state {
@@ -790,6 +796,17 @@
   .table .contract .lastMessage {
     padding-right: 6px;
     font-size: 13px;
+  }
+
+  /* The card has no header to say what the days are */
+  .wait {
+    order: 5;
+    color: var(--ink-secondary);
+    font-size: 13px;
+  }
+
+  .wait::before {
+    content: "· espera: ";
   }
 
   .refreshButton {

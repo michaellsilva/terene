@@ -14,6 +14,7 @@ import launchRound from "#models/launch-round.js";
 import pendency from "#models/pendency.js";
 import reading from "#models/reading.js";
 import review from "#models/review.js";
+import reviewQueue from "#models/review-queue.js";
 import signature from "#models/signature.js";
 import sourceLimit from "#models/source-limit.js";
 import workerPause from "#models/worker-pause.js";
@@ -49,6 +50,7 @@ await reading.failInterrupted();
 await pendency.failInterrupted();
 await signature.failInterrupted();
 await contractRefresh.failInterrupted();
+await reviewQueue.failInterrupted();
 await contractAction.failInterrupted();
 await audit.failInterrupted();
 await botReview.failInterrupted();
@@ -99,6 +101,14 @@ await boss.work(
   async ([job]) => {
     // A click reads the chat and the signature whatever the contract's status: the menu shows them
     await contractRefresh.run(job.data.refreshId, { onTheirWay: true });
+  },
+);
+
+await boss.work(
+  queue.names.reviewQueueRefreshes,
+  { pollingIntervalSeconds },
+  async ([job]) => {
+    await reviewQueue.run(job.data.refreshId, { signal: stopSignal(job) });
   },
 );
 

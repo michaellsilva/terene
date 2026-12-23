@@ -962,6 +962,76 @@ describe("GET /contratos", () => {
     });
   });
 
+  describe("With contracts in the review queue", () => {
+    beforeAll(async () => {
+      const readingId = await seed.insertDoneReading({
+        at: "2026-12-18T06:10:00Z",
+      });
+      await seed.insertContracts(
+        readingId,
+        [
+          [771, "Residencial Alfa", "QD 71 LT 1", "Ana", null, "awaiting"],
+          [772, "Residencial Alfa", "QD 72 LT 1", "Ana", "Bia", "in_review"],
+          [773, "Residencial Alfa", "QD 73 LT 1", "Ana", "Bia", "pending"],
+        ],
+        { sentAt: new Date(Date.now() - 3 * 86_400_000).toISOString() },
+      );
+    });
+
+    test("Shows how many days each contract has waited, and the button that reads only the queue", async () => {
+      for (const status of ["awaiting", "in_review"]) {
+        const html = await getPage(`/contratos?status=${status}`);
+
+        expect(html).toContain(">Espera</th>");
+        expect(textOf(html)).toContain("3 dias");
+        expect(html).toContain(">Atualizar fila</button>");
+        expect(textOf(html)).toContain("Posição de 18/12 às 03h10");
+        expect(textOf(html)).not.toContain("fila de");
+      }
+
+      const pending = await getPage("/contratos?status=pending");
+      expect(pending).not.toContain(">Espera</th>");
+      expect(pending).not.toContain(">Atualizar fila</button>");
+    });
+
+    test("Gives the time of the queue apart from the time of the whole reading", async () => {
+      await database.query(`
+        INSERT INTO review_queue_refreshes (status, started_at, cities)
+        VALUES (
+          'done', '2026-12-18T17:32:00Z',
+          '[{"code": "10", "status": "done", "read_at": "2026-12-18T17:32:00.000Z"}]'
+        );
+      `);
+
+      expect(textOf(await getPage("/contratos?status=awaiting"))).toContain(
+        "Posição de 18/12 às 03h10 · fila de 18/12 às 14h32",
+      );
+      expect(textOf(await getPage("/contratos?status=pending"))).not.toContain(
+        "fila de",
+      );
+    });
+
+    test("Shows no button to whoever may not search", async () => {
+      const { cookie } = await orchestrator.createAuthenticatedUser();
+      const response = await fetch(
+        `${orchestrator.origin}/contratos?status=awaiting`,
+        { headers: { cookie } },
+      );
+      const html = await response.text();
+
+      expect(html).toContain("QD 71 LT 1");
+      expect(html).not.toContain(">Atualizar fila</button>");
+    });
+
+    test("Keeps the button when the queue is empty", async () => {
+      await seed.insertDoneReading({ at: "2026-12-18T18:00:00Z" });
+      const html = await getPage("/contratos?status=awaiting");
+
+      expect(html).toContain("Nenhum contrato neste filtro.");
+      expect(html).toContain(">Atualizar fila</button>");
+    });
+  });
+
   describe("After a reading of the launch round", () => {
     test("Gives the position of each city: the one it read now, and the other as the reading before", async () => {
       const BETA = { code: "20", name: "Cidade Beta" };

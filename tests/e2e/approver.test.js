@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import database from "#infra/database.js";
 import authorization from "#models/authorization.js";
 import person from "#tests/e2e/person.js";
 import fakeSource from "#tests/fake-source.js";
@@ -285,16 +286,31 @@ test.describe("A person who may change contracts in the source system", () => {
     });
 
     await test.step("Hands out the contracts awaiting review among the attendants, each within their limit", async () => {
+      // The window reads the queue again only when it was read more than two minutes ago
+      await database.query(
+        "UPDATE readings SET finished_at = finished_at - interval '10 minutes';",
+      );
       await page.goto("/contratos?status=awaiting");
       await expect(
         page.getByRole("heading", { name: /^Aguardando conferência/ }),
       ).toBeVisible();
 
+      // One more was sent for review since the reading, and the window finds it by itself
+      source.setContracts([
+        ...source.state.contracts,
+        sourceContract(9, {
+          review: { status: STATUS.awaiting },
+          reviewer: null,
+        }),
+      ]);
+
       await page.getByRole("button", { name: "Distribuir" }).click();
       const dialog = page.getByRole("dialog", {
         name: "Distribuir os contratos de Cidade Alfa",
       });
-      await expect(dialog).toContainText("3 contratos aguardando conferência");
+      await expect(dialog).toContainText("4 contratos aguardando conferência", {
+        timeout: 30_000,
+      });
       await expect(
         dialog.getByRole("list", { name: "Quem recebe" }),
       ).toBeVisible();
@@ -316,7 +332,7 @@ test.describe("A person who may change contracts in the source system", () => {
       });
       await expect(confirm).toBeEnabled({ timeout: 30_000 });
       await expect(dialog).toContainText(
-        "2 de 3 contratos para 2 pessoas. 1 fica em Aguardando: ninguém mais tem vaga.",
+        "2 de 4 contratos para 2 pessoas. 2 ficam em Aguardando: ninguém mais tem vaga.",
       );
       await expect(dialog).toContainText("1 em conferência · limite 2");
 
@@ -336,7 +352,7 @@ test.describe("A person who may change contracts in the source system", () => {
 
       await expect(
         page.getByText(
-          "2 contratos direcionados em Cidade Alfa: Paula Conferente 1, Rafael Conferente 1. 1 contrato ficou em Aguardando: ninguém tinha vaga.",
+          "2 contratos direcionados em Cidade Alfa: Paula Conferente 1, Rafael Conferente 1. 2 contratos ficaram em Aguardando: ninguém tinha vaga.",
         ),
       ).toBeVisible({ timeout: 60_000 });
       expect(source.state.writes.slice(-2)).toEqual([
