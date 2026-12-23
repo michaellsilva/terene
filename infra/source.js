@@ -1945,8 +1945,9 @@ async function connect({ registrationKind = "registration" } = {}) {
 
   // What is still missing of a person's documents once the attachments are read, one file at a time
   // and only until every missing document is found: settleMissing tells it. The text read stays here:
-  // only the kinds of document recognized leave. With a looker (infra/vision.js), a file read to the
-  // end with a page no word recognizes is shown to a model, which answers with kinds too.
+  // only the kinds of document recognized leave. With a looker (infra/vision.js), a file with a page no
+  // word recognizes, or with more pages than the reader reads, is shown to a model, which answers with
+  // kinds too.
   async function readDocuments(addresses, missing, reader, vision, signal) {
     const { recognize } = registrationSettings().attachments;
     // One per file read: { kinds, settled, seen }, or null for a file that could not be read. kinds
@@ -1992,7 +1993,7 @@ async function connect({ registrationKind = "registration" } = {}) {
       // (whose identity card it is), its answer would change nothing, and the file stays here.
       const seen =
         vision &&
-        document.complete &&
+        document.pageCount <= vision.maxPages &&
         !file.settled &&
         settle(false).missingAttachments.some(({ kinds }) =>
           kinds.some((kind) => vision.says.includes(kind)),

@@ -271,7 +271,7 @@ O que muda no achado:
 - Um arquivo não pôde ser lido (outro formato, mais de 15 MB, fora dos servidores do perfil, mais de 90 segundos), tem mais de 6 páginas, uma página não foi reconhecida ou a pessoa tem mais de 12 anexos: continua "Conferir nos anexos".
 - De quem é um documento de identidade, a leitura não diz: o documento do cônjuge continua como os tipos deixaram.
 
-Com o modelo com visão ligado, o arquivo com uma página não reconhecida ainda passa por ele antes de ficar em "Conferir nos anexos": veja abaixo.
+Com o modelo com visão ligado, o arquivo com uma página não reconhecida, ou com mais de 6 páginas, ainda passa por ele antes de ficar em "Conferir nos anexos": veja abaixo.
 
 A leitura só responde se o documento está nos anexos. Se ele está vencido, ilegível ou diferente do cadastro, continua com os conferentes. Sem `file` ou sem `recognize` no perfil, nada é lido e a auditoria fica só com os tipos. Mudar essas duas partes do perfil não faz a auditoria recomeçar: os contratos com documento faltando já são lidos a cada rodada.
 
@@ -279,12 +279,12 @@ Durante a leitura o worker usa perto de 1 GB de memória e, por contrato com doc
 
 ### Modelo com visão
 
-Desligado por padrão. Com `DOCUMENT_VISION=on` no ambiente do worker, um arquivo lido por inteiro em que alguma página ficou sem reconhecimento é mostrado a um modelo com visão (`infra/vision.js`, a API da Anthropic pelo SDK oficial), que responde quais documentos o arquivo mostra. É o único ponto em que um arquivo de cliente sai da máquina, então:
+Desligado por padrão. Com `DOCUMENT_VISION=on` no ambiente do worker, um arquivo em que alguma página ficou sem reconhecimento, ou com mais páginas do que o leitor local lê, é mostrado a um modelo com visão (`infra/vision.js`, a API da Anthropic pelo SDK oficial), que responde quais documentos o arquivo mostra. É o único ponto em que um arquivo de cliente sai da máquina, então:
 
 - Vai só o arquivo, sem o nome do cliente nem dado do cadastro, e só enquanto o que falta não foi achado. Quando só falta um documento que o modelo não sabe dizer (de quem é uma identidade), nenhum arquivo é mostrado: a resposta não mudaria nada.
 - A resposta é uma lista fechada de tipos de documento (identidade, CPF, comprovante de endereço, certidão de nascimento, certidão de casamento, averbação, pessoa jurídica, outro) e se alguma parte está ilegível. Nada do que está escrito no arquivo volta.
 - Cada arquivo vai uma vez: a tabela `document_kinds` guarda o SHA-256 do arquivo e a resposta, e mais nada dele.
-- Uma foto com mais de 2.576 pontos de lado é reduzida antes de ir. Um PDF vai como está: o leitor local só lê por inteiro os de até 6 páginas e 15 MB, e só esses são mostrados.
+- Uma foto com mais de 2.576 pontos de lado é reduzida antes de ir. Um PDF vai como está e inteiro, até 20 páginas e 15 MB: acima disso não é mostrado e continua "Conferir nos anexos". O modelo local (abaixo) só vê os de até 6 páginas.
 - Nada do arquivo nem da resposta vai para log. A rodada registra quantos arquivos foram mostrados e quantos tokens custaram.
 - Depois de 3 arquivos seguidos sem resposta, o modelo fica de lado até o fim da rodada: um serviço fora do ar não segura a auditoria.
 - `DOCUMENT_VISION_PROVIDER` só aceita `anthropic` (o padrão, sem a variável) ou `ollama`. Com qualquer outro valor nenhum arquivo é mostrado a modelo nenhum: um erro de digitação no nome do modelo local não manda arquivo para fora.
