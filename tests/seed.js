@@ -75,11 +75,13 @@ async function insertDoneReading({
 }
 
 // [code, development, identifier, broker, reviewer, status, signature state or null, pendency or null,
-// audit or null]
+// audit or null, approval or null]
 // A signature is its state, or { state, checkedAt }, checked at 2026-12-01T15:30Z unless it says when.
 // A pendency is { items, automatic, last_message, error, readAt }, read at 2026-12-01T16:00Z unless it
 // says when or items is null.
 // An audit is { verdict, findings, facts, error }, given at 2026-12-01T17:00Z unless verdict is null.
+// An approval is { since, integration, checkedAt }: when the contract was approved, its state in the ERP
+// ("none", "integrated" or "undone") and when that was seen, 2026-12-01T15:30Z unless it says when.
 // The contracts are of city: { code, name }, sent at sentAt. seenAt: when the signatures and the chats
 // of all of them were seen, in the place of those two moments.
 async function insertContracts(
@@ -97,15 +99,16 @@ async function insertContracts(
     signature,
     pendency,
     audit,
+    approval,
   ] of rows) {
     const inserted = await database.query({
       text: `
         INSERT INTO contracts (
           source_code, city_code, city_name, development, identifier, client_name, seller, broker,
-          reviewer, sent_at, status, last_reading_id
+          reviewer, sent_at, status, last_reading_id, status_since
         )
         VALUES (
-          $1, $9, $10, $2, $3, $4, 'vendedor.teste', $5, $6, $11, $7, $8
+          $1, $9, $10, $2, $3, $4, 'vendedor.teste', $5, $6, $11, $7, $8, $12
         )
         RETURNING id;
       `,
@@ -121,8 +124,20 @@ async function insertContracts(
         city.code,
         city.name,
         sentAt,
+        approval?.since ?? null,
       ],
     });
+
+    if (approval?.integration) {
+      await database.query({
+        text: "INSERT INTO contract_integrations (contract_id, state, checked_at) VALUES ($1, $2, $3);",
+        values: [
+          inserted.rows[0].id,
+          approval.integration,
+          approval.checkedAt ?? seenAt ?? "2026-12-01T15:30:00Z",
+        ],
+      });
+    }
 
     if (signature) {
       await database.query({

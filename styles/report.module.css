@@ -1,5 +1,5 @@
-/* The report pages (Relatório, Pendências por corretor and Aprovados sem assinatura), on the screen and
-   printed as an A4 PDF; the sheet per broker is in broker-sheets.module.css */
+/* The report pages (Relatório, Pendências por corretor, Aprovados sem assinatura and Aprovados por dia),
+   on the screen and printed as an A4 PDF; the sheet per broker is in broker-sheets.module.css */
 .exports {
   display: flex;
   flex: none;
@@ -321,7 +321,15 @@
   margin: 0 0 12px 18px;
 }
 
-/* A broker's contracts: text columns, read from the left */
+/* Aprovados por dia: each city's contracts out of the ERP */
+.cityTitle {
+  margin: 20px 0 4px;
+  break-after: avoid;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* The contracts of a broker or a city: text columns, read from the left */
 .table.contracts td,
 .table.contracts th {
   text-align: left;
@@ -351,6 +359,12 @@
 @media (max-width: 640px) {
   .exports {
     flex-wrap: wrap;
+  }
+
+  /* A few short columns: they fit the screen without the room kept for a person's name */
+  .table.cities th:first-child,
+  .table.cities td:first-child {
+    min-width: 0;
   }
 
   .brokerHead,
@@ -425,17 +439,28 @@
   }
 
   .rowDevelopment,
+  .rowBroker,
   .rowReviewer,
   .rowAge,
+  .rowApproved,
   .rowStatus {
     order: 5;
     color: var(--ink-secondary);
     font-size: 12px;
   }
 
-  .rowDevelopment {
+  .rowDevelopment,
+  .rowBroker {
     order: 4;
     flex-basis: 100%;
+  }
+
+  .rowApproved::before {
+    content: "aprovado em ";
+  }
+
+  .rowReviewer ~ .rowApproved::before {
+    content: "· aprovado em ";
   }
 
   .rowReviewer::before {

@@ -26,6 +26,7 @@ import contract from "#models/contract.js";
 import contractActionRules from "#models/contract-action-rules.js";
 import contractSearch from "#models/contract-search.js";
 import contractStatus from "#models/contract-status.js";
+import integrationStatus from "#models/integration-status.js";
 import reviewRules from "#models/review-rules.js";
 import signatureStatus from "#models/signature-status.js";
 import styles from "../styles/contracts.module.css";
@@ -75,6 +76,7 @@ async function loadProps({ query }, user) {
       development: single(query.empreendimento),
       status: single(query.status),
       signature: single(query.assinatura),
+      integration: single(query.integracao),
     });
     return { props: { list, databaseError: null } };
   } catch (error) {
@@ -937,6 +939,54 @@ function SweepNotices({
   );
 }
 
+// Which approved contracts are in the ERP, above the signatures: the filters that have contracts, none
+// while the integration was never seen. Each one opens on every signature, for the count to be what it
+// shows, and "Todos" on the list as the tab opens it.
+function IntegrationFilters({ list, search }) {
+  const counts = list.integration_counts;
+  const chosen = list.integration !== integrationStatus.defaultFilter;
+
+  if (counts.missing + counts.integrated === 0 && !chosen) {
+    return null;
+  }
+
+  const items = integrationStatus.filters
+    .filter(
+      ({ id }) =>
+        id === integrationStatus.defaultFilter ||
+        counts[id] > 0 ||
+        id === list.integration,
+    )
+    .map((filter) => ({
+      key: filter.id,
+      label: filter.label,
+      count: counts[filter.id],
+      href: hrefFor({
+        search,
+        city: list.city,
+        development: list.development,
+        status: list.status,
+        integration:
+          filter.id === integrationStatus.defaultFilter ? null : filter.id,
+      }),
+      current: list.integration === filter.id,
+    }));
+
+  return (
+    <div className={styles.signatures}>
+      <div className={styles.signatureChips}>
+        <ChipRow label="Integração" items={items} />
+      </div>
+      <Picker
+        label="Integração"
+        short="Integração: todas"
+        className={styles.signaturePicker}
+        items={items}
+      />
+    </div>
+  );
+}
+
 // Where the signatures stand, above the list: the filters that have contracts (chips, or a list to open
 // on a small screen) and the button that looks again, for whoever may search (onSweep)
 function SignatureFilters({ list, search, sweeping, busy, onSweep }) {
@@ -959,6 +1009,7 @@ function SignatureFilters({ list, search, sweeping, busy, onSweep }) {
       development: list.development,
       status: list.status,
       signature: filter.id,
+      integration: integrationOf(list),
     }),
     current: list.signature === filter.id,
   }));
@@ -1086,7 +1137,14 @@ function ContractTable({
   const filter = showSignature
     ? signatureStatus.findFilter(list.signature)
     : null;
-  const title = filter && filter.id !== "all" ? filter.label : status.label;
+  const title =
+    [
+      integrationOf(list) &&
+        integrationStatus.findFilter(list.integration).label,
+      filter && filter.id !== "all" && filter.label,
+    ]
+      .filter(Boolean)
+      .join(" · ") || status.label;
   // The menu of the changes in the source system, next to "Atualizar"
   const showMenu =
     onMenu !== null &&
@@ -1118,6 +1176,8 @@ function ContractTable({
         {title}{" "}
         {`${countOfFound(contracts.length, list.contracts.length)} ${list.contracts.length === 1 ? "contrato" : "contratos"}`}
       </h2>
+
+      {list.integration && <IntegrationFilters list={list} search={search} />}
 
       {showSignature && (
         <SignatureFilters
@@ -1223,6 +1283,7 @@ function ContractTable({
                     {showSignature && (
                       <td className={styles.signature}>
                         <SignatureCell signature={item.signature} />
+                        <IntegrationLine item={item} />
                       </td>
                     )}
                     {showActions && (
@@ -1732,6 +1793,41 @@ function SignatureCell({ signature }) {
   );
 }
 
+// Under the signature, only what is out of place: an approved contract that is not in the ERP
+function IntegrationLine({ item }) {
+  if (!integrationStatus.missing.includes(item.integration?.state)) {
+    return null;
+  }
+
+  const state = integrationStatus.find(item.integration.state);
+
+  return (
+    <span
+      className={`${styles.state} ${styles.integration}`}
+      title={[
+        item.approved_at && `Aprovado em ${formatMoment(item.approved_at)}`,
+        `Verificada em ${formatMoment(item.integration.checked_at)}`,
+      ]
+        .filter(Boolean)
+        .join(" · ")}
+    >
+      <span
+        className={styles.dot}
+        style={{ backgroundColor: state.color }}
+        aria-hidden="true"
+      />
+      {state.label}
+    </span>
+  );
+}
+
+// The integration filter chosen, for the links that keep it; null for the default one
+function integrationOf(list) {
+  return list.integration === integrationStatus.defaultFilter
+    ? null
+    : list.integration;
+}
+
 // "Posição de 15/12 às 20h19 · assinaturas de 15/12 às 20h33", the second in the statuses that have them
 function describePosition(list) {
   if (!list?.latestReading) {
@@ -1754,6 +1850,7 @@ function hrefFor({
   development = null,
   status = null,
   signature = null,
+  integration = null,
   search = null,
 }) {
   const query = new URLSearchParams(
@@ -1761,6 +1858,7 @@ function hrefFor({
       cidade: city,
       empreendimento: development,
       status,
+      integracao: integration,
       assinatura: signature,
       busca: search?.trim(),
     }).filter(([, value]) => value),

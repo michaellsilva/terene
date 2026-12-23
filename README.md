@@ -194,6 +194,8 @@ Assinatura não se desfaz, então um pedido em que o corretor e o comprador já 
 
 As consultas de assinatura ficam no mesmo perfil do sistema de origem (`signatureList` e `signatureDetail`, veja `tests/fake-source.profile.json`).
 
+A lista de pedidos de assinatura diz também se cada contrato foi integrado com o ERP, e a varredura guarda isso logo na primeira etapa, sem nenhum pedido a mais: sem integração (nunca mandado), integrado ou integração desfeita (todas as que ele teve foram excluídas ou canceladas). O "Atualizar" de uma linha faz o mesmo com aquele contrato. Em Aprovado e Aprovado com pendência, a lista ganha então o filtro "Integração" (`?integracao=missing`), que mostra os que faltam seja qual for a assinatura, e a linha de cada um diz "Sem integração" ou "Integração desfeita". Muitos contratos só são integrados depois da aprovação, então um contrato visto sem integração antes de ser aprovado conta como ainda não verificado até a próxima varredura. No perfil, isso vem de `signatureList.integrations`; sem essa seção, o filtro não aparece.
+
 ### Pendências
 
 Em Com pendência e Aprovado com pendência, a lista tem a coluna "Pendência", lida no chat de cada contrato, em linhas curtas, e a coluna "Última mensagem", com quem escreveu por último no chat e o dia. Cada solicitação de correção mostra o campo e o que o conferente pediu ("Estado civil: Anexar certidão de nascimento"); o resto vem resumido: "Corrigir: nome e CEP", "Falta: 4 itens", "Falta assinar: comprador". Com mais de três campos ou itens, a linha só conta ("11 campos de dados pessoais") e "ver itens" abre a lista inteira. Depois de cada leitura, o worker lê o histórico do chat desses contratos, um de cada vez, com a mesma consulta do painel do chat, mas sem marcar nada como lido. De cada chat fica:
@@ -212,7 +214,7 @@ A consulta fica no perfil, em `chatHistory`, com os campos da solicitação em `
 
 ## Relatórios
 
-A barra do topo tem o link dos relatórios (`/relatorios`), uma página com três abas, uma para cada relatório. As três usam a última leitura, só das cidades que a conta vê, e têm os filtros de cidade e empreendimento. Cada cidade começa no dia do seu lançamento (`SOURCE_LAUNCH_DATES`): os contratos enviados antes ficam de fora. A cidade e o empreendimento escolhidos passam de uma aba para a outra. No PDF, as abas ficam de fora e o título é o do relatório. Os endereços antigos (`/relatorio`, `/pendencias` e `/assinaturas`) levam à aba.
+A barra do topo tem o link dos relatórios (`/relatorios`), uma página com quatro abas, uma para cada relatório. Todas usam a última leitura, só das cidades que a conta vê, e têm os filtros de cidade e empreendimento. Cada cidade começa no dia do seu lançamento (`SOURCE_LAUNCH_DATES`): os contratos enviados antes ficam de fora. A cidade e o empreendimento escolhidos passam de uma aba para a outra. No PDF, as abas ficam de fora e o título é o do relatório. Os endereços antigos (`/relatorio`, `/pendencias` e `/assinaturas`) levam à aba.
 
 - **Resumo** (`/relatorios`): os contratos por status, os envios dos últimos dias, e as tabelas por atendente e por corretor, com uma coluna para cada status. O filtro "Envio" (`?envio=2026-12-01`) deixa só os contratos enviados naquele dia (dia de Brasília).
 - **Pendências por corretor** (`/relatorios/pendencias`): os contratos em Com pendência e Aprovado com pendência, divididos pelo que o chat diz que falta.
@@ -223,12 +225,15 @@ A barra do topo tem o link dos relatórios (`/relatorios`), uma página com trê
   - Os cards dizem quantos faltam: o comprador (o corretor já assinou), os dois, ou o pedido de assinatura que nem foi enviado. Ao lado, os já assinados pelos dois, que esperam só a empresa ou estão finalizados.
   - A lista mostra cada corretor, do que tem mais contratos sem assinatura para o que tem menos, com quantos aprovados ele tem. Clicar no corretor mostra os contratos dele, com o status de cada um quando algum é Aprovado com pendência.
   - Os aprovados que a verificação ainda não leu, ou cujo pedido o sistema de origem recusou, ficam contados à parte.
+- **Aprovados por dia** (`/relatorios/aprovados`): quantos contratos foram aprovados em cada dia (Aprovado e Aprovado com pendência), quantos já estão integrados com o ERP e, cidade por cidade, a lista dos que faltam, do aprovado há mais tempo para o mais novo, com a hora da aprovação e a situação da assinatura. O filtro "Aprovação" (`?dia=2026-12-01`) deixa só os aprovados naquele dia (dia de Brasília).
+  - A hora da aprovação é desde quando o contrato está no status atual, como o sistema de origem diz (`contractList.fields.statusSince` no perfil). Um contrato aprovado com pendência que depois passa a Aprovado conta no dia da segunda aprovação. Sem essa hora, ele entra no total e em nenhum dia.
+  - Os aprovados depois da última varredura ficam contados à parte, como ainda não verificados.
 
 Cada tela tem dois botões:
 
 - **Baixar PDF**: abre a impressão do navegador, já em A4 e sem os filtros e botões; é só escolher "Salvar como PDF". O PDF de pendências e o de aprovados sem assinatura trazem o resumo e, depois, os contratos de cada corretor numa folha só dele. No alto da folha vão o nome, quantos contratos, o empreendimento (quando ele tem um só) e quantos de cada tipo; a tabela começa pelas colunas da lista de contratos (Código, Identificador, Atendente) e termina nas do relatório. Dá para imprimir uma folha por corretor, e o "Baixar PDF do corretor", dentro de cada corretor, imprime só a folha dele, com o nome dele no arquivo.
 - Nos relatórios, na tela, no PDF e na imagem, os nomes de corretores e atendentes saem como "Nome Sobrenome", mesmo quando o sistema de origem os escreve em maiúsculas. O empreendimento sai como está lá.
-- **Baixar imagem**: baixa um PNG de 1080x1350, no formato dos posts que eram feitos à mão. A imagem vem de `/api/v1/report-images/summary`, `/api/v1/report-images/pendencies` e `/api/v1/report-images/signatures` (`city`, `development` e, no resumo, `day`). Ela é desenhada no servidor com o `next/og` e a fonte Inter (`@fontsource/inter`), que o `next.config.js` leva junto para a função na Vercel.
+- **Baixar imagem** (menos em Aprovados por dia): baixa um PNG de 1080x1350, no formato dos posts que eram feitos à mão. A imagem vem de `/api/v1/report-images/summary`, `/api/v1/report-images/pendencies` e `/api/v1/report-images/signatures` (`city`, `development` e, no resumo, `day`). Ela é desenhada no servidor com o `next/og` e a fonte Inter (`@fontsource/inter`), que o `next.config.js` leva junto para a função na Vercel.
 
 ## Auditoria dos cadastros
 

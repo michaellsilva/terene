@@ -23,7 +23,10 @@ const OTHER_BROKER = { name: "Corretora Exemplo" };
 // their chat, one in review and one of another development waiting for the review
 const CONTRACTS = [
   sourceContract(1),
-  sourceContract(2, { broker: OTHER_BROKER }),
+  sourceContract(2, {
+    broker: OTHER_BROKER,
+    review: { status: STATUS.approved, since: "2026-12-05T11:25:34" },
+  }),
   sourceContract(3),
   sourceContract(4, {
     broker: OTHER_BROKER,
@@ -73,6 +76,8 @@ test.beforeAll(async () => {
     sourceProposal(2, [[102, REQUEST.open]]),
     sourceProposal(3, [[103, REQUEST.open]]),
   ]);
+  // Approved and never sent to the ERP; the others are there
+  source.setIntegrations(2, []);
   source.setSignatures(
     101,
     signersOf({ broker: SIGNATURE.signed, buyer: SIGNATURE.signed }),
@@ -456,6 +461,45 @@ test.describe("An operator who may search", () => {
         new RegExp(`^Aprovados sem assinatura · ${OTHER_BROKER.name} · `),
       );
       expect(await sheetsOf(page)).toBe(1);
+    });
+
+    await test.step("Opens the approved day by day and the contract that is not in the ERP", async () => {
+      await page
+        .getByRole("navigation", { name: "Relatórios" })
+        .getByRole("link", { name: "Aprovados por dia" })
+        .click();
+
+      await expect(page).toHaveURL(
+        /\/relatorios\/aprovados\?cidade=Cidade\+Alfa$/,
+      );
+      await expect(
+        page.getByRole("link", { name: "Aprovados por dia" }),
+      ).toHaveAttribute("aria-current", "page");
+
+      const missing = page
+        .getByRole("region", { name: "Aprovados sem integração" })
+        .locator("tbody")
+        .getByRole("row");
+      await expect(missing).toHaveCount(1);
+      await expect(missing).toContainText("QD 01 LT 02");
+      await expect(missing).toContainText("05/12 às 11h25");
+      await person.expectToFitPhone(page);
+    });
+
+    await test.step("Finds the same contract in the list, by the filter of the integration", async () => {
+      await page
+        .getByRole("navigation", { name: "Principal" })
+        .getByRole("link", { name: "Contratos" })
+        .click();
+      await page
+        .getByRole("navigation", { name: "Integração" })
+        .getByRole("link", { name: /^Sem integração/ })
+        .click();
+
+      await expect(page).toHaveURL(/integracao=missing/);
+      await expect(contractsOf(page)).toHaveCount(1);
+      await expect(contractsOf(page)).toContainText("Sem integração");
+      await person.expectToFitPhone(page);
     });
 
     await test.step("Sees on the status page that the worker is up, and the latest runs", async () => {

@@ -35,6 +35,7 @@
       "reviewer": "reviewer.name",
       "sentAt": "sentAt",
       "status": "review.status",
+      "statusSince": "review.since",
       "cityName": "city.name",
       "developmentCode": "development.id"
     },

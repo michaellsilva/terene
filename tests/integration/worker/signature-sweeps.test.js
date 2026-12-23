@@ -7,6 +7,7 @@ const {
   STATUS,
   REQUEST,
   SIGNATURE,
+  INTEGRATION,
   sourceContract,
   sourceProposal,
   signers,
@@ -35,7 +36,7 @@ afterAll(async () => {
 beforeEach(async () => {
   source.reset();
   await database.query(
-    "TRUNCATE readings, contracts, contract_status_changes, sheet_syncs, signature_sweeps, contract_signatures, contract_pendencies, contract_refreshes, contract_actions, audit_runs, contract_audits, contract_reviews, bot_reviews, review_feedback, bot_attendances, bot_attendance_steps;",
+    "TRUNCATE readings, contracts, contract_integrations, contract_status_changes, sheet_syncs, signature_sweeps, contract_signatures, contract_pendencies, contract_refreshes, contract_actions, audit_runs, contract_audits, contract_reviews, bot_reviews, review_feedback, bot_attendances, bot_attendance_steps;",
   );
 });
 
@@ -259,6 +260,11 @@ describe("Worker process", () => {
           error: null,
           checked_at: expect.stringMatching(ISO),
         },
+        approved_at: null,
+        integration: {
+          state: "integrated",
+          checked_at: expect.stringMatching(ISO),
+        },
         pendency: null,
       });
       expect(contracts[10].signature).toEqual({
@@ -278,6 +284,87 @@ describe("Worker process", () => {
       expect(statesOf(await list({ status: "pending" }))).toEqual({
         9: "missing_buyer",
       });
+    });
+
+    test("Saves, from the same list of requests, whether each contract is in the ERP", async () => {
+      await read([
+        sourceContract(1),
+        sourceContract(2),
+        sourceContract(3),
+        sourceContract(4, { review: { status: STATUS.approvedWithPending } }),
+        // Out of the list of requests
+        sourceContract(5),
+        sourceContract(6),
+        // Not approved: nothing to say of it yet
+        sourceContract(7, { review: { status: STATUS.pending } }),
+      ]);
+      source.setProposals([1, 2, 3, 4, 6, 7].map((id) => sourceProposal(id)));
+      source.setIntegrations(1, []);
+      source.setIntegrations(2, [
+        { number: 9002, state: INTEGRATION.confirmed },
+      ]);
+      source.setIntegrations(3, [
+        { number: 9003, state: INTEGRATION.deleted },
+        { number: 9013, state: INTEGRATION.cancelled },
+      ]);
+      // Sent again after the first one was deleted
+      source.setIntegrations(4, [
+        { number: 9004, state: INTEGRATION.deleted },
+        { number: 9014, state: INTEGRATION.active },
+      ]);
+      // Without the status the profile reads: not known, and the sweep goes on
+      source.setIntegrations(6, [{ number: 9006 }]);
+      source.state.requests.length = 0;
+
+      expect((await sweep()).status).toBe("done");
+
+      const approved = bySourceCode(await list());
+      const states = Object.fromEntries(
+        Object.entries(approved).map(([code, contract]) => [
+          code,
+          contract.integration.state,
+        ]),
+      );
+      expect(states).toEqual({
+        1: "none",
+        2: "integrated",
+        3: "undone",
+        5: "unchecked",
+        6: "unchecked",
+      });
+      expect(approved[1].integration.checked_at).toMatch(ISO);
+      expect(approved[5].integration.checked_at).toBeNull();
+
+      const withPending = bySourceCode(
+        await list({ status: "approved_with_pending" }),
+      );
+      expect(withPending[4].integration.state).toBe("integrated");
+      const pending = bySourceCode(await list({ status: "pending" }));
+      expect(pending[7].integration).toBeNull();
+
+      // Six contracts in pages of two, and nothing else asked for
+      expect(
+        source.state.requests.filter((asked) => asked === "POST /proposals"),
+      ).toHaveLength(3);
+      expect(source.state.detailRequests).toEqual([]);
+    });
+
+    test("Sees the contract that went to the ERP since the last sweep, and the one that left it", async () => {
+      await read([sourceContract(1), sourceContract(2)]);
+      source.setProposals([sourceProposal(1), sourceProposal(2)]);
+      source.setIntegrations(1, []);
+      source.setIntegrations(2, [
+        { number: 9002, state: INTEGRATION.confirmed },
+      ]);
+      await sweep();
+
+      source.setIntegrations(1, [{ number: 9001, state: INTEGRATION.active }]);
+      source.setIntegrations(2, [{ number: 9002, state: INTEGRATION.deleted }]);
+      await sweep();
+
+      const approved = bySourceCode(await list());
+      expect(approved[1].integration.state).toBe("integrated");
+      expect(approved[2].integration.state).toBe("undone");
     });
 
     test("Keeps none of the personal data that comes with the requests", async () => {

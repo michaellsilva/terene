@@ -170,6 +170,9 @@ const profileSchema = z.object({
       reviewer: fieldPath,
       sentAt: fieldPath,
       status: fieldPath,
+      // Since when the contract is in its status, when the list says it: the time of the approval of an
+      // approved one
+      statusSince: fieldPath.optional(),
       // The city's name and the development's code, to keep only the developments of SOURCE_CITIES
       cityName: fieldPath,
       developmentCode: fieldPath,
@@ -673,6 +676,13 @@ const contractSchema = z.object({
   reviewer: optionalName,
   sentAt: z.iso.datetime({ local: true }),
   sourceStatus: z.number().int().nullable(),
+  // Only the reports of the approved read it, so a date that does not read (an empty one of the source
+  // system is year 1) is a contract without it, and never stops a reading
+  statusSince: z.iso
+    .datetime({ local: true })
+    .refine((value) => value >= "2000")
+    .nullable()
+    .catch(null),
 });
 
 async function loadConfiguration() {
@@ -1044,6 +1054,9 @@ async function connect({ registrationKind = "registration" } = {}) {
       reviewer: get(item, fields.reviewer) ?? null,
       sentAt: get(item, fields.sentAt),
       sourceStatus: get(item, fields.status) ?? null,
+      statusSince: fields.statusSince
+        ? (get(item, fields.statusSince) ?? null)
+        : null,
     });
 
     if (!parsed.success) {
@@ -1230,17 +1243,45 @@ async function connect({ registrationKind = "registration" } = {}) {
         code: request.code,
         status: statuses.get(labelKey(request.status)) ?? "unknown",
       })),
+      integration: integrationOf(item),
     };
   }
 
-  // The signature requests of one contract, searched by its code in the list of its city: null when the
-  // list does not have it
+  // Where a contract stands with the ERP, from its row in the list of signature requests: "none" (never
+  // sent), "integrated" or "undone" (every integration it had was deleted or cancelled). Null when the
+  // profile does not say where to read it, or the row does not have it as the profile says.
+  function integrationOf(row) {
+    const { integrations } = signatureSettings("signatureList");
+    const listed = integrations ? (get(row, integrations.items) ?? []) : null;
+
+    if (!Array.isArray(listed)) {
+      return null;
+    }
+
+    const statuses = listed.map((item) => get(item, integrations.status));
+
+    if (statuses.some((status) => status === undefined || status === null)) {
+      return null;
+    }
+
+    if (statuses.length === 0) {
+      return "none";
+    }
+
+    const voided = new Set(integrations.void.map(String));
+
+    return statuses.every((status) => voided.has(String(status)))
+      ? "undone"
+      : "integrated";
+  }
+
+  // One contract searched by its code in the list of signature requests of its city: { requests,
+  // integration }, or null when the list does not have it
   async function findSignatureRequests(code, cityCode) {
     return (
       (await searchSignatureList(code, cityCode))
         .map(toSignatureRequests)
-        .find((contract) => Number(contract.code) === Number(code))?.requests ??
-      null
+        .find((contract) => Number(contract.code) === Number(code)) ?? null
     );
   }
 
@@ -1288,24 +1329,15 @@ async function connect({ registrationKind = "registration" } = {}) {
       return null;
     }
 
-    const listed = get(row, items) ?? [];
+    const integration = integrationOf(row);
 
-    if (!Array.isArray(listed)) {
-      throw unexpectedFields([items]);
+    // The bot decides whether to send the contract by this, so it never guesses
+    if (integration === null) {
+      throw unexpectedFields([`${items}.${status}`]);
     }
 
-    const voided = new Set(settings.integrations.void.map(String));
-
     return {
-      integrated: listed.some((item) => {
-        const value = get(item, status);
-
-        if (value === undefined || value === null) {
-          throw unexpectedFields([`${items}.${status}`]);
-        }
-
-        return !voided.has(String(value));
-      }),
+      integrated: integration === "integrated",
       beforeReview: beforeReview ? get(row, beforeReview) !== false : true,
     };
   }
@@ -1406,6 +1438,7 @@ async function connect({ registrationKind = "registration" } = {}) {
   // The requests of every city of SOURCE_CITIES, or of the cities in cityCodes only
   async function readSignatureRequests({ cityCodes = null } = {}) {
     const contracts = new Map();
+    const integrations = new Map();
     let complete = true;
 
     for (const city of cities) {
@@ -1415,14 +1448,18 @@ async function connect({ registrationKind = "registration" } = {}) {
 
       const read = await readSignatureRequestsOf(city.code);
 
-      for (const [code, requests] of read.contracts) {
+      for (const [code, { requests, integration }] of read.contracts) {
         contracts.set(code, requests);
+
+        if (integration !== null) {
+          integrations.set(code, integration);
+        }
       }
 
       complete &&= read.complete;
     }
 
-    return { contracts, complete };
+    return { contracts, integrations, complete };
   }
 
   async function readSignatureRequestsOf(cityCode) {
@@ -1454,7 +1491,7 @@ async function connect({ registrationKind = "registration" } = {}) {
           repeated++;
         }
 
-        contracts.set(contract.code, contract.requests);
+        contracts.set(contract.code, contract);
       }
 
       start += result.items.length;

@@ -75,6 +75,7 @@ describe("GET /api/v1/contracts", () => {
         development: null,
         status: "approved",
         signature: "pending",
+        integration: "all",
         status_counts: {},
         signature_counts: {
           pending: 0,
@@ -84,6 +85,12 @@ describe("GET /api/v1/contracts", () => {
           signed: 0,
           unchecked: 0,
           all: 0,
+        },
+        integration_counts: {
+          all: 0,
+          missing: 0,
+          integrated: 0,
+          unchecked: 0,
         },
         contracts: [],
       });
@@ -224,6 +231,8 @@ describe("GET /api/v1/contracts", () => {
             error: null,
             checked_at: "2026-12-01T15:30:00.000Z",
           },
+          approved_at: null,
+          integration: { state: "unchecked", checked_at: null },
           pendency: null,
         });
         expect(body.contracts[3]).toMatchObject({
@@ -322,6 +331,157 @@ describe("GET /api/v1/contracts", () => {
           name: "ValidationError",
           message:
             'Filtro de assinatura desconhecido: use "pending", "broker", "buyer", "company", "signed", "unchecked", "all".',
+          action: "Confira os dados enviados e tente de novo.",
+          status_code: 400,
+        });
+      });
+    });
+
+    describe("With approved contracts seen in and out of the ERP", () => {
+      beforeAll(async () => {
+        const readingId = await seed.insertDoneReading({
+          at: "2026-12-01T20:00:00Z",
+        });
+        const approved = (code, signature, approval, status = "approved") => [
+          code,
+          "Residencial Alfa",
+          `QD 1 LT ${code}`,
+          "Ana Corretora",
+          "Bia Atendente",
+          status,
+          signature,
+          null,
+          null,
+          approval,
+        ];
+        await seed.insertContracts(readingId, [
+          approved(31, "signed", {
+            since: "2026-12-01T14:00:00Z",
+            integration: "none",
+          }),
+          approved(32, "missing_buyer", {
+            since: "2026-12-01T14:10:00Z",
+            integration: "undone",
+          }),
+          approved(33, "signed", {
+            since: "2026-12-01T14:20:00Z",
+            integration: "integrated",
+          }),
+          // Approved after it was seen without integration: it may be there by now
+          approved(34, "signed", {
+            since: "2026-12-01T18:00:00Z",
+            integration: "none",
+          }),
+          // Sent before the approval, as some contracts are
+          approved(35, "missing_both", {
+            since: "2026-12-01T18:10:00Z",
+            integration: "integrated",
+          }),
+          // The source does not say when it was approved
+          approved(36, "not_sent", { integration: "none" }),
+          approved(37, "signed", null),
+          approved(
+            38,
+            "signed",
+            { since: "2026-12-01T14:30:00Z", integration: "none" },
+            "approved_with_pending",
+          ),
+          approved(39, "signed", { integration: "none" }, "pending"),
+        ]);
+      });
+
+      test("Says where each one stands and when it was approved", async () => {
+        const body = await getList({ signature: "all" });
+
+        expect(body.integration).toBe("all");
+        expect(body.integration_counts).toEqual({
+          all: 7,
+          missing: 3,
+          integrated: 2,
+          unchecked: 2,
+        });
+        expect(
+          body.contracts.map(({ source_code, integration }) => [
+            source_code,
+            integration.state,
+          ]),
+        ).toEqual([
+          [31, "none"],
+          [32, "undone"],
+          [33, "integrated"],
+          [34, "unchecked"],
+          [35, "integrated"],
+          [36, "none"],
+          [37, "unchecked"],
+        ]);
+        expect(body.contracts[0]).toMatchObject({
+          approved_at: "2026-12-01T14:00:00.000Z",
+          integration: {
+            state: "none",
+            checked_at: "2026-12-01T15:30:00.000Z",
+          },
+        });
+      });
+
+      test("Lists the ones out of the ERP whatever their signatures, unless one is chosen", async () => {
+        const missing = await getList({ integration: "missing" });
+
+        expect(missing).toMatchObject({
+          integration: "missing",
+          signature: "all",
+          // Of every approved contract
+          integration_counts: { all: 7, missing: 3 },
+          // Of the ones out of the ERP
+          signature_counts: { all: 3, signed: 1, pending: 2 },
+        });
+        expect(codes(missing)).toEqual([31, 32, 36]);
+
+        expect(
+          codes(await getList({ integration: "missing", signature: "signed" })),
+        ).toEqual([31]);
+        expect(codes(await getList({ integration: "integrated" }))).toEqual([
+          33, 35,
+        ]);
+        expect(codes(await getList({ integration: "unchecked" }))).toEqual([
+          34, 37,
+        ]);
+      });
+
+      test("Has the filter in Aprovado com pendência too, and in no other status", async () => {
+        expect(
+          codes(
+            await getList({
+              status: "approved_with_pending",
+              integration: "missing",
+            }),
+          ),
+        ).toEqual([38]);
+
+        const pending = await getList({
+          status: "pending",
+          integration: "missing",
+        });
+        expect(pending).toMatchObject({
+          integration: null,
+          integration_counts: null,
+        });
+        expect(pending.contracts).toEqual([
+          expect.objectContaining({
+            source_code: 39,
+            approved_at: null,
+            integration: null,
+          }),
+        ]);
+      });
+
+      test("With an unknown integration filter", async () => {
+        const response = await get({ integration: "maybe" });
+        expect(response.status).toBe(400);
+
+        expect(await response.json()).toEqual({
+          name: "ValidationError",
+          message:
+            'Filtro de integração desconhecido: use "all", "missing", "integrated", "unchecked".',
           action: "Confira os dados enviados e tente de novo.",
           status_code: 400,
         });

@@ -85,6 +85,11 @@
   padding: 12px 20px;
 }
 
+/* The filters of the integration, and the ones of the signature below them */
+.signatures + .signatures {
+  padding-top: 0;
+}
+
 /* The row of chips of the other pages, with its label as wide as the word */
 .signatureChips nav {
   align-items: center;
@@ -244,6 +249,12 @@
   gap: 7px;
   vertical-align: top;
   white-space: nowrap;
+}
+
+/* Under the signature: an approved contract that is not in the ERP */
+.integration {
+  display: flex;
+  margin-top: 4px;
 }
 
 .checked {
@@ -603,6 +614,10 @@
 
   .signatures {
     padding: 0;
+  }
+
+  .signatures + .signatures {
+    margin-top: 8px;
   }
 
   .listEmpty,

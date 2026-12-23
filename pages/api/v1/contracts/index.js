@@ -16,6 +16,7 @@ async function getHandler(request, response) {
     development: single(request.query.development),
     status: single(request.query.status),
     signature: single(request.query.signature),
+    integration: single(request.query.integration),
   });
   response.setHeader("Cache-Control", "no-store");
   return response.status(200).json(list);

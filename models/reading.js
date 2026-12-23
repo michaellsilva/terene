@@ -42,7 +42,8 @@ const SAVE_CONTRACTS = `
       reviewer text,
       sent_at timestamp,
       status text,
-      source_status integer
+      source_status integer,
+      status_since timestamp
     )
   ),
   previous AS (
@@ -53,11 +54,12 @@ const SAVE_CONTRACTS = `
   saved AS (
     INSERT INTO contracts (
       source_code, city_code, city_name, development, identifier, client_name, seller, broker,
-      reviewer, sent_at, status, source_status, last_seen_at, last_reading_id
+      reviewer, sent_at, status, source_status, status_since, last_seen_at, last_reading_id
     )
     SELECT
       source_code, city_code, city_name, development, identifier, client_name, seller, broker,
-      reviewer, sent_at AT TIME ZONE $3::text, status, source_status, now(), $2::uuid
+      reviewer, sent_at AT TIME ZONE $3::text, status, source_status,
+      status_since AT TIME ZONE $3::text, now(), $2::uuid
     FROM incoming
     ON CONFLICT (source_code) DO UPDATE SET
       city_code = EXCLUDED.city_code,
@@ -71,6 +73,7 @@ const SAVE_CONTRACTS = `
       sent_at = EXCLUDED.sent_at,
       status = EXCLUDED.status,
       source_status = EXCLUDED.source_status,
+      status_since = EXCLUDED.status_since,
       last_seen_at = EXCLUDED.last_seen_at,
       last_reading_id = EXCLUDED.last_reading_id
     RETURNING id, source_code, status
@@ -454,6 +457,7 @@ async function save(
     sent_at: contract.sentAt,
     status: contract.status,
     source_status: contract.sourceStatus,
+    status_since: contract.statusSince,
   }));
 
   const client = await database.getNewClient();

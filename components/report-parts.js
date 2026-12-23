@@ -15,9 +15,9 @@ const INK = "#191919";
 // What the report pages share: the tabs, the cards, the stacked bars and the buttons that export the page
 // as a PDF or an image.
 
-// The reports in three tabs, each its own address (pages/relatorios/): the summary, the pendências per
-// broker and the approved contracts still lacking the broker's or the buyer's signature. On paper the
-// title is the report's own, as each PDF always had.
+// The reports in tabs, each its own address (pages/relatorios/): the summary, the pendências per
+// broker, the approved contracts still lacking the broker's or the buyer's signature and the approved
+// day by day, with the ones that are not in the ERP. On paper the title is the report's own, as each PDF always had.
 const REPORT_TABS = [
   {
     id: "summary",
@@ -36,6 +36,12 @@ const REPORT_TABS = [
     label: "Aprovados sem assinatura",
     path: "/relatorios/assinaturas",
     printTitle: "Aprovados sem assinatura",
+  },
+  {
+    id: "approvals",
+    label: "Aprovados por dia",
+    path: "/relatorios/aprovados",
+    printTitle: "Aprovados por dia",
   },
 ];
 
@@ -87,8 +93,8 @@ export function imageHrefFor(report, filters) {
 }
 
 // "Baixar PDF" opens the browser's print dialog, where the page comes out as an A4 PDF; "Baixar imagem"
-// downloads the 1080x1350 image of the same report
-export function ExportButtons({ imageHref }) {
+// downloads the 1080x1350 image of the same report, when it has one
+export function ExportButtons({ imageHref = null }) {
   return (
     <div className={`${styles.exports} ${styles.noPrint}`}>
       <button
@@ -98,9 +104,11 @@ export function ExportButtons({ imageHref }) {
       >
         Baixar PDF
       </button>
-      <a className={layout.secondaryButton} href={imageHref} download>
-        Baixar imagem
-      </a>
+      {imageHref && (
+        <a className={layout.secondaryButton} href={imageHref} download>
+          Baixar imagem
+        </a>
+      )}
     </div>
   );
 }

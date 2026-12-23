@@ -297,6 +297,13 @@ describe("GET /contratos", () => {
         expect(html).toContain('aria-label="Atualizar QD 1 LT 1"');
       });
 
+      test("Shows no filter of the integration while it was never seen", async () => {
+        const text = textOf(await getPage("/contratos"));
+
+        expect(text).not.toContain("Integração");
+        expect(text).not.toContain("Sem integração");
+      });
+
       test("Shows only the signature filters that have contracts, and all of them first", async () => {
         const html = await getPage(
           "/contratos?empreendimento=Residencial+Alfa&assinatura=all",
@@ -368,6 +375,78 @@ describe("GET /contratos", () => {
         expect(response.headers.get("location")).toBe(
           "/contratos?empreendimento=Jardim+Beta",
         );
+      });
+    });
+
+    describe("With approved contracts seen in and out of the ERP", () => {
+      beforeAll(async () => {
+        const readingId = await seed.insertDoneReading({
+          at: "2026-12-01T16:30:00Z",
+        });
+        const approved = (code, signature, approval) => [
+          code,
+          "Residencial Alfa",
+          `QD 8 LT ${code}`,
+          "Ana Corretora",
+          "Bia Atendente",
+          "approved",
+          signature,
+          null,
+          null,
+          approval,
+        ];
+        await seed.insertContracts(readingId, [
+          approved(201, "signed", {
+            since: "2026-12-01T14:00:00Z",
+            integration: "none",
+          }),
+          approved(202, "missing_buyer", {
+            since: "2026-12-01T14:00:00Z",
+            integration: "undone",
+          }),
+          approved(203, "missing_buyer", {
+            since: "2026-12-01T14:00:00Z",
+            integration: "integrated",
+          }),
+        ]);
+      });
+
+      test("Offers the ones out of the ERP, whatever their signatures", async () => {
+        const html = await getPage("/contratos");
+        const text = textOf(html);
+
+        expect(text).toContain("Integração Todos 3 Sem integração 2 ");
+        expect(html).toContain(
+          'href="/contratos?status=approved&amp;integracao=missing"',
+        );
+        // The list opens on the missing signatures, as it always did
+        expect(rowsOf(html)).toContain("QD 8 LT 203");
+        expect(rowsOf(html)).not.toContain("QD 8 LT 201");
+      });
+
+      test("Lists them, saying the ones that were sent and undone", async () => {
+        const html = await getPage("/contratos?integracao=missing");
+        const rows = rowsOf(html);
+
+        expect(rows).toMatch(/QD 8 LT 201 .* Assinado Sem integração/);
+        expect(rows).toMatch(
+          /QD 8 LT 202 .* Falta o comprador Integração desfeita/,
+        );
+        expect(rows).not.toContain("QD 8 LT 203");
+        // The signature filters stay inside the choice
+        expect(html).toContain(
+          'href="/contratos?status=approved&amp;integracao=missing&amp;assinatura=signed"',
+        );
+      });
+
+      test("Goes back to the default list when the filter in the address is unknown", async () => {
+        const response = await fetch(
+          `${orchestrator.origin}/contratos?integracao=maybe`,
+          { redirect: "manual", ...(await orchestrator.asOperator()) },
+        );
+
+        expect(response.status).toBe(307);
+        expect(response.headers.get("location")).toBe("/contratos");
       });
     });
 

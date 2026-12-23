@@ -37,7 +37,7 @@ afterAll(async () => {
 beforeEach(async () => {
   source.reset();
   await database.query(
-    "TRUNCATE readings, contracts, contract_status_changes, sheet_syncs, signature_sweeps, contract_signatures, contract_pendencies, contract_refreshes, contract_actions, audit_runs, contract_audits, contract_reviews, bot_reviews, review_feedback, bot_attendances, bot_attendance_steps;",
+    "TRUNCATE readings, contracts, contract_integrations, contract_status_changes, sheet_syncs, signature_sweeps, contract_signatures, contract_pendencies, contract_refreshes, contract_actions, audit_runs, contract_audits, contract_reviews, bot_reviews, review_feedback, bot_attendances, bot_attendance_steps;",
   );
 });
 
@@ -222,6 +222,35 @@ describe("Worker process", () => {
           status: "pending",
         },
       ]);
+    });
+
+    test("Sees when the contract was approved and whether it is in the ERP, with the same two searches", async () => {
+      await read([sourceContract(1), sourceContract(2)]);
+      source.setContracts([
+        sourceContract(1, {
+          review: { status: STATUS.approved, since: "2026-12-02T08:15:00" },
+        }),
+        sourceContract(2),
+      ]);
+      source.setProposals([sourceProposal(1), sourceProposal(2)]);
+      source.setIntegrations(1, []);
+      forgetRequests();
+
+      expect((await refresh(1)).status).toBe("done");
+
+      expect(source.state.searches.toSorted()).toEqual(["1", "1"]);
+      const contracts = await listed("approved");
+      expect(contracts[1]).toMatchObject({
+        approved_at: "2026-12-02T11:15:00.000Z",
+        integration: {
+          state: "none",
+          checked_at: expect.stringMatching(ISO),
+        },
+      });
+      expect(contracts[2]).toMatchObject({
+        approved_at: null,
+        integration: { state: "unchecked", checked_at: null },
+      });
     });
 
     test("Fails when the contract no longer shows up in the list, changing nothing", async () => {

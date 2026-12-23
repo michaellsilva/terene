@@ -29,7 +29,7 @@ afterAll(async () => {
 beforeEach(async () => {
   source.reset();
   await database.query(
-    "TRUNCATE readings, contracts, contract_status_changes, signature_sweeps, contract_signatures, contract_pendencies, contract_refreshes, worker_pauses CASCADE;",
+    "TRUNCATE readings, contracts, contract_integrations, contract_status_changes, signature_sweeps, contract_signatures, contract_pendencies, contract_refreshes, worker_pauses CASCADE;",
   );
 });
 
