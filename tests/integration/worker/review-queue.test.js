@@ -469,10 +469,31 @@ describe("Worker process", () => {
       expect(source.state.searches).toEqual([]);
     });
 
+    test.each([
+      "2027-01-01",
+      // Good Friday, two days before an Easter in March and one in April
+      "2027-03-26",
+      "2028-04-14",
+      "2027-04-21",
+      "2027-05-01",
+      "2027-09-07",
+      "2027-10-12",
+      "2027-11-02",
+      "2027-11-15",
+      "2027-11-20",
+      "2026-12-25",
+    ])("Is skipped on a national holiday (%s)", async (day) => {
+      await read([awaiting(1)]);
+
+      await round("review queue round skipped: it is a national holiday", day);
+
+      expect(source.state.searches).toEqual([]);
+    });
+
     // Sends the round's job and gives what the worker says of it, after what it had said before
-    async function round(expected) {
+    async function round(expected, day) {
       const before = worker.readOutput().length;
-      await orchestrator.sendQueueRoundJob();
+      await orchestrator.sendQueueRoundJob(day);
 
       return retry(() => {
         const said = worker.readOutput().slice(before).match(expected);

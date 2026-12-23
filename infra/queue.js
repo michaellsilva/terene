@@ -98,9 +98,9 @@ async function scheduleLaunchRound(boss) {
 }
 
 // The queue round (models/review-queue.js), in Brasília's time: once an hour in business hours, from 8:15
-// to 18:15, a quarter past so it does not start together with a launch round. REVIEW_QUEUE_CRON changes
-// the times, and an empty value turns it off.
-const DEFAULT_REVIEW_QUEUE_CRON = "15 8-18 * * *";
+// to 18:15, Monday to Friday, a quarter past so it does not start together with a launch round. The round
+// itself skips the holidays. REVIEW_QUEUE_CRON changes the times, and an empty value turns it off.
+const DEFAULT_REVIEW_QUEUE_CRON = "15 8-18 * * 1-5";
 
 async function scheduleReviewQueueRound(boss) {
   const cron = (

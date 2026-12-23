@@ -233,6 +233,7 @@ console.log(
 
 // During business hours: the contracts awaiting review and in review of every city, read again
 const QUEUE_ROUND_SKIPPED = {
+  holiday: "it is a national holiday",
   busy: "a reading or a refresh is on its way",
   no_reading: "nothing was read yet",
   no_search: "the profile has no contractList.statusSearch",
@@ -241,14 +242,14 @@ const QUEUE_ROUND_SKIPPED = {
 await boss.work(
   queue.names.reviewQueueRound,
   { pollingIntervalSeconds },
-  async () => {
+  async ([job]) => {
     if (paused) {
       console.log("[worker] review queue round skipped: the worker is stopped");
       return;
     }
 
     try {
-      const { refresh, skipped } = await reviewQueue.startRound();
+      const { refresh, skipped } = await reviewQueue.startRound(job.data?.day);
 
       console.log(
         refresh

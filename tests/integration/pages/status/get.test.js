@@ -125,8 +125,12 @@ describe("GET /status", () => {
 
       test.each([
         [
-          "15 8-18 * * *",
-          "A cada hora das 8h15 às 18h15 · horário de Brasília",
+          "15 8-18 * * 1-5",
+          "A cada hora das 8h15 às 18h15, em dias úteis · horário de Brasília",
+        ],
+        [
+          "0 7-19 * * *",
+          "A cada hora das 7h00 às 19h00, todos os dias, menos feriados · horário de Brasília",
         ],
         ["0 9,14 * * 1-5", "Agendada 0 9,14 * * 1-5 · horário de Brasília"],
       ])("Says when the review queue is read (%s)", async (cron, expected) => {

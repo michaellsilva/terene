@@ -546,9 +546,10 @@ async function sendLaunchRoundJob() {
   await queue.send(queue.names.launchRound, null);
 }
 
-// The job pg-boss sends at each time of the queue round (REVIEW_QUEUE_CRON is empty in the tests)
-async function sendQueueRoundJob() {
-  await queue.send(queue.names.reviewQueueRound, null);
+// The job pg-boss sends at each time of the queue round (REVIEW_QUEUE_CRON is empty in the tests), as if
+// on that day: a business day, so the tests pass on a holiday too
+async function sendQueueRoundJob(day = "2026-12-22") {
+  await queue.send(queue.names.reviewQueueRound, { day });
 }
 
 // The job pg-boss sends at each time of the daytime audit, which is off without DAYTIME_AUDIT_CRON

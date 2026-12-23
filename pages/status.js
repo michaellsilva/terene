@@ -415,7 +415,7 @@ function LaunchRoundCard({ launchRound }) {
   );
 }
 
-// "A cada hora, das 8h15 às 18h15" for the usual schedule; any other one as written
+// "A cada hora, das 8h15 às 18h15, em dias úteis" for the usual schedule; any other one as written
 function QueueRoundCard({ queueRound }) {
   if (!queueRound) {
     return <Card label="Fila de conferência" value="Desligada" />;
@@ -427,7 +427,7 @@ function QueueRoundCard({ queueRound }) {
       : queueRound.time_zone;
   const hourly = queueRound.cron
     .trim()
-    .match(/^(\d{1,2}) (\d{1,2})-(\d{1,2}) \* \* \*$/);
+    .match(/^(\d{1,2}) (\d{1,2})-(\d{1,2}) \* \* (\*|1-5)$/);
 
   if (!hourly) {
     return (
@@ -439,14 +439,17 @@ function QueueRoundCard({ queueRound }) {
     );
   }
 
-  const [, minute, first, last] = hourly;
+  const [, minute, first, last, weekdays] = hourly;
   const at = (hour) => `${Number(hour)}h${minute.padStart(2, "0")}`;
+  // The round skips the national holidays whatever the schedule
+  const days =
+    weekdays === "1-5" ? "em dias úteis" : "todos os dias, menos feriados";
 
   return (
     <Card
       label="Fila de conferência"
       value="A cada hora"
-      note={`das ${at(first)} às ${at(last)} · ${zone}`}
+      note={`das ${at(first)} às ${at(last)}, ${days} · ${zone}`}
     />
   );
 }

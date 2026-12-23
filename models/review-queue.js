@@ -9,6 +9,7 @@ import {
 import queue from "#infra/queue.js";
 import source from "#infra/source.js";
 import authorization from "#models/authorization.js";
+import calendar from "#models/calendar.js";
 import contractRows from "#models/contract-rows.js";
 import contractStatus from "#models/contract-status.js";
 
@@ -74,9 +75,14 @@ async function request(input, user) {
 
 // Asked for by the worker at each time of the queue round (REVIEW_QUEUE_CRON, in infra/queue.js): the
 // queue of every city of SOURCE_CITIES, the ones the Terene follows. It does not pile up: with a whole
-// reading or another refresh on its way, or with nothing read yet, this time is skipped, and so it is
-// while the profile does not say how to search the contracts of a status.
-async function startRound() {
+// reading or another refresh on its way, or with nothing read yet, this time is skipped, and so it is on
+// a national holiday and while the profile does not say how to search the contracts of a status. day: the
+// day of the round, today unless the job says another.
+async function startRound(day = calendar.dayOf(new Date())) {
+  if (calendar.holidayOf(day) !== null) {
+    return { skipped: "holiday" };
+  }
+
   if (!(await source.searchesStatuses(QUEUE_STATUSES))) {
     return { skipped: "no_search" };
   }
