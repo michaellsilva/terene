@@ -59,6 +59,21 @@ function pollingSeconds() {
     : DEFAULT_POLLING_SECONDS;
 }
 
+// How long the worker's queue waits for the answer of a query: 30 seconds, or QUEUE_QUERY_TIMEOUT_SECONDS.
+// After it the query fails and its connection is closed, for another one to open. When the machine's
+// network changes (a VPN that reconnects), the connections open before it are never answered again nor
+// closed: without this limit they take the whole pool, and the worker looks at no queue until the system
+// gives them up, some 15 minutes later.
+const DEFAULT_QUERY_TIMEOUT_SECONDS = 30;
+
+function queryTimeoutSeconds() {
+  const value = Number(process.env.QUEUE_QUERY_TIMEOUT_SECONDS);
+
+  return Number.isFinite(value) && value > 0
+    ? value
+    : DEFAULT_QUERY_TIMEOUT_SECONDS;
+}
+
 // The nightly reading, in Brasília's time. NIGHTLY_REFRESH_CRON changes the time, and an empty value
 // turns it off; during the day the readings are asked for on the screen.
 const NIGHTLY_TIME_ZONE = "America/Sao_Paulo";
@@ -212,6 +227,7 @@ const queue = {
   },
   createQueues,
   pollingSeconds,
+  queryTimeoutSeconds,
   scheduleNightly,
   scheduleLaunchRound,
   scheduleReviewQueueRound,

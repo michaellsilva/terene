@@ -20,7 +20,11 @@ import sourceLimit from "#models/source-limit.js";
 import workerPause from "#models/worker-pause.js";
 
 // The worker's queue lives for hours, with its maintenance and schedules: it takes the direct connection
-const boss = new PgBoss(database.directUrl());
+const boss = new PgBoss({
+  connectionString: database.directUrl(),
+  // An option of pg, which pg-boss hands to its connections
+  query_timeout: queue.queryTimeoutSeconds() * 1_000,
+});
 // Long jobs stop between two calls to the external system when the worker shuts down
 const shutdown = new AbortController();
 // The panic button of the status page is looked at this often; while it is pressed, what runs stops
