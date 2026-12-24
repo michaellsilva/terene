@@ -36,6 +36,9 @@ const MAX_SIDE = 2576;
 // A photo heavier than this is made smaller too: its base64 has to fit in the request
 const MAX_IMAGE_BYTES = 7 * 1024 * 1024;
 const MAX_PIXELS = 80_000_000;
+// A PDF goes whole or not at all. Each page is up to about 4,600 tokens (its text and its picture):
+// this many stay under 100 thousand, where the prices of models/vision-cost.js are the ones charged
+const MAX_PAGES = 20;
 const REQUEST_TIMEOUT_MS = 120_000;
 const OLLAMA_URL = "http://127.0.0.1:11434";
 const OLLAMA_MODEL = "qwen3.5:9b";
@@ -98,7 +101,8 @@ const KEEP = `
 
 // A looker for one run, or null when the worker was not told to use one. look(bytes) gives
 // { kinds, settled }: the kinds of document the file shows and whether the model could tell what all
-// of it is; or null when the file is not a picture or a PDF, or the model did not answer. close()
+// of it is; or null when the file is not a picture or a PDF, or the model did not answer. A file with
+// more than maxPages pages is not for it: the answer has to be about all of the file. close()
 // gives the count so far: the model, files asked about, files answered from the record, failures and
 // tokens; it can be read in the middle of a run too.
 function open() {
@@ -233,7 +237,13 @@ function open() {
     return seen;
   }
 
-  return { look, close: () => ({ ...totals }), kinds: KINDS, says: KINDS };
+  return {
+    look,
+    close: () => ({ ...totals }),
+    kinds: KINDS,
+    says: KINDS,
+    maxPages: MAX_PAGES,
+  };
 }
 
 // The files in a row that got no answer, for a looker to stop asking in a run where the model is down
@@ -451,7 +461,12 @@ function openOllama() {
     return { kinds, settled, shadow: true };
   }
 
-  return { look, close: () => ({ ...totals }), says: KINDS };
+  return {
+    look,
+    close: () => ({ ...totals }),
+    says: KINDS,
+    maxPages: documents.maxPages,
+  };
 }
 
 // What an answer says: the kinds, and whether everything in the file was told. A request the model

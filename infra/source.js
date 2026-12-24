@@ -112,6 +112,8 @@ const MAX_LINKED = 2;
 // files than this, or a file larger than this, and the reading is not complete
 const MAX_FILES_READ = 12;
 const MAX_FILE_BYTES = 15 * 1024 * 1024;
+// The largest file the source takes in a chat message
+const MAX_CHAT_FILE_BYTES = 10 * 1024 * 1024;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const bodyFormat = z.enum(["form", "json"]).default("form");
 const selector = z.string().min(1);
@@ -125,6 +127,12 @@ const writeCall = z.object({
   successValue: z.union([z.boolean(), z.number(), z.string()]).optional(),
   message: fieldPath,
   failures: fieldPath.optional(),
+});
+// A read made for a write: a path with its body
+const readCall = z.object({
+  path: z.string().startsWith("/"),
+  body: z.record(z.string(), z.unknown()),
+  bodyFormat,
 });
 const pattern = z
   .string()
@@ -482,8 +490,50 @@ const profileSchema = z.object({
       // in the contract's chat ("{text}") and sends the contract to the ERP
       take: writeCall.optional(),
       release: writeCall.optional(),
-      chatMessage: writeCall.optional(),
+      // "file", when given, is the field a file goes in, next to the ones of "body": with it the message
+      // is sent as a form with a file.
+      chatMessage: writeCall
+        .extend({ file: z.string().min(1).optional() })
+        .optional(),
       integrate: writeCall.optional(),
+      // The bill of the broker's commission, once the contract is approved and in the ERP
+      // (signatureList.integrations says where). Each of "sources" is one way to it, for the
+      // integrations in the states of "status": "values" names what the calls take from the
+      // integration ("{name}" in their bodies), "installments" lists what there is to pay and "issue"
+      // makes the bill of one installment. "success" is something in the answer that is not empty when
+      // it worked, "message" says why not.
+      bill: z
+        .object({
+          sources: z
+            .array(
+              z.object({
+                status: z.array(z.union([z.number(), z.string()])).min(1),
+                values: z.record(z.string(), fieldPath),
+                installments: readCall,
+                issue: readCall.extend({
+                  success: fieldPath,
+                  message: fieldPath.optional(),
+                }),
+              }),
+            )
+            .min(1),
+          // An installment, as "installments" lists it: its number, its type, the amount, the day it is
+          // due and, once it has a bill, the bill's code. "values" names what else the calls take from
+          // it. "commission" has the types of the commission: the others are left out. The bodies may
+          // also have "{amount}", as "1.234,56".
+          installment: z.object({
+            number: fieldPath,
+            type: fieldPath,
+            amount: fieldPath,
+            due: fieldPath,
+            bill: fieldPath,
+            values: z.record(z.string(), fieldPath).default({}),
+          }),
+          commission: z.array(z.string().min(1)).min(1),
+          // The bill of an installment as a PDF, in base64
+          file: readCall,
+        })
+        .optional(),
       // Gives a contract awaiting review to an attendant: the list of who may receive it (a read, JSON;
       // "attendant", when given, is true for the review team's attendants and the others are left out),
       // then the change, answered like the approvals
@@ -589,6 +639,30 @@ const reviewLimitsSchema = z.array(
     code: z.coerce.number().int().positive(),
     limit: reviewLimit,
     teams: z.array(z.string().trim().min(1).max(200)),
+  }),
+);
+
+// The installments of a contract in the ERP, once only what tells one from another is left
+const installmentsSchema = z.array(
+  z.object({
+    // Missing in some, where the source's own screen shows "-"
+    number: z
+      .union([z.number(), z.string()])
+      .nullish()
+      .transform((number) => String(number ?? "-")),
+    type: z
+      .string()
+      .nullable()
+      .transform((type) => type?.trim() ?? ""),
+    amount: z.number().nonnegative(),
+    due: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}/)
+      .transform((day) => day.slice(0, 10)),
+    bill: z
+      .union([z.number(), z.string()])
+      .nullish()
+      .transform((code) => (code ? String(code) : null)),
   }),
 );
 
@@ -2022,8 +2096,9 @@ async function connect({ registrationKind = "registration" } = {}) {
 
   // What is still missing of a person's documents once the attachments are read, one file at a time
   // and only until every missing document is found: settleMissing tells it. The text read stays here:
-  // only the kinds of document recognized leave. With a looker (infra/vision.js), a file read to the
-  // end with a page no word recognizes is shown to a model, which answers with kinds too.
+  // only the kinds of document recognized leave. With a looker (infra/vision.js), a file with a page no
+  // word recognizes, or with more pages than the reader reads, is shown to a model, which answers with
+  // kinds too.
   async function readDocuments(addresses, missing, reader, vision, signal) {
     const { recognize } = registrationSettings().attachments;
     // One per file read: { kinds, settled, seen }, or null for a file that could not be read. kinds
@@ -2069,7 +2144,7 @@ async function connect({ registrationKind = "registration" } = {}) {
       // (whose identity card it is), its answer would change nothing, and the file stays here.
       const seen =
         vision &&
-        document.complete &&
+        document.pageCount <= vision.maxPages &&
         !file.settled &&
         settle(false).missingAttachments.some(({ kinds }) =>
           kinds.some((kind) => vision.says.includes(kind)),
@@ -2201,6 +2276,11 @@ async function connect({ registrationKind = "registration" } = {}) {
       writes?.release?.path,
       writes?.chatMessage?.path,
       writes?.integrate?.path,
+      ...(writes?.bill?.sources ?? []).flatMap(({ installments, issue }) => [
+        installments.path,
+        issue.path,
+      ]),
+      writes?.bill?.file.path,
       writes?.assign?.path,
       writes?.assign?.attendants.path,
       writes?.assign?.limits?.path,
@@ -2316,12 +2396,15 @@ async function connect({ registrationKind = "registration" } = {}) {
 
   // A write that answers JSON with a flag. Only the flag and the reason it gives leave it; "what" says
   // it in the error ("aprovou o contrato").
-  async function writeJson(section, values, { doing, done }) {
+  async function writeJson(section, values, { doing, done, file = null }) {
     const settings = writeSettings(section);
+    const body = fillTemplate(settings.body, values);
     const text = await sendWrite(
       settings.path,
       {},
-      encodeBody(settings.bodyFormat, fillTemplate(settings.body, values)),
+      file
+        ? encodeForm(body, settings.file, file)
+        : encodeBody(settings.bodyFormat, body),
       doing,
     );
     const answer = parseJson(text);
@@ -2412,6 +2495,231 @@ async function connect({ registrationKind = "registration" } = {}) {
       "integrate",
       { contract: Number(contractCode) },
       { doing: "integrar o contrato", done: "integrou o contrato" },
+    );
+  }
+
+  // The commission's first installment of a contract, as the ERP has it: { installment, row, source,
+  // values }, or { installment: null } when there is none. Null when the contract is not in the ERP. A
+  // contract may have more than one integration there (the sale and the commission apart): all of them
+  // are looked at. The codes of the ERP stay in here.
+  async function findInstallment(contractCode, cityCode) {
+    const settings = writeSettings("bill");
+    const { fields, integrations } = signatureSettings("signatureList");
+    const contract = (await searchSignatureList(contractCode, cityCode)).find(
+      (item) => Number(get(item, fields.code)) === Number(contractCode),
+    );
+    const listed = ((contract && get(contract, integrations.items)) ?? [])
+      .map((integration) => ({
+        integration,
+        source: settings.sources.find(({ status }) =>
+          status
+            .map(String)
+            .includes(String(get(integration, integrations.status))),
+        ),
+      }))
+      .filter(({ source }) => source);
+
+    if (listed.length === 0) {
+      return null;
+    }
+
+    const found = [];
+
+    for (const { integration, source } of listed) {
+      const values = pickValues(source.values, integration);
+
+      for (const item of await readInstallments(source, values)) {
+        found.push({ ...item, source, values });
+      }
+    }
+
+    const commission = new Set(settings.commission);
+
+    return (
+      found
+        .filter(({ installment }) => commission.has(installment.type))
+        .sort(
+          (one, other) =>
+            one.installment.due.localeCompare(other.installment.due) ||
+            Number(one.installment.number) - Number(other.installment.number),
+        )[0] ?? { installment: null }
+    );
+  }
+
+  // [{ installment, row }]: what is kept of each installment and the row it came in
+  async function readInstallments({ installments }, values) {
+    const { installment: paths } = writeSettings("bill");
+    const answer = parseJson(
+      await sendRead(
+        installments.path,
+        {},
+        encodeBody(
+          installments.bodyFormat,
+          fillTemplate(installments.body, values),
+        ),
+        "das parcelas do contrato",
+      ),
+    );
+
+    if (!Array.isArray(answer)) {
+      throw new SourceError({
+        message: "O sistema de origem não devolveu as parcelas do contrato.",
+        action: "Tente de novo daqui a pouco.",
+      });
+    }
+
+    const parsed = installmentsSchema.safeParse(
+      answer.map((item) => ({
+        number: get(item, paths.number),
+        type: get(item, paths.type) ?? null,
+        amount: get(item, paths.amount),
+        due: get(item, paths.due),
+        bill: get(item, paths.bill),
+      })),
+    );
+
+    if (!parsed.success) {
+      throw unexpectedFormat(parsed.error);
+    }
+
+    return parsed.data.map((installment, index) => ({
+      installment,
+      row: answer[index],
+    }));
+  }
+
+  // What the calls of the bill take from the installment, next to what they take from the integration
+  function billValues({ values, installment, row }) {
+    return {
+      ...values,
+      // A field the ERP left empty goes as "-", as the source's own screen sends it
+      ...pickValues(writeSettings("bill").installment.values, row, "-"),
+      number: installment.number,
+      type: installment.type,
+      amount: installment.amount.toLocaleString("pt-BR", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }),
+      bill: installment.bill,
+    };
+  }
+
+  // The installment the bill is of, for a person to see before it is issued: { integrated,
+  // installment: { number, type, amount, due, issued } }, with installment null when there is none
+  async function readBill(contractCode, cityCode) {
+    const found = await findInstallment(contractCode, cityCode);
+
+    if (!found?.installment) {
+      return { integrated: found !== null, installment: null };
+    }
+
+    const { bill, ...installment } = found.installment;
+
+    return {
+      integrated: true,
+      installment: { ...installment, issued: bill !== null },
+    };
+  }
+
+  // Issues the bill of the commission's first installment, only if it is still the one a person saw
+  // (expected, as readBill gave it). Gives { already }, true when it had a bill.
+  async function issueBill(contractCode, cityCode, expected) {
+    const found = await findInstallment(contractCode, cityCode);
+    const installment = found?.installment ?? null;
+
+    if (
+      !installment ||
+      ["number", "type", "amount", "due"].some(
+        (key) => installment[key] !== expected[key],
+      )
+    ) {
+      throw new SourceError({
+        message:
+          "A parcela da corretagem mudou no ERP desde que foi mostrada. Nenhum boleto foi gerado.",
+        action: "Veja a parcela de novo antes de gerar o boleto.",
+      });
+    }
+
+    if (installment.bill !== null) {
+      return { already: true };
+    }
+
+    const { issue } = found.source;
+    const answer = parseJson(
+      await sendWrite(
+        issue.path,
+        {},
+        encodeBody(
+          issue.bodyFormat,
+          fillTemplate(issue.body, billValues(found)),
+        ),
+        "gerar o boleto",
+      ),
+    );
+    const made = get(answer, issue.success);
+
+    if (!made || made.length === 0) {
+      const reason = issue.message ? get(answer, issue.message) : null;
+
+      throw new SourceError({
+        message:
+          typeof reason === "string" && reason.trim() !== ""
+            ? `O sistema de origem não gerou o boleto: ${reason.trim().slice(0, DESCRIPTION_MAX_LENGTH)}`
+            : "O sistema de origem não gerou o boleto.",
+        action: "Confira as parcelas do contrato no sistema de origem.",
+      });
+    }
+
+    return { already: false };
+  }
+
+  // The bill of the commission's first installment as a PDF, in memory: it is never saved nor logged
+  async function readBillFile(contractCode, cityCode) {
+    const found = await findInstallment(contractCode, cityCode);
+
+    if (!found?.installment?.bill) {
+      throw new SourceError({
+        message: "O ERP ainda não mostra o boleto desta parcela.",
+        action: "Tente mandar de novo daqui a pouco.",
+      });
+    }
+
+    const { file } = writeSettings("bill");
+    const text = await sendRead(
+      file.path,
+      {},
+      encodeBody(file.bodyFormat, fillTemplate(file.body, billValues(found))),
+      "do boleto",
+    );
+    const content = Buffer.from(plainAnswer(text), "base64");
+
+    if (content.subarray(0, 5).toString("latin1") !== "%PDF-") {
+      throw new SourceError({
+        message: "O sistema de origem não devolveu o PDF do boleto.",
+        action: "Tente mandar de novo daqui a pouco.",
+      });
+    }
+
+    if (content.length > MAX_CHAT_FILE_BYTES) {
+      throw new SourceError({
+        message: "O PDF do boleto passa do tamanho que o chat aceita.",
+        action: "Mande o boleto pelo sistema de origem.",
+      });
+    }
+
+    return content;
+  }
+
+  // Writes a message in the contract's chat with the bill attached
+  async function sendChatBill(contractCode, text, content) {
+    await writeJson(
+      "chatMessage",
+      { contract: Number(contractCode), text: String(text) },
+      {
+        doing: "mandar o boleto no chat do contrato",
+        done: "mandou o boleto no chat do contrato",
+        file: { content, name: "boleto.pdf", type: "application/pdf" },
+      },
     );
   }
 
@@ -2758,6 +3066,13 @@ async function connect({ registrationKind = "registration" } = {}) {
       release: Boolean(writes?.release),
       chatMessage: Boolean(writes?.chatMessage),
       integrate: Boolean(writes?.integrate),
+      // The bill takes three things of the profile: its calls, a chat that takes a file and where the
+      // contract is in the ERP
+      bill: Boolean(
+        writes?.bill &&
+        writes.chatMessage?.file &&
+        profile.signatureList?.integrations,
+      ),
     },
     approve,
     approveWithPending,
@@ -2765,6 +3080,10 @@ async function connect({ registrationKind = "registration" } = {}) {
     release,
     sendChatMessage,
     integrate,
+    readBill,
+    issueBill,
+    readBillFile,
+    sendChatBill,
     readAttendants,
     readReviewLimits,
     assign,
@@ -3222,6 +3541,20 @@ function toInstant(value, timeZone) {
   return new Date(asUtc.getTime() - offset).toISOString();
 }
 
+// The fields and a file, as a browser's form with a file sends them: the request's own boundary goes in
+// the header by itself
+function encodeForm(values, field, { content, name, type }) {
+  const form = new FormData();
+
+  for (const [key, value] of formFields(values)) {
+    form.append(key, value);
+  }
+
+  form.append(field, new Blob([content], { type }), name);
+
+  return { headers: {}, body: form };
+}
+
 function encodeBody(format, values) {
   if (format === "json") {
     return {
@@ -3234,15 +3567,45 @@ function encodeBody(format, values) {
     headers: {
       "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
     },
-    // A list goes as the same field once for each item, as a browser's form sends it
-    body: new URLSearchParams(
-      Object.entries(values).flatMap(([key, value]) =>
-        Array.isArray(value)
-          ? value.map((item) => [key, String(item ?? "")])
-          : [[key, String(value ?? "")]],
-      ),
-    ).toString(),
+    body: new URLSearchParams(formFields(values)).toString(),
   };
+}
+
+// The fields of a form, [name, value]. A list of plain values goes as the same field once for each
+// item, as a browser's form sends it; an object goes as "sale[code]", and a list of objects as
+// "sale[items][0][code]".
+function formFields(values, parent = null) {
+  return Object.entries(values).flatMap(([key, value]) => {
+    const name = parent === null ? key : `${parent}[${key}]`;
+
+    if (Array.isArray(value)) {
+      return value.flatMap((item, index) =>
+        item !== null && typeof item === "object"
+          ? formFields(item, `${name}[${index}]`)
+          : [[name, String(item ?? "")]],
+      );
+    }
+
+    return value !== null && typeof value === "object"
+      ? formFields(value, name)
+      : [[name, String(value ?? "")]];
+  });
+}
+
+// { company: "erp.company" } and an item of an answer: { company: 3 }. empty stands for a value that is
+// not there; without it, that is an error.
+function pickValues(fields, item, empty = null) {
+  return Object.fromEntries(
+    Object.entries(fields).map(([name, path]) => {
+      const value = get(item, path) ?? empty;
+
+      if (value === null) {
+        throw unexpectedFields([path]);
+      }
+
+      return [name, value];
+    }),
+  );
 }
 
 // "Não  encontrado" and "NAO ENCONTRADO" are the same label

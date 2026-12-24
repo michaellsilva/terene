@@ -190,6 +190,22 @@ describe("The audit of the registrations, with a model on this machine", () => {
       }
     });
 
+    // The local model gets one picture for each page, and only of the pages the local reading reads
+    test("Is not shown when it is a PDF of more than 6 pages", async () => {
+      await readClientWith(
+        pdf(
+          Array.from({ length: 7 }, () =>
+            Array.from({ length: 6 }, () => LETTER).flat(),
+          ),
+        ),
+      );
+
+      await audit();
+
+      expect(await audited()).toMatchObject(UNSURE);
+      expect(ollama.state.requests).toEqual([]);
+    });
+
     test("Keeps nothing when the server fails, and the run goes on", async () => {
       await readClientWith(picture(LETTER));
       ollama.state.answer = { status: 500 };

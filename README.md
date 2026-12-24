@@ -287,7 +287,7 @@ O que muda no achado:
 - Um arquivo não pôde ser lido (outro formato, mais de 15 MB, fora dos servidores do perfil, mais de 90 segundos), tem mais de 6 páginas, uma página não foi reconhecida ou a pessoa tem mais de 12 anexos: continua "Conferir nos anexos".
 - De quem é um documento de identidade, a leitura não diz: o documento do cônjuge continua como os tipos deixaram.
 
-Com o modelo com visão ligado, o arquivo com uma página não reconhecida ainda passa por ele antes de ficar em "Conferir nos anexos": veja abaixo.
+Com o modelo com visão ligado, o arquivo com uma página não reconhecida, ou com mais de 6 páginas, ainda passa por ele antes de ficar em "Conferir nos anexos": veja abaixo.
 
 A leitura só responde se o documento está nos anexos. Se ele está vencido, ilegível ou diferente do cadastro, continua com os conferentes. Sem `file` ou sem `recognize` no perfil, nada é lido e a auditoria fica só com os tipos. Mudar essas duas partes do perfil não faz a auditoria recomeçar: os contratos com documento faltando já são lidos a cada rodada.
 
@@ -295,12 +295,12 @@ Durante a leitura o worker usa perto de 1 GB de memória e, por contrato com doc
 
 ### Modelo com visão
 
-Desligado por padrão. Com `DOCUMENT_VISION=on` no ambiente do worker, um arquivo lido por inteiro em que alguma página ficou sem reconhecimento é mostrado a um modelo com visão (`infra/vision.js`, a API da Anthropic pelo SDK oficial), que responde quais documentos o arquivo mostra. É o único ponto em que um arquivo de cliente sai da máquina, então:
+Desligado por padrão. Com `DOCUMENT_VISION=on` no ambiente do worker, um arquivo em que alguma página ficou sem reconhecimento, ou com mais páginas do que o leitor local lê, é mostrado a um modelo com visão (`infra/vision.js`, a API da Anthropic pelo SDK oficial), que responde quais documentos o arquivo mostra. É o único ponto em que um arquivo de cliente sai da máquina, então:
 
 - Vai só o arquivo, sem o nome do cliente nem dado do cadastro, e só enquanto o que falta não foi achado. Quando só falta um documento que o modelo não sabe dizer (de quem é uma identidade), nenhum arquivo é mostrado: a resposta não mudaria nada.
 - A resposta é uma lista fechada de tipos de documento (identidade, CPF, comprovante de endereço, certidão de nascimento, certidão de casamento, averbação, pessoa jurídica, outro) e se alguma parte está ilegível. Nada do que está escrito no arquivo volta.
 - Cada arquivo vai uma vez: a tabela `document_kinds` guarda o SHA-256 do arquivo e a resposta, e mais nada dele.
-- Uma foto com mais de 2.576 pontos de lado é reduzida antes de ir. Um PDF vai como está: o leitor local só lê por inteiro os de até 6 páginas e 15 MB, e só esses são mostrados.
+- Uma foto com mais de 2.576 pontos de lado é reduzida antes de ir. Um PDF vai como está e inteiro, até 20 páginas e 15 MB: acima disso não é mostrado e continua "Conferir nos anexos". O modelo local (abaixo) só vê os de até 6 páginas.
 - Nada do arquivo nem da resposta vai para log. A rodada registra quantos arquivos foram mostrados e quantos tokens custaram.
 - Depois de 3 arquivos seguidos sem resposta, o modelo fica de lado até o fim da rodada: um serviço fora do ar não segura a auditoria.
 - `DOCUMENT_VISION_PROVIDER` só aceita `anthropic` (o padrão, sem a variável) ou `ollama`. Com qualquer outro valor nenhum arquivo é mostrado a modelo nenhum: um erro de digitação no nome do modelo local não manda arquivo para fora.
@@ -388,21 +388,27 @@ As rotas são `GET` e `POST /api/v1/bot-reviews` (`{ "source_codes": [1234, 1235
 
 ### Atendimento do bot
 
-A aba "Atendimento" da página do bot (`/bot/atendimento`) deixa um contrato Aguardando conferência com o bot, que o atende como um conferente, um contrato de cada vez (`models/bot-attendance.js`; os passos e o que cada um permite em `models/bot-attendance-rules.js`). Cada passo que muda o sistema de origem espera o ok de quem acompanha, na própria aba:
+A aba "Atendimento" da página do bot (`/bot/atendimento`) mostra os contratos que o bot atende como um conferente (`models/bot-attendance.js`; os passos e o que cada um permite em `models/bot-attendance-rules.js`). Cada passo que muda o sistema de origem espera o ok de quem acompanha, na própria aba:
 
-1. **Assumir o contrato**: o "Deixar com o bot", com uma confirmação, é o ok. O contrato passa para a conta do robô no sistema de origem.
-2. **Avisar no chat** que a conferência começou, com uma mensagem que a pessoa pode mudar antes de mandar (até 1.000 caracteres). Pode ser pulado, como os outros avisos.
-3. **Integrar com o ERP**, quando o contrato ainda não foi integrado e o produto dele permite integrar antes da conferência aprovada. Nas cidades de `BOT_NO_INTEGRATION_CITIES` (códigos separados por vírgula), onde outra equipe integra, o bot nunca integra.
+1. **Assumir o contrato**: o "Deixar com o bot", com uma confirmação, é o ok. Um contrato que o próprio bot escolheu espera o ok, ou o "Deixar para os conferentes". O contrato passa para a conta do robô no sistema de origem.
+2. **Avisar no chat** que a conferência começou. O bot sugere as mensagens com as palavras de um conferente (`models/bot-messages.js`: curtas, com o primeiro nome do corretor e a quadra e o lote, e a saudação da hora em que vão), e a pessoa pode mudar cada uma antes de mandar (até 1.000 caracteres) ou pular.
+3. **Integrar com o ERP**, quando o contrato ainda não foi integrado. O produto que só integra com a conferência aprovada vai depois da aprovação. Nas cidades de `BOT_NO_INTEGRATION_CITIES` (códigos separados por vírgula), onde outra equipe integra, o bot nunca integra nem manda boleto.
 4. **Conferir**: a mesma leitura, auditoria e parecer do "Conferir", sem ok, porque não muda nada.
-5. Com o parecer "Pode aprovar" ou "Só falta assinatura", **enviar para assinatura**, se o contrato ainda não foi, e **avisar no chat**. Com outro parecer o bot para e mostra o que achou: abrir as solicitações de correção e devolver o contrato ainda não é com ele.
-6. **Esperar as assinaturas** do corretor e do comprador por `BOT_SIGNATURE_WAIT_MINUTES` (10), contados do envio. O bot não fica lendo o contrato: lê a central de notificações da conta do robô a cada `BOT_BELL_SECONDS` (60), uma consulta para todos os contratos, e só lê o contrato quando chega uma notificação dele ou quando o tempo acaba. Sem as duas assinaturas no prazo, ele para e espera a pessoa; se a notificação chegar depois, até `BOT_LATE_LISTEN_MINUTES` (120), ele vê sozinho.
-7. **Aprovar**, com as duas assinaturas e o parecer "Pode aprovar" lido de novo na hora, e **avisar no chat**.
+5. Com o parecer "Tem pendência", **pedir a correção ao corretor** no chat, com o que falta, e esperar. Quando chega uma notificação do contrato e o corretor fica `BOT_REPLY_QUIET_MINUTES` (5) sem mandar mais nada, o bot confere de novo; se falta o mesmo, continua esperando sem repetir o pedido. Com "Não sei" ou "Conferir de novo", ele para e espera a pessoa.
+6. Com o parecer "Pode aprovar" ou "Só falta assinatura", **enviar para assinatura**, se o contrato ainda não foi, e **avisar no chat**.
+7. **Esperar as assinaturas** do corretor e do comprador. Passados `BOT_SIGNATURE_WAIT_MINUTES` (10) do envio, a aba avisa que o prazo acabou, e o bot continua atento por `BOT_LATE_LISTEN_MINUTES` (4320, três dias).
+8. **Aprovar**, com as duas assinaturas e o parecer "Pode aprovar" lido de novo na hora, e **avisar no chat**.
+9. **Mandar o boleto da corretagem**: o bot lê no ERP a primeira parcela da corretagem e mostra número, valor e vencimento; com o ok, gera o boleto, e com outro ok manda o PDF no chat. Uma parcela que já tem boleto não ganha outro, e uma que mudou desde que foi mostrada não é cobrada. O PDF fica só na memória.
 
-Em qualquer ponto a pessoa pode pedir para conferir de novo, olhar as assinaturas de novo depois do prazo, devolver o contrato para a fila ou parar o bot, que deixa o contrato como está. Cada escrita vai uma vez só, nunca repetida (o passo guarda a hora da escrita antes de mandar), e o contrato é lido de novo antes e depois, como nas ações do menu. Um passo que falhou é oferecido de novo, para a pessoa decidir; se alguém mudar o status do contrato no sistema de origem enquanto o bot o tem, ele para.
+O bot não fica lendo os contratos que esperam: lê a central de notificações da conta do robô, uma consulta para todos, e só lê um contrato quando chega uma notificação dele, quando o prazo acaba ou a cada `BOT_SIGNATURE_LOOK_MINUTES` (60; 0 desliga) sem notificação. A central é lida a cada `BOT_BELL_SECONDS` (300, cinco minutos), três vezes menos quando todos esperam há mais de uma hora, e nunca sem contrato esperando. As duas leituras só acontecem das 7h às 20h de Brasília (`BOT_WATCH_HOURS`, `7-20`); o que chegar à noite é visto de manhã.
 
-Para ligar valem as mesmas três coisas das ações no contrato: `SOURCE_WRITES=on` no worker, as chamadas no perfil (`writes.take`, `writes.release`, `writes.chatMessage` e `writes.integrate`, além das de aprovar e enviar para assinatura) e a permissão `create:contract_action`. O perfil precisa também de `notifications`, a central de notificações, e de `signatureList.integrations`, onde a lista de propostas diz se o contrato foi integrado (o formato está em `tests/fake-source.profile.json`). Quem vê o bot sem a permissão vê o atendimento, sem os botões. Sem `SOURCE_WRITES=on`, o primeiro passo termina recusado sem entrar no sistema de origem.
+**O ritmo.** O bot confere um contrato de cada vez; os que esperam o corretor ou as assinaturas não contam, porque podem demorar um dia. Em cada horário de `BOT_ATTENDANCE_CRON`, em formato cron (horário de Brasília; vazio, desligado), ele escolhe sozinho o contrato que aguarda conferência há mais tempo, lê de novo para ver se ainda aguarda, e pede o ok para assumir. `30 8-17 * * *` é um por hora. `BOT_ATTENDANCE_CITIES` (`10,20`) deixa só algumas cidades. O horário é pulado com um contrato ainda na mão, com a escrita desligada ou com o worker parado. No dia, o bot assume no máximo `BOT_DAILY_LIMIT` contratos (5; vazio tira o limite), escolhidos por ele ou por uma pessoa: a conta aparece na aba e na tela de status. Um contrato que ele já atendeu, ou que alguém deixou para os conferentes, ele não escolhe de novo.
 
-As rotas são `GET` e `POST /api/v1/bot-attendances` (`{ "source_code": 1234 }`), `GET /api/v1/bot-attendances/<id>` e `POST /api/v1/bot-attendances/<id>/decisions` (`{ "decision": "go", "step_id": "...", "text": "..." }`, ou `skip`, `review`, `look`, `release` e `stop`), com `read:audit` para ler e também `create:contract_action` para mandar.
+Em qualquer ponto a pessoa pode pedir para conferir de novo, olhar as assinaturas de novo depois do prazo, procurar o boleto de novo, devolver o contrato para a fila ou parar o bot, que deixa o contrato como está. Cada escrita vai uma vez só, nunca repetida (o passo guarda a hora da escrita antes de mandar), e o contrato é lido de novo antes e depois, como nas ações do menu. Um passo que falhou é oferecido de novo, para a pessoa decidir; se alguém mudar o status do contrato no sistema de origem enquanto o bot o tem, ele para.
+
+Para ligar valem as mesmas três coisas das ações no contrato: `SOURCE_WRITES=on` no worker, as chamadas no perfil (`writes.take`, `writes.release`, `writes.chatMessage` e `writes.integrate`, além das de aprovar e enviar para assinatura; para o boleto, `writes.bill` e o `file` de `writes.chatMessage`, sem os quais o atendimento termina na aprovação) e a permissão `create:contract_action`. O perfil precisa também de `notifications`, a central de notificações, e de `signatureList.integrations`, onde a lista de propostas diz se o contrato foi integrado (o formato está em `tests/fake-source.profile.json`). Quem vê o bot sem a permissão vê o atendimento, sem os botões. Sem `SOURCE_WRITES=on`, o primeiro passo termina recusado sem entrar no sistema de origem.
+
+As rotas são `GET` e `POST /api/v1/bot-attendances` (`{ "source_code": 1234 }`), `GET /api/v1/bot-attendances/<id>` e `POST /api/v1/bot-attendances/<id>/decisions` (`{ "decision": "go", "step_id": "...", "text": "..." }`, ou `skip`, `review`, `look`, `bill`, `release` e `stop`), com `read:audit` para ler e também `create:contract_action` para mandar.
 
 ## Status
 

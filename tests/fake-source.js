@@ -125,6 +125,33 @@ const INTEGRATION = {
   sold: 95,
 };
 
+// A contract in the ERP, as the list of proposals shows it
+function integration(code, status = INTEGRATION.confirmed) {
+  return {
+    number: 9000 + code,
+    state: status,
+    company: 3,
+    work: "OBRA1",
+    sale: 9000 + code,
+  };
+}
+
+// An installment of the ERP: of the broker's commission ("CM") unless another type is given
+function installment(
+  number,
+  { kind = "CM", value = 1350.5, due = "2027-01-10", billCode = null } = {},
+) {
+  return {
+    number,
+    kind,
+    general: `${number}/3`,
+    value,
+    due: `${due}T00:00:00`,
+    billCode,
+    bank: billCode ? 341 : null,
+  };
+}
+
 // A notice of the account's notification center, with a person's name and the text of the message
 // around what the app keeps. With a contract it leads to that contract's chat; without, elsewhere.
 const NOTICE = { message: 1, requestStatus: 2, credit: 6 };
@@ -438,6 +465,12 @@ async function start() {
       integratesAfterReview: new Set(),
       // Whether an integration the source took shows in the list
       integrationShows: true,
+      // Contract code to its installments in the ERP, the PDF of a bill, what refuses the next one
+      // ({ message }) and the reads of the ERP, in order: "proposal", "sale" or "file"
+      installments: new Map(),
+      billContent: "%PDF-1.7 boleto",
+      billAnswer: null,
+      erpRequests: [],
       // The account's notices, newest first, and how many times the list was read
       notifications: [],
       notificationReads: 0,
@@ -454,10 +487,14 @@ async function start() {
       state.inFlight--;
     });
 
-    let body = "";
+    const chunks = [];
+
     for await (const chunk of request) {
-      body += chunk;
+      chunks.push(chunk);
     }
+
+    const raw = Buffer.concat(chunks);
+    const body = raw.toString();
 
     state.requests.push(`${request.method} ${request.url}`);
 
@@ -552,7 +589,11 @@ async function start() {
     }
 
     if (request.method === "POST" && request.url === "/chat-send") {
-      return chatSend(request, body, response);
+      return chatSend(request, raw, response);
+    }
+
+    if (request.method === "POST" && request.url.startsWith("/erp/")) {
+      return erp(request, body, response);
     }
 
     if (request.method === "POST" && request.url === "/integrate") {
@@ -645,7 +686,7 @@ async function start() {
         rows: found.slice(offset, offset + limit).map((proposal) => ({
           ...proposal,
           integrations: state.integrations.get(proposal.id) ?? [
-            { number: 9000 + proposal.id, state: INTEGRATION.confirmed },
+            integration(proposal.id),
           ],
           product: {
             name: "Lote",
@@ -1177,21 +1218,38 @@ async function start() {
     return jsonAnswer(request, response, refused);
   }
 
-  // A message in a contract's chat, in the name of the account
-  function chatSend(request, body, response) {
+  // A message in a contract's chat, in the name of the account, with or without a file
+  async function chatSend(request, raw, response) {
     if (!hasSession(request)) {
       return redirectToSignIn(response);
     }
 
-    const form = new URLSearchParams(body);
+    const type = request.headers["content-type"] ?? "";
+    const form = type.startsWith("multipart/form-data")
+      ? await new Response(raw, {
+          headers: { "content-type": type },
+        }).formData()
+      : new URLSearchParams(raw.toString());
     const code = Number(form.get("key"));
     const text = form.get("body");
+    const file = form.get("attachment");
 
     if (form.get("module") !== "1" || !Number.isInteger(code) || !text) {
       return send(response, 400, "text/plain", "Bad request");
     }
 
-    state.writes.push({ kind: "chat", sale: code, body: text });
+    state.writes.push({
+      kind: "chat",
+      sale: code,
+      body: text,
+      ...(file && {
+        file: {
+          name: file.name,
+          type: file.type,
+          content: Buffer.from(await file.arrayBuffer()).toString("latin1"),
+        },
+      }),
+    });
 
     if (!state.chatAnswer) {
       const messages = state.chats.get(code) ?? [];
@@ -1235,9 +1293,7 @@ async function start() {
         : null);
 
     if (!refused && state.integrationShows) {
-      state.integrations.set(code, [
-        { number: 9000 + code, state: INTEGRATION.active },
-      ]);
+      state.integrations.set(code, [integration(code, INTEGRATION.active)]);
     }
 
     return send(
@@ -1249,6 +1305,85 @@ async function start() {
           ? { code: 1, message: refused.message }
           : { code: 0, message: "Sent to the ERP." },
       ),
+    );
+  }
+
+  // The installments and the bills of the ERP: of a proposal, by its number, and of a sale, by the
+  // company, the work and the number of the sale. The bill of a proposal comes as a PDF right away, the
+  // one of a sale as a code; a bill that exists is asked for by its code and bank.
+  function erp(request, body, response) {
+    if (!hasSession(request)) {
+      return redirectToSignIn(response);
+    }
+
+    const form = new URLSearchParams(body);
+    const answer = (value) =>
+      send(response, 200, "application/json", JSON.stringify(value));
+
+    if (request.url === "/erp/bill-file") {
+      state.erpRequests.push("file");
+      const issued = [...state.installments.values()]
+        .flat()
+        .some(
+          (item) =>
+            String(item.billCode) === form.get("bill[code]") &&
+            String(item.bank) === form.get("bill[bank]"),
+        );
+
+      return answer(
+        issued ? Buffer.from(state.billContent).toString("base64") : "",
+      );
+    }
+
+    const number = Number(
+      form.get("proposal") ??
+        form.get("data[proposal]") ??
+        form.get("data[sale]"),
+    );
+    const code = number - 9000;
+    const sold = form.has("data[sale]");
+
+    if (
+      sold &&
+      (form.get("data[company]") !== "3" || form.get("data[work]") !== "OBRA1")
+    ) {
+      return send(response, 400, "text/plain", "Bad request");
+    }
+
+    const rows = state.installments.get(code) ?? [];
+
+    // JSON inside a JSON string, as the real one answers
+    if (request.url.endsWith("-installments")) {
+      state.erpRequests.push(sold ? "sale" : "proposal");
+      return answer(JSON.stringify(rows));
+    }
+
+    const item = {
+      number: Number(form.get("data[items][0][number]")),
+      type: form.get("data[items][0][kind]"),
+      general: form.get("data[items][0][general]"),
+      value: form.get("data[items][0][value]"),
+    };
+    state.writes.push({
+      kind: sold ? "sale-bill" : "proposal-bill",
+      sale: code,
+      item,
+    });
+
+    if (state.billAnswer) {
+      return answer({ error: state.billAnswer.message });
+    }
+
+    const row = rows.find(
+      ({ number: found, kind }) => found === item.number && kind === item.type,
+    );
+    row.billCode = 700_000 + code;
+    row.bank = 341;
+
+    return answer(
+      sold
+        ? { bills: [{ code: row.billCode, bank: row.bank }], error: null }
+        : [{ pdf: Buffer.from(state.billContent).toString("base64") }],
     );
   }
 
@@ -1489,6 +1624,10 @@ async function start() {
     setIntegrations(code, rows) {
       state.integrations.set(code, rows);
     },
+    // The installments of a contract in the ERP
+    setInstallments(code, rows) {
+      state.installments.set(code, rows);
+    },
     // A new notice of the account, on top of the others
     addNotification(row) {
       state.notifications = [row, ...state.notifications];
@@ -1518,6 +1657,8 @@ const fakeSource = {
   INTEGRATION,
   NOTICE,
   notice,
+  integration,
+  installment,
   PERSON,
   PHONE,
   LINKED,

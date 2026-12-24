@@ -34,6 +34,8 @@ const QUEUES = {
     expireInSeconds: 3_600,
     policy: "short",
   },
+  // At each time of the bot's day it picks a contract awaiting review: it may read a few of them again
+  "bot-picks": { retryLimit: 0, expireInSeconds: 900 },
   // Once a night the worker asks for a reading, and a signature sweep after it
   "nightly-refresh": { retryLimit: 0, expireInSeconds: 300 },
   // At each time of the launch round the worker asks for a reading of the cities in their launch
@@ -132,6 +134,20 @@ async function scheduleDaytimeAudit(boss) {
   return `${cron} (${NIGHTLY_TIME_ZONE})`;
 }
 
+// The times at which the review bot picks a contract by itself (models/bot-attendance.js), in Brasília's
+// time: one contract at each. It only runs where BOT_ATTENDANCE_CRON says when.
+async function scheduleBotPicks(boss) {
+  const cron = (process.env.BOT_ATTENDANCE_CRON ?? "").trim();
+
+  if (cron === "") {
+    await boss.unschedule("bot-picks");
+    return null;
+  }
+
+  await boss.schedule("bot-picks", cron, null, { tz: NIGHTLY_TIME_ZONE });
+  return `${cron} (${NIGHTLY_TIME_ZONE})`;
+}
+
 // Creating a queue that exists changes nothing, so the options are applied again to reach it. The
 // policy is set when the queue is made and cannot change.
 async function createQueues(boss) {
@@ -188,6 +204,7 @@ const queue = {
     auditRuns: "audit-runs",
     botReviews: "bot-reviews",
     botAttendances: "bot-attendances",
+    botPicks: "bot-picks",
     nightlyRefresh: "nightly-refresh",
     launchRound: "launch-round",
     reviewQueueRound: "review-queue-round",
@@ -199,6 +216,7 @@ const queue = {
   scheduleLaunchRound,
   scheduleReviewQueueRound,
   scheduleDaytimeAudit,
+  scheduleBotPicks,
   send,
 };
 

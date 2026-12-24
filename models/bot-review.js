@@ -11,6 +11,8 @@ import source from "#infra/source.js";
 import auditRules from "#models/audit-rules.js";
 import audit from "#models/audit.js";
 import authorization from "#models/authorization.js";
+// Each imports the other, and neither uses the other before both are loaded
+import botAttendance from "#models/bot-attendance.js";
 import contract from "#models/contract.js";
 import contractRefresh from "#models/contract-refresh.js";
 import reviewRules from "#models/review-rules.js";
@@ -343,26 +345,28 @@ async function overview({
   opinions = null,
   audits = null,
 }) {
-  const [summary, worker, paused, opinionList, auditList] = await Promise.all([
-    summarize(user),
-    status.getWorker(),
-    workerPause.isPaused(),
-    opinions ??
-      review.listLatest({
-        user,
-        city,
-        development,
-        verdict: reviewRules.allVerdicts,
-      }),
-    audits ??
-      audit.listLatest({
-        user,
-        city,
-        development,
-        scope: auditRules.defaultScope,
-        verdict: auditRules.allVerdicts,
-      }),
-  ]);
+  const [summary, worker, paused, waiting, opinionList, auditList] =
+    await Promise.all([
+      summarize(user),
+      status.getWorker(),
+      workerPause.isPaused(),
+      botAttendance.countWaiting(user),
+      opinions ??
+        review.listLatest({
+          user,
+          city,
+          development,
+          verdict: reviewRules.allVerdicts,
+        }),
+      audits ??
+        audit.listLatest({
+          user,
+          city,
+          development,
+          scope: auditRules.defaultScope,
+          verdict: auditRules.allVerdicts,
+        }),
+    ]);
 
   return {
     summary,
@@ -371,6 +375,8 @@ async function overview({
     worker_state: paused ? "paused" : worker.state,
     ready: opinionList.verdict_counts.approve,
     findings: auditList.verdict_counts.findings,
+    // Contracts the bot attends that wait for a person's go-ahead
+    waiting,
   };
 }
 
