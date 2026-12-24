@@ -459,6 +459,8 @@ npm run worker:production                       # fica ligado: lê quando pedire
 npm run users:grant:production -- <usuario>     # administrador em produção
 ```
 
+Quando a rede da máquina do worker muda (uma VPN que reconecta, por exemplo), as conexões abertas com o banco ficam sem resposta para sempre. A fila espera uma consulta por 30 segundos (`QUEUE_QUERY_TIMEOUT_SECONDS`), fecha a conexão e abre outra, e o worker volta a trabalhar em menos de um minuto. Uma rodada marcada para esse intervalo ainda pode se perder, porque o pg-boss não refaz um horário que passou.
+
 ## Testes
 
 Só testes de integração, com o Vitest: Postgres de verdade em Docker, Next rodando e chamadas HTTP reais.
