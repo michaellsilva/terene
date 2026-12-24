@@ -275,15 +275,17 @@ async function insertBotAttendance(
     reasons = null,
     error = null,
     integrated = true,
+    scheduled = false,
+    parked = false,
     steps = [{ kind: "take", status: "queued" }],
   } = {},
 ) {
   const { rows } = await database.query({
     text: `
       INSERT INTO bot_attendances (
-        contract_id, status, verdict, reasons, error, integrated, finished_at
+        contract_id, status, verdict, reasons, error, integrated, scheduled, parked, finished_at
       )
-      SELECT id, $2::varchar, $3, $4, $5, $6, CASE WHEN $2::varchar <> 'open' THEN now() END
+      SELECT id, $2::varchar, $3, $4, $5, $6, $7, $8, CASE WHEN $2::varchar <> 'open' THEN now() END
       FROM contracts WHERE source_code = $1
       RETURNING id;
     `,
@@ -294,6 +296,8 @@ async function insertBotAttendance(
       reasons && JSON.stringify(reasons),
       error && JSON.stringify(error),
       integrated,
+      scheduled,
+      parked,
     ],
   });
   const { id } = rows[0];

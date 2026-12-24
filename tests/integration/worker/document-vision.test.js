@@ -32,6 +32,8 @@ const LETTER = [
   "the garden party is on Sunday.",
   "Bring the children and a cake.",
 ];
+// A page of a PDF with enough text of its own for the local reading not to draw it
+const LONG_LETTER = Array.from({ length: 6 }, () => LETTER).flat();
 const MISSING_ADDRESS_PROOF = {
   kind: "missing_attachment",
   id: "address_proof",
@@ -212,6 +214,57 @@ describe("The audit of the registrations, with a model that looks at the documen
           hash: vision.hashOf(file),
         },
       ]);
+    });
+
+    describe("With more pages than the local reading reads", () => {
+      test("Goes to the model whole, and the document it shows is found", async () => {
+        const file = pdf(Array.from({ length: 10 }, () => LONG_LETTER));
+        await readClientWith(file);
+        vision.answer(file, {
+          documents: ["company", "address_proof"],
+          unreadable: false,
+        });
+
+        await audit();
+
+        expect(await audited()).toMatchObject({ verdict: "clear" });
+        expect(vision.state.requests).toHaveLength(1);
+        expect(vision.state.requests[0].files).toEqual([
+          {
+            type: "document",
+            mediaType: "application/pdf",
+            hash: vision.hashOf(file),
+          },
+        ]);
+      });
+
+      test("Is something else to its last page: the document is missing for sure", async () => {
+        const file = pdf(Array.from({ length: 20 }, () => LONG_LETTER));
+        await readClientWith(file);
+        vision.answer(file, { documents: ["company"], unreadable: false });
+
+        await audit();
+
+        expect(await audited()).toMatchObject({
+          verdict: "findings",
+          findings: [{ ...MISSING_ADDRESS_PROOF, certain: true }],
+        });
+      });
+
+      test("Stays on the machine when it has more than 20 pages", async () => {
+        await readClientWith(
+          pdf(Array.from({ length: 21 }, () => LONG_LETTER)),
+        );
+
+        await audit();
+
+        expect(await audited()).toMatchObject({
+          verdict: "unknown",
+          findings: [{ ...MISSING_ADDRESS_PROOF, certain: false }],
+        });
+        expect(vision.state.requests).toEqual([]);
+        expect(await kept()).toEqual([]);
+      });
     });
 
     test("Goes once: the answer is kept, with nothing of the file but its hash", async () => {

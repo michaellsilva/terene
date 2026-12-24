@@ -1,0 +1,187 @@
+import auditRules from "#models/audit-rules.js";
+import pendencySubject from "#models/pendency-subject.js";
+import reviewRules from "#models/review-rules.js";
+
+// What the review bot writes in a contract's chat (models/bot-attendance.js), in the words a reviewer
+// uses with a broker: short, straight and with more than one way to say each thing. Each message is a
+// suggestion: the person who gives the go-ahead reads it first and may change it. No database.
+const TIME_ZONE = "America/Sao_Paulo";
+const MAX_LENGTH = 1000;
+const GREETING = /^(bom dia|boa tarde|boa noite)(?=[\s,!.]|$)/i;
+
+const TEXTS = {
+  announce: [
+    ({ hello, unit }) => `${hello}! Vou conferir o contrato da ${unit} agora.`,
+    ({ hello, unit }) =>
+      `${hello}, tudo bem? Comecei a conferir o contrato da ${unit}.`,
+    ({ hello, unit }) =>
+      `${hello}! Já estou com o contrato da ${unit}, te aviso quando terminar.`,
+  ],
+  notify_sent: [
+    () =>
+      "Conferi e está tudo certo. Mandei o link para assinatura, me avisa quando assinarem?",
+    () =>
+      "Tudo ok com o contrato. O link de assinatura já foi, quando vocês assinarem eu aprovo.",
+    () =>
+      "Contrato conferido, tudo certo. Enviei para assinatura, assim que você e o cliente assinarem eu aprovo aqui.",
+  ],
+  notify_approved: [
+    ({ bill }) =>
+      bill
+        ? "Contrato aprovado! Já te mando o boleto."
+        : "Contrato aprovado! Qualquer coisa me chama aqui.",
+    ({ bill }) =>
+      bill
+        ? "Assinaturas ok, contrato aprovado. O boleto já vai."
+        : "Assinaturas ok, contrato aprovado.",
+  ],
+  send_bill: [
+    ({ due }) => `Segue o boleto da corretagem${due && `, vence dia ${due}`}.`,
+    ({ due }) =>
+      `Boleto da corretagem em anexo${due && `, vencimento ${due}`}.`,
+  ],
+};
+
+// kind: the step that writes (models/bot-attendance-rules.js). seed: the attendance's id, which picks
+// one of the ways to say it, always the same for the same attendance. broker, unit ("QD 01 LT 02"),
+// reasons (the bot's opinion), bill (whether a bill comes after the approval) and due (the bill's day,
+// "2027-01-10") fill it in.
+function write(
+  kind,
+  { seed, broker, unit, reasons, bill = false, due = null },
+  moment = new Date(),
+) {
+  if (kind === "ask_fix") {
+    return askFix(reasons);
+  }
+
+  const texts = TEXTS[kind];
+  const name = firstName(broker);
+
+  return texts[pick(seed, texts.length)]({
+    hello: [greetingAt(moment), name].filter(Boolean).join(", "),
+    unit,
+    bill,
+    due: due ? `${due.slice(8, 10)}/${due.slice(5, 7)}` : "",
+  });
+}
+
+// "Conferi o contrato e faltou anexar a certidão de casamento. Consegue ajustar?", or a list when there
+// is more than one thing to fix
+function askFix(reasons) {
+  const fixes = fixesOf(reasons);
+
+  if (fixes.length === 1) {
+    return `Conferi o contrato e falta ${fixes[0]}. Consegue ajustar? Me avisa aqui que eu confiro de novo.`;
+  }
+
+  const opening = "Conferi o contrato e falta:";
+  const closing = "Consegue ajustar? Me avisa aqui que eu confiro de novo.";
+  const lines = [];
+  let length = opening.length + closing.length + 2;
+
+  for (const fix of fixes) {
+    length += fix.length + 3;
+
+    if (length > MAX_LENGTH) {
+      break;
+    }
+
+    lines.push(`- ${fix}`);
+  }
+
+  return [opening, ...lines, closing].join("\n");
+}
+
+// What the broker has to fix, from the reasons of an opinion: the ones that decided it, each once
+function fixesOf(reasons) {
+  return [
+    ...new Set(
+      reviewRules
+        .decisive({ verdict: "pendency", reasons: reasons ?? [] })
+        .map(fixOf),
+    ),
+  ];
+}
+
+function fixOf(reason) {
+  if (reason.kind === "request") {
+    return `resolver o que foi pedido aqui no chat sobre ${lowerFirst(pendencySubject.find(reason.subject).label)}`;
+  }
+
+  const { finding } = reason;
+
+  switch (finding.kind) {
+    case "blank_field":
+      return `preencher ${lowerFirst(finding.label)}`;
+    case "blank_spouse_field":
+      return `preencher ${lowerFirst(finding.label)} do cônjuge`;
+    case "invalid_email":
+      return "corrigir o e-mail do cliente";
+    case "spouse_missing":
+      return "vincular o cônjuge no cadastro";
+    case "representative_missing":
+      return "vincular o representante legal no cadastro";
+    case "second_address":
+      return {
+        blank: "preencher o endereço secundário",
+        partial: "completar o endereço secundário",
+        same: "trocar o endereço secundário, está igual ao principal",
+      }[finding.state];
+    case "reference_contacts":
+      return finding.count === 0
+        ? `colocar ${finding.minimum} contatos de referência`
+        : `colocar mais contatos de referência (tem ${finding.count}, precisa de ${finding.minimum})`;
+    case "missing_attachment":
+      return `anexar ${lowerFirst(finding.label)}`;
+    default:
+      return lowerFirst(auditRules.describe(finding));
+  }
+}
+
+// A message written in the morning may only get its go-ahead in the afternoon: the greeting it opens
+// with, the bot's or the one the person typed, becomes the one of the hour it goes
+function greetNow(text, moment = new Date()) {
+  return text.replace(GREETING, greetingAt(moment));
+}
+
+function greetingAt(moment) {
+  const hour = Number(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: TIME_ZONE,
+      hour: "2-digit",
+      hourCycle: "h23",
+    }).format(moment),
+  );
+
+  return hour < 12 ? "Bom dia" : hour < 18 ? "Boa tarde" : "Boa noite";
+}
+
+// "MARIA DAS DORES" is "Maria"
+function firstName(name) {
+  const first = name?.trim().split(/\s+/)[0];
+
+  return first
+    ? first.charAt(0).toLocaleUpperCase("pt-BR") +
+        first.slice(1).toLocaleLowerCase("pt-BR")
+    : null;
+}
+
+function pick(seed, count) {
+  return Number.parseInt(String(seed).slice(0, 8), 16) % count || 0;
+}
+
+// "Nome da mãe" in the middle of a sentence; "CEP" stays as it is
+function lowerFirst(label) {
+  return /^\p{Lu}\p{Ll}/u.test(label)
+    ? label[0].toLowerCase() + label.slice(1)
+    : label;
+}
+
+const botMessages = {
+  write,
+  fixesOf,
+  greetNow,
+};
+
+export default botMessages;

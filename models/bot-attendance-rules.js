@@ -5,16 +5,20 @@ import contractActionRules from "#models/contract-action-rules.js";
 // page uses it too, for the words of each step.
 
 // write: the section of the profile's "writes" the step needs. A step that writes waits for a person's
-// go-ahead (button: the words of it), except the first and the last, which the click itself asks for
-// (asked). message: the text the step writes in the contract's chat, which the person may change before
-// it goes. auto: nothing is written, so the bot goes on by itself.
+// go-ahead (button: the words of it), except the ones the click itself asks for (asked): taking a
+// contract a person handed to the bot, and giving it back. message: the step writes in the contract's
+// chat, with the words of models/bot-messages.js, which the person may change before they go. auto:
+// nothing is written, so the bot goes on by itself. waits: it is up to the broker or the client, and may
+// take a day.
 const STEPS = [
   {
     id: "take",
     label: "Assumir o contrato",
     running: "Assumindo o contrato…",
+    button: "Assumir",
     write: "take",
     asked: true,
+    skippable: true,
   },
   {
     id: "announce",
@@ -23,8 +27,7 @@ const STEPS = [
     button: "Escrever no chat",
     write: "chatMessage",
     skippable: true,
-    message:
-      "Olá! Iniciei a conferência deste contrato. Assim que terminar, aviso aqui o resultado.",
+    message: true,
   },
   {
     id: "integrate",
@@ -41,6 +44,22 @@ const STEPS = [
     auto: true,
   },
   {
+    id: "ask_fix",
+    label: "Pedir a correção ao corretor",
+    running: "Escrevendo no chat…",
+    button: "Escrever no chat",
+    write: "chatMessage",
+    skippable: true,
+    message: true,
+  },
+  {
+    id: "wait_broker",
+    label: "Esperar a resposta do corretor",
+    running: "Esperando o corretor…",
+    auto: true,
+    waits: true,
+  },
+  {
     id: "collect",
     label: "Enviar para assinatura",
     running: "Mandando para assinatura…",
@@ -54,14 +73,14 @@ const STEPS = [
     button: "Escrever no chat",
     write: "chatMessage",
     skippable: true,
-    message:
-      "Conferência concluída, sem pendências. O contrato foi enviado para assinatura. Assim que o corretor e o comprador assinarem, eu aprovo.",
+    message: true,
   },
   {
     id: "wait_signatures",
     label: "Esperar a assinatura do corretor e do comprador",
     running: "Esperando as assinaturas…",
     auto: true,
+    waits: true,
   },
   {
     id: "approve",
@@ -77,7 +96,31 @@ const STEPS = [
     button: "Escrever no chat",
     write: "chatMessage",
     skippable: true,
-    message: "O corretor e o comprador assinaram. Contrato aprovado.",
+    message: true,
+  },
+  {
+    id: "find_bill",
+    label: "Ver a parcela da corretagem no ERP",
+    running: "Procurando a parcela…",
+    write: "bill",
+    auto: true,
+  },
+  {
+    id: "bill",
+    label: "Gerar o boleto da corretagem",
+    running: "Gerando o boleto…",
+    button: "Gerar o boleto",
+    write: "bill",
+    skippable: true,
+  },
+  {
+    id: "send_bill",
+    label: "Mandar o boleto no chat",
+    running: "Mandando o boleto…",
+    button: "Mandar o boleto",
+    write: "bill",
+    skippable: true,
+    message: true,
   },
   {
     id: "release",
@@ -102,7 +145,7 @@ const HOLDS = [
   {
     id: "review",
     label: "O bot achou algo a resolver",
-    note: "Abrir as solicitações de correção e devolver o contrato ainda não é com o bot. Resolva no sistema de origem e peça para conferir de novo, devolva o contrato para a fila ou pare o bot.",
+    note: "Veja os motivos acima. Resolva no sistema de origem e peça para conferir de novo, devolva o contrato para a fila ou pare o bot.",
   },
   {
     id: "review_failed",
@@ -117,7 +160,7 @@ const HOLDS = [
   {
     id: "signature_late",
     label: "O corretor e o comprador não assinaram no prazo",
-    note: "Devolver o contrato com pendência de assinatura ainda não é com o bot. Se assinarem, o bot vê pelas notificações e pede o seu ok para aprovar. Você também pode pedir para olhar as assinaturas de novo, ou parar o bot e devolver o contrato no sistema de origem.",
+    note: "O bot continua atento às notificações e olha as assinaturas de tempos em tempos. Quando assinarem, ele pede o seu ok para aprovar. Você também pode pedir para olhar agora.",
   },
   {
     id: "moved",
@@ -129,6 +172,16 @@ const HOLDS = [
     label: "O contrato não voltou para a fila",
     note: "Confira o contrato no sistema de origem. Depois, tente devolver de novo ou pare o bot.",
   },
+  {
+    id: "bill_unread",
+    label: "O boleto não pôde ser visto no ERP",
+    note: "O contrato já está aprovado. Peça para procurar de novo daqui a pouco, ou encerre e mande o boleto pelo sistema de origem.",
+  },
+  {
+    id: "bill_missing",
+    label: "Nenhuma parcela da corretagem para cobrar",
+    note: "O contrato já está aprovado. Confira as parcelas no sistema de origem e peça para procurar de novo, ou encerre.",
+  },
 ];
 
 // What a person may decide, in the order of the buttons
@@ -137,6 +190,7 @@ const DECISIONS = [
   { id: "skip", label: "Pular" },
   { id: "review", label: "Conferir de novo" },
   { id: "look", label: "Olhar as assinaturas de novo" },
+  { id: "bill", label: "Procurar o boleto de novo" },
   { id: "release", label: "Devolver para a fila" },
   { id: "stop", label: "Parar o bot" },
 ];
@@ -145,6 +199,7 @@ const DECISIONS = [
 const ENDINGS = {
   done: "Aprovado pelo bot",
   released: "Devolvido para a fila",
+  passed: "Deixado para os conferentes",
   stopped: "Parado por uma pessoa",
   refused: "Não assumido",
   failed: "Não assumido",
@@ -169,24 +224,34 @@ function isActive(status) {
   return ACTIVE_STATUSES.includes(status);
 }
 
+// Up to the broker or the client: the bot only listens
+function isWait(kind) {
+  return find(kind)?.waits === true;
+}
+
 // Over, one way or the other: nothing more happens to the step
 function isSettled(status) {
   return status === "done" || status === "skipped";
 }
 
 // What comes after the last step ended. facts: steps, every step of the attendance in order, as
-// { kind, status }; integrates, whether the bot is the one to send the contract to the ERP; verdict,
-// the bot's latest opinion; status and signature, the contract's status and the state of its signature
-// as the bot last read them. Gives { step }, the next one; { hold }, when a person has to decide; or
-// { end }, how the attendance ends.
-function next({ steps, integrates, verdict, status, signature }) {
+// { kind, status, result }; integrates and integratesAfter, whether the bot is the one to send the
+// contract to the ERP, before the review or once it is approved; bills, whether it sends the bill of the
+// commission after the approval; integrated, whether the contract is in the ERP; verdict, the bot's
+// latest opinion; status and signature, the contract's status and the state of its signature as the bot
+// last read them. Gives { step }, the next one; { hold }, when a person has to decide; or { end }, how
+// the attendance ends.
+function next(facts) {
+  const { steps, integrates, verdict, status, signature } = facts;
   const last = steps.at(-1);
   const settled = (kind) =>
     steps.some((step) => step.kind === kind && isSettled(step.status));
   const latest = (kind) => steps.findLast((step) => step.kind === kind);
 
-  if (!settled("take")) {
-    return { end: last?.status === "refused" ? "refused" : "failed" };
+  if (latest("take")?.status !== "done") {
+    return {
+      end: { refused: "refused", skipped: "passed" }[last?.status] ?? "failed",
+    };
   }
 
   if (last.kind === "release") {
@@ -195,11 +260,8 @@ function next({ steps, integrates, verdict, status, signature }) {
       : { hold: "release_failed" };
   }
 
-  // Approved by the bot: only the notice is left
   if (settled("approve")) {
-    return settled("notify_approved")
-      ? { end: "done" }
-      : { step: "notify_approved" };
+    return afterApproval(facts, { last, settled, latest });
   }
 
   if (status !== ATTENDED_STATUS) {
@@ -216,7 +278,8 @@ function next({ steps, integrates, verdict, status, signature }) {
 
   const review = latest("review");
 
-  if (!review) {
+  // The broker answered: the contract is checked again
+  if (!review || (last.kind === "wait_broker" && last.status === "done")) {
     return { step: "review" };
   }
 
@@ -225,7 +288,9 @@ function next({ steps, integrates, verdict, status, signature }) {
   }
 
   if (!isClean(verdict)) {
-    return { hold: "review" };
+    return verdict === "pendency"
+      ? afterPendency(steps, review)
+      : { hold: "review" };
   }
 
   if (contractActionRules.isSigned(signature)) {
@@ -250,6 +315,90 @@ function next({ steps, integrates, verdict, status, signature }) {
     : { step: "wait_signatures" };
 }
 
+// Something for the broker to fix: the bot asks for it once and waits for the answer. Checked again with
+// the same things still to fix, it goes on waiting without repeating itself; with other things, it asks
+// again.
+function afterPendency(steps, review) {
+  const ask = steps.findLast((step) => step.kind === "ask_fix");
+
+  if (!ask) {
+    return { step: "ask_fix" };
+  }
+
+  if (steps.indexOf(ask) > steps.indexOf(review)) {
+    return (
+      {
+        done: { step: "wait_broker" },
+        skipped: { hold: "review" },
+      }[ask.status] ?? { step: "ask_fix" }
+    );
+  }
+
+  const asked = steps
+    .slice(0, steps.indexOf(ask))
+    .findLast((step) => step.kind === "review" && step.status === "done");
+
+  return ask.status === "done" && sameFixes(asked, review)
+    ? { step: "wait_broker" }
+    : { step: "ask_fix" };
+}
+
+function sameFixes(first, second) {
+  return (
+    JSON.stringify(first?.result?.fixes ?? null) ===
+    JSON.stringify(second?.result?.fixes ?? null)
+  );
+}
+
+// Approved by the bot: the ERP, where the contract only goes now, the notice and the bill of the
+// commission. The bill's installment is looked at before each try: one that already has a bill is not
+// issued again.
+function afterApproval(facts, { last, settled, latest }) {
+  if (facts.integratesAfter && !settled("integrate")) {
+    return { step: "integrate" };
+  }
+
+  if (!settled("notify_approved")) {
+    return { step: "notify_approved" };
+  }
+
+  if (
+    !willBill(facts) ||
+    settled("send_bill") ||
+    (last.kind === "bill" && last.status === "skipped")
+  ) {
+    return { end: "done" };
+  }
+
+  const found = latest("find_bill");
+
+  if (!found || (last.kind === "bill" && last.status !== "done")) {
+    return { step: "find_bill" };
+  }
+
+  if (found.status !== "done") {
+    return { hold: "bill_unread" };
+  }
+
+  if (!found.result?.installment) {
+    return { hold: "bill_missing" };
+  }
+
+  return found.result.installment.issued || settled("bill")
+    ? { step: "send_bill" }
+    : { step: "bill" };
+}
+
+// Whether a bill comes after the approval: the bot sends it and the contract is in the ERP, or goes
+// there first
+function willBill({ bills, integrated, integratesAfter, steps }) {
+  const left = steps.some(
+    (step) => step.kind === "integrate" && step.status === "skipped",
+  );
+
+  return bills && !left && (integrated !== false || integratesAfter);
+}
+
 // Where an open attendance stands: { step, hold }. step is the one on its way or waiting for the
 // go-ahead, or null when the bot stopped for a person (hold says why).
 function standing(facts) {
@@ -266,13 +415,19 @@ function standing(facts) {
 // done, only stopping: the step on its way ends first.
 function options(facts) {
   const { step, hold } = standing(facts);
-  const settled = (kind) =>
+  const done = (kind) =>
     facts.steps.some((item) => item.kind === kind && item.status === "done");
   const moving =
     step !== null &&
     (step.status === "queued" ||
-      (step.status === "running" && step.kind !== "wait_signatures"));
+      (step.status === "running" && !isWait(step.kind)));
   const allowed = [];
+
+  // Picked by the bot, and nothing done yet: a person lets it take the contract or leaves it to the
+  // reviewers
+  if (step?.kind === "take" && step.status === "waiting") {
+    return ["go", "skip"];
+  }
 
   if (!moving) {
     if (step?.status === "waiting") {
@@ -283,7 +438,10 @@ function options(facts) {
       }
     }
 
-    if (["review", "review_failed", "signature_unread"].includes(hold)) {
+    if (
+      ["review", "review_failed", "signature_unread"].includes(hold) ||
+      step?.kind === "wait_broker"
+    ) {
       allowed.push("review");
     }
 
@@ -291,7 +449,11 @@ function options(facts) {
       allowed.push("look");
     }
 
-    if (settled("take") && !settled("approve")) {
+    if (hold === "bill_unread" || hold === "bill_missing") {
+      allowed.push("bill");
+    }
+
+    if (done("take") && !done("approve")) {
       allowed.push("release");
     }
   }
@@ -310,7 +472,9 @@ const botAttendanceRules = {
   findHold,
   isClean,
   isActive,
+  isWait,
   isSettled,
+  willBill,
   next,
   standing,
   options,

@@ -25,6 +25,14 @@ const shutdown = new AbortController();
 // The panic button of the status page is looked at this often; while it is pressed, what runs stops
 // before its next request to the source system and nothing new reaches it (models/worker-pause.js)
 const PAUSE_CHECK_MS = 2_000;
+// Why the bot picked no contract at one of its times (models/bot-attendance.js)
+const PICK_SKIPS = {
+  writes_off: "the source system's writes are off",
+  limit: "it already took the day's limit of contracts",
+  busy: "it already has a contract in its hands",
+  none: "no contract awaiting review it has not attended yet",
+  stopped: "the worker is stopping",
+};
 let paused = false;
 let pause = new AbortController();
 // What was asked of the source system is logged this often, when anything was
@@ -164,11 +172,41 @@ await boss.work(
   },
 );
 
-// While the bot waits for the signatures of a contract, it is woken at every beat of the bell to read
-// the source system's notification center; with nothing to wait for, nothing is asked. A step left
-// with its go-ahead when the worker stopped goes on at the first beat.
+// While contracts of the bot wait for the broker or for the signatures, it is woken at every beat, and
+// the model says when it is time to read the source system's notification center (BOT_BELL_SECONDS); with
+// nothing to wait for, nothing is asked. A step left with its go-ahead when the worker stopped goes on at the first beat.
 await ringBell();
-const bellTimer = setInterval(ringBell, botAttendance.bellMs());
+const bellTimer = setInterval(ringBell, botAttendance.beatMs());
+
+// During the day, only where BOT_ATTENDANCE_CRON says when: the bot picks one contract awaiting review,
+// and a person says whether it takes it
+await boss.work(
+  queue.names.botPicks,
+  { pollingIntervalSeconds },
+  async ([job]) => {
+    if (paused) {
+      console.log("[worker] bot's pick skipped: the worker is stopped");
+      return;
+    }
+
+    try {
+      const picked = await botAttendance.pick({ signal: stopSignal(job) });
+
+      console.log(
+        picked.attendance
+          ? `[worker] the bot picked contract ${picked.sourceCode} and waits for the go-ahead`
+          : `[worker] bot's pick skipped: ${PICK_SKIPS[picked.skipped]}`,
+      );
+    } catch (error) {
+      console.error(`[worker] bot's pick failed: ${error.message}`);
+    }
+  },
+);
+
+const botPicks = await queue.scheduleBotPicks(boss);
+console.log(
+  botPicks ? `[worker] bot's picks at ${botPicks}` : "[worker] bot's picks off",
+);
 
 // Once a night: a reading, the chats of the contracts with a pendência and of the ones on their way, a
 // signature sweep of the same contracts, then the audit of the registrations and the bot's opinions
