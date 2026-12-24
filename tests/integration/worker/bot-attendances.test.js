@@ -505,6 +505,73 @@ describe("The review bot attending a contract", () => {
       await decide(id, { decision: "stop" });
     });
 
+    test("Told that a person already asked the broker, writes nothing of its own and waits for the answer all the same", async () => {
+      await read([awaiting(10)]);
+      source.setProposals([sourceProposal(10)]);
+      source.setPeople([sourcePerson(10, { mother: "" })]);
+      source.addNotification(notice(50, { contract: 10 }));
+
+      const { id } = await handOver(10);
+      await goAhead(id, "announce");
+      let attendance = await waitingFor(id, "ask_fix");
+      expect(attendance.options).toEqual([
+        "go",
+        "skip",
+        "asked",
+        "release",
+        "stop",
+      ]);
+
+      await decide(id, {
+        decision: "asked",
+        step_id: lastStep(attendance).id,
+      });
+      attendance = await until(
+        id,
+        (current) => lastStep(current).kind === "wait_broker",
+        "the wait for the broker",
+      );
+      expect(attendance).toMatchObject({
+        hold: null,
+        options: ["review", "release", "stop"],
+      });
+      // The words the bot had ready did not go, and are not kept as if they had
+      expect(attendance.steps.at(-2)).toMatchObject({
+        kind: "ask_fix",
+        status: "skipped",
+        text: null,
+        result: { asked: true },
+      });
+
+      // The broker answers and the same is missing: the bot goes on waiting, and still asks nothing
+      source.addNotification(notice(51, { contract: 10 }));
+      attendance = await until(
+        id,
+        (current) =>
+          current.steps.filter(({ kind }) => kind === "wait_broker").length ===
+          2,
+        "the second wait",
+      );
+      expect(kindsOf(attendance)).toEqual([
+        ["take", "done"],
+        ["announce", "done"],
+        ["review", "done"],
+        ["ask_fix", "skipped"],
+        ["wait_broker", "done"],
+        ["review", "done"],
+        ["wait_broker", "running"],
+      ]);
+
+      // Now it is filled in
+      source.setPeople([sourcePerson(10)]);
+      source.addNotification(notice(52, { contract: 10 }));
+      attendance = await waitingFor(id, "collect");
+      expect(attendance).toMatchObject({ verdict: "signature" });
+      expect(writes()).toEqual(["take", expect.stringMatching(/^chat: /)]);
+
+      await decide(id, { decision: "stop" });
+    });
+
     test("Takes another contract while the first waits for the signatures, and goes on with each at its notice", async () => {
       await read([awaiting(13), awaiting(14)]);
       source.setProposals([

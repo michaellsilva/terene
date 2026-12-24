@@ -37,6 +37,23 @@ async function waitingToAnnounce() {
   });
 }
 
+// The bot checked the contract, found something to fix and waits for the go-ahead to ask the broker
+async function waitingToAskFix() {
+  return seed.insertBotAttendance(1, {
+    verdict: "pendency",
+    steps: [
+      { kind: "take", status: "done" },
+      { kind: "announce", status: "done", text: GREETING },
+      {
+        kind: "review",
+        status: "done",
+        result: { verdict: "pendency", fixes: ["preencher nome da mãe"] },
+      },
+      { kind: "ask_fix", status: "waiting", text: "Falta o nome da mãe." },
+    ],
+  });
+}
+
 async function post(id, body, options) {
   return fetch(
     `${orchestrator.origin}/api/v1/bot-attendances/${id}/decisions`,
@@ -182,17 +199,83 @@ describe("POST /api/v1/bot-attendances/[id]/decisions", () => {
       ]);
     });
 
+    test("Told that a person already asked the broker, drops its own message and waits for the answer", async () => {
+      const id = await waitingToAskFix();
+
+      const response = await post(
+        id,
+        { decision: "asked", step_id: await lastStepId(id) },
+        await orchestrator.asWritingAdministrator(),
+      );
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        hold: null,
+        options: ["review", "release", "stop"],
+      });
+      expect((await stepsOf(id)).slice(-2)).toEqual([
+        { kind: "ask_fix", status: "skipped", text: null, decided: true },
+        { kind: "wait_broker", status: "running", text: null, decided: false },
+      ]);
+    });
+
+    test("Told so after a notice of the contract came, checks it again right away: the answer may be there", async () => {
+      const id = await waitingToAskFix();
+      // The bot asked for the go-ahead a minute ago, and the notice came after that
+      await database.query({
+        text: "UPDATE bot_attendance_steps SET created_at = now() - interval '1 minute' WHERE attendance_id = $1 AND kind = 'ask_fix';",
+        values: [id],
+      });
+      await database.query({
+        text: "UPDATE bot_attendances SET noticed_at = now(), notices = 1 WHERE id = $1;",
+        values: [id],
+      });
+
+      const response = await post(
+        id,
+        { decision: "asked", step_id: await lastStepId(id) },
+        await orchestrator.asWritingAdministrator(),
+      );
+
+      expect(response.status).toBe(200);
+      expect((await stepsOf(id)).slice(-2)).toEqual([
+        { kind: "ask_fix", status: "skipped", text: null, decided: true },
+        { kind: "review", status: "queued", text: null, decided: true },
+      ]);
+    });
+
+    test("Skipping the request, with nobody having asked, still stops the bot for a person", async () => {
+      const id = await waitingToAskFix();
+
+      const response = await post(
+        id,
+        { decision: "skip", step_id: await lastStepId(id) },
+        await orchestrator.asWritingAdministrator(),
+      );
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        hold: "review",
+        options: ["review", "release", "stop"],
+      });
+    });
+
     test("Refuses a decision that does not fit the attendance as it is", async () => {
       const id = await waitingToAnnounce();
 
       for (const [body, message] of [
         [
           { decision: "dance" },
-          "Informe a decisão em decision: go, skip, review, look, bill, release, stop.",
+          "Informe a decisão em decision: go, skip, asked, review, look, bill, release, stop.",
         ],
         [
           { decision: "look" },
           '"Olhar as assinaturas de novo" não vale para o atendimento como está agora.',
+        ],
+        // Only the request for a correction may have been made by a person already
+        [
+          { decision: "asked", step_id: await lastStepId(id) },
+          '"Já pedi" não vale para o atendimento como está agora.',
         ],
       ]) {
         const response = await post(

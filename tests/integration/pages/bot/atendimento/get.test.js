@@ -164,6 +164,44 @@ describe("GET /bot/atendimento", () => {
         expect(text).toContain("1 espera o seu ok");
       });
 
+      test("Shows the request for a correction with the way to say a person already made it", async () => {
+        const review = {
+          kind: "review",
+          status: "done",
+          result: { verdict: "pendency", fixes: ["preencher nome da mãe"] },
+        };
+        await seed.insertBotAttendance(3, {
+          verdict: "pendency",
+          steps: [
+            { kind: "take", status: "done" },
+            { kind: "announce", status: "done", text: "Olá, comecei." },
+            review,
+            { kind: "ask_fix", status: "skipped", result: { asked: true } },
+            { kind: "wait_broker", status: "done", result: { answered: true } },
+            {
+              ...review,
+              result: { verdict: "pendency", fixes: ["anexar certidão"] },
+            },
+            { kind: "ask_fix", status: "waiting", text: "Falta a certidão." },
+          ],
+        });
+
+        const text = textOf(await getPage("/bot/atendimento"));
+
+        expect(text).toContain(
+          "Pedir a correção ao corretor Já pedido por uma pessoa",
+        );
+        expect(text).toContain(
+          "Pedir a correção ao corretor Esperando o seu ok",
+        );
+        expect(text).toContain("Falta a certidão.");
+        expect(text).toContain("Escrever no chat");
+        expect(text).toContain("Já pedi");
+        expect(text).toContain(
+          "Com “Já pedi”, o bot não escreve e espera a resposta do corretor. Com “Pular”, ele para e espera você.",
+        );
+      });
+
       test("Shows the contract the bot picked, to take it or leave it to the reviewers", async () => {
         await seed.insertBotAttendance(1, {
           scheduled: true,

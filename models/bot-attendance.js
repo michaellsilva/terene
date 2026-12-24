@@ -396,10 +396,11 @@ async function findById(id, user) {
 }
 
 // What a person decides on an open attendance: { decision: "go", step_id, text } lets the step that
-// waits go ahead (with the message as they left it); "skip" leaves it out; "review" checks the contract
-// again; "look" looks at the signatures again after the time was up; "bill" looks for the bill's
-// installment again; "release" gives the contract back to the queue; "stop" ends the attendance and
-// leaves the contract as it is, once the step on its way ends.
+// waits go ahead (with the message as they left it); "skip" leaves it out; "asked" leaves the request
+// for a correction out because the person made it themself, and the bot waits for the broker all the
+// same; "review" checks the contract again; "look" looks at the signatures again after the time was up;
+// "bill" looks for the bill's installment again; "release" gives the contract back to the queue; "stop"
+// ends the attendance and leaves the contract as it is, once the step on its way ends.
 async function decide(id, input, user) {
   const before = await findById(id, user);
 
@@ -458,21 +459,42 @@ async function decide(id, input, user) {
       break;
     }
 
-    case "skip": {
+    // "asked": the person asked the broker themself. The words the bot had ready do not go, and are not
+    // kept as if they had.
+    case "skip":
+    case "asked": {
       if (input?.step_id !== waiting.id) {
         throw stale;
       }
 
+      const asked = decision.id === "asked";
       const moved = await database.query({
         text: `
           UPDATE bot_attendance_steps
-          SET status = 'skipped', decided_by = $2, decided_at = now(), finished_at = now()
+          SET status = 'skipped', decided_by = $2, decided_at = now(), finished_at = now(),
+            text = CASE WHEN $3::boolean THEN NULL ELSE text END,
+            result = CASE WHEN $3::boolean THEN '{"asked": true}'::jsonb ELSE result END
           WHERE id = $1 AND status = 'waiting';`,
-        values: [waiting.id, user.id],
+        values: [waiting.id, user.id, asked],
       });
 
       if (moved.rowCount === 0) {
         throw stale;
+      }
+
+      // A notice of the contract came since the bot checked it: the answer may be there already, and
+      // the wait would only hear the next one
+      if (
+        asked &&
+        before.noticed_at !== null &&
+        new Date(before.noticed_at) > new Date(waiting.created_at)
+      ) {
+        if (!(await addStep(id, "review", { userId: user.id }))) {
+          throw stale;
+        }
+
+        await wake();
+        break;
       }
 
       // The step after it may be one the bot does by itself
