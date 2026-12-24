@@ -4,7 +4,7 @@ import fakeSource from "#tests/fake-source.js";
 import fakeVision from "#tests/fake-vision.js";
 import orchestrator from "#tests/orchestrator.js";
 
-const { FILE, LINKED, sourceContract, sourcePerson } = fakeSource;
+const { FILE, LINKED, approvedToday, sourcePerson } = fakeSource;
 const { picture, pdf, scanned } = fakeDocuments;
 // What invented documents say, with the words tests/fake-source.profile.json recognizes each by
 const CARD = [
@@ -101,7 +101,7 @@ async function audited() {
 // One contract whose client attached an identity card, a paper under the same type and a birth
 // certificate: by the types, the proof of address is missing and the paper may be it
 async function readClientWith(paper) {
-  source.setContracts([sourceContract(1)]);
+  source.setContracts([approvedToday(1)]);
   const { id } = await orchestrator.requestReading();
   expect((await orchestrator.waitForReading(id)).status).toBe("done");
   source.setPeople([
@@ -300,7 +300,7 @@ describe("The audit of the registrations, with a model that looks at the documen
   });
 
   test("Asks nothing of the model when all that is missing is a document it cannot tell", async () => {
-    source.setContracts([sourceContract(1)]);
+    source.setContracts([approvedToday(1)]);
     const { id } = await orchestrator.requestReading();
     expect((await orchestrator.waitForReading(id)).status).toBe("done");
     // The spouse has no document attached, and whose identity card a file is, the model does not say:
@@ -338,7 +338,7 @@ describe("The audit of the registrations, with a model that looks at the documen
 
   describe("When the model does not answer", () => {
     test("Leaves the service alone after three files in a row, for the run to end", async () => {
-      source.setContracts([sourceContract(1)]);
+      source.setContracts([approvedToday(1)]);
       const { id } = await orchestrator.requestReading();
       expect((await orchestrator.waitForReading(id)).status).toBe("done");
       source.setPeople([

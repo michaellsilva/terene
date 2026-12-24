@@ -166,6 +166,24 @@ async function held(id, hold) {
   );
 }
 
+// As if the registration had been checked so many days earlier
+async function daysPass(id, days) {
+  await database.query({
+    text: `
+      UPDATE bot_attendance_steps SET finished_at = finished_at - $2 * interval '1 day'
+      WHERE attendance_id = $1 AND kind = 'review';
+    `,
+    values: [id, days],
+  });
+  await database.query({
+    text: `
+      UPDATE contract_audits SET audited_at = audited_at - $2 * interval '1 day'
+      WHERE contract_id = (SELECT contract_id FROM bot_attendances WHERE id = $1);
+    `,
+    values: [id, days],
+  });
+}
+
 function writes() {
   return source.state.writes.map((write) =>
     write.kind === "chat" ? `chat: ${write.body}` : write.kind,
@@ -618,6 +636,55 @@ describe("The review bot attending a contract", () => {
 
       await decide(first.id, { decision: "stop" });
       await decide(second.id, { decision: "stop" });
+    });
+
+    test("Checks the registration again when the signatures took more than two days, before the approval", async () => {
+      await read([awaiting(27)]);
+      source.setProposals([sourceProposal(27, [[127, REQUEST.open]])]);
+      source.setSignatures(
+        127,
+        signersOf({ broker: SIGNATURE.signed, buyer: SIGNATURE.waiting }),
+      );
+      source.setPeople([sourcePerson(27)]);
+
+      const { id } = await handOver(27);
+      await goAhead(id, "announce");
+      await until(
+        id,
+        (current) => lastStep(current).kind === "wait_signatures",
+        "the wait for the signatures",
+      );
+      await daysPass(id, 3);
+      source.setSignatures(127, signedBoth());
+      source.addNotification(notice(50, { contract: 27 }));
+
+      const checkedAgain = await waitingFor(id, "approve");
+      expect(kindsOf(checkedAgain).slice(-3)).toEqual([
+        ["wait_signatures", "done"],
+        ["review", "done"],
+        ["approve", "waiting"],
+      ]);
+
+      // The go-ahead comes days later: nothing is approved from what the registration was
+      await daysPass(id, 3);
+      await goAhead(id, "approve");
+      const stopped = await held(id, "review");
+
+      expect(lastStep(stopped)).toMatchObject({
+        kind: "approve",
+        status: "refused",
+        error: {
+          message:
+            "O cadastro foi conferido há mais de 2 dias. Confira de novo antes de aprovar. Nada foi aprovado.",
+        },
+      });
+      expect(stopped.verdict).toBe("recheck");
+      expect(stopped.options).toContain("review");
+      expect(writes()).not.toContain("approve");
+
+      await decide(id, { decision: "review" });
+      await waitingFor(id, "approve");
+      await decide(id, { decision: "stop" });
     });
 
     test("Once approved, sends it to the ERP and the broker the bill of the commission, each with a go-ahead", async () => {

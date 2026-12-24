@@ -8,9 +8,7 @@ import database from "#infra/database.js";
 // limits; an empty value takes the limit away.
 //
 // The rounds (signature sweeps, audit runs) stop at their share of a day's limit: the rest is kept for
-// one contract at a time, the menu, the row's refresh and the review bot. The registrations the daytime
-// audit reads (models/audit.js) are counted apart, with a limit of their own that is all theirs
-// (DAYTIME_REGISTRATION_DAILY_LIMIT): they never take the room of the night, the menu or the bot.
+// one contract at a time, the menu, the row's refresh and the review bot.
 const TIME_ZONE = "America/Sao_Paulo";
 const TODAY = `(now() AT TIME ZONE '${TIME_ZONE}')::date`;
 const KINDS = {
@@ -23,11 +21,6 @@ const KINDS = {
     setting: "REGISTRATION_DAILY_LIMIT",
     standard: 400,
     roundShare: 0.8,
-  },
-  daytime_registration: {
-    setting: "DAYTIME_REGISTRATION_DAILY_LIMIT",
-    standard: 200,
-    roundShare: 1,
   },
   // Not a request: how many contracts the review bot takes in a day (models/bot-attendance.js)
   bot_contract: {

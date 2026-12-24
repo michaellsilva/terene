@@ -314,11 +314,22 @@ function lowerFirst(label) {
     : label;
 }
 
+// Whether the registration was read after the contract was approved: a reading from before it does not
+// say what the review let through
+function readSinceApproval({ audited_at, approved_at }) {
+  return (
+    audited_at !== null &&
+    approved_at !== null &&
+    new Date(audited_at) >= new Date(approved_at)
+  );
+}
+
 const auditRules = {
   version: VERSION,
   verdicts: VERDICTS,
   scopes: SCOPES,
   defaultScope: "approved",
+  readSinceApproval,
   // The page opens on the contracts with something to fix
   defaultVerdict: "findings",
   allVerdicts: "all",

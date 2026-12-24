@@ -989,7 +989,7 @@ async function opinionNow(attendance) {
   const opinion = await review.ofContract(attendance.contract_id);
   await keepOpinion(attendance.id, opinion);
 
-  return opinion?.verdict ?? null;
+  return opinion;
 }
 
 async function collect({ attendance, step, connection }) {
@@ -1014,7 +1014,9 @@ async function collect({ attendance, step, connection }) {
     return await end(step, "done", { ...seen(current), already: true });
   }
 
-  if (!botAttendanceRules.isClean(await opinionNow(attendance))) {
+  const opinion = await opinionNow(attendance);
+
+  if (!botAttendanceRules.isClean(opinion?.verdict)) {
     return await refuse(
       step,
       "Apareceu algo a resolver desde a conferência. Nada foi enviado.",
@@ -1066,10 +1068,14 @@ async function approve({ attendance, step, connection }) {
     );
   }
 
-  if ((await opinionNow(attendance)) !== "approve") {
+  const opinion = await opinionNow(attendance);
+
+  if (opinion?.verdict !== "approve") {
     return await refuse(
       step,
-      "Apareceu algo a resolver desde a conferência. Nada foi aprovado.",
+      opinion?.reasons.every(({ kind }) => kind === "old_registration")
+        ? "O cadastro foi conferido há mais de 2 dias. Confira de novo antes de aprovar. Nada foi aprovado."
+        : "Apareceu algo a resolver desde a conferência. Nada foi aprovado.",
     );
   }
 

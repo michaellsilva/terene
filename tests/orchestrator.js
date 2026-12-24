@@ -320,16 +320,44 @@ async function waitForSignatureSweep(id) {
   }
 }
 
-// The audit is asked for by an administrator, who is the one who sees it
-// With a scope ("approved", "open") the run audits only that group of contracts
-async function requestAuditRun({ scope } = {}) {
+// Contracts on their way sent to the review bot, which reads each one again with its registration and
+// keeps its opinion: gives the bot's queue once nothing waits in it
+async function checkWithBot(sourceCodes) {
   const response = await fetch(
-    `${origin}/api/v1/audit-runs`,
+    `${origin}/api/v1/bot-reviews`,
     await asAdministrator({
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ scope }),
+      body: JSON.stringify({ source_codes: sourceCodes }),
     }),
+  );
+
+  if (response.status !== 201) {
+    throw new Error(`Bot review request returned ${response.status}`);
+  }
+
+  return retry(async () => {
+    const answer = await fetch(
+      `${origin}/api/v1/bot-reviews`,
+      await asAdministrator(),
+    );
+    const body = await answer.json();
+
+    if (
+      body.reviews.some(({ status }) => ["queued", "running"].includes(status))
+    ) {
+      throw new Error("The bot is still checking");
+    }
+
+    return body;
+  }, waitingFor(60));
+}
+
+// The audit is asked for by an administrator, who is the one who sees it: the contracts approved today
+async function requestAuditRun() {
+  const response = await fetch(
+    `${origin}/api/v1/audit-runs`,
+    await asAdministrator({ method: "POST" }),
   );
 
   if (response.status !== 201) {
@@ -339,8 +367,8 @@ async function requestAuditRun({ scope } = {}) {
   return response.json();
 }
 
-// Waits until the worker finishes the audit run, however it ends, and the bot's opinions it keeps after
-// the run ends (worker/index.js): a test that cleans the tables next would meet them half written
+// Waits until the worker finishes the audit run, however it ends, and its job, which may still be writing
+// after the run ends: a test that cleans the tables next would meet them half written
 async function waitForAuditRun(id) {
   return retry(fetchRun, waitingFor(30));
 
@@ -574,11 +602,6 @@ async function sendQueueRoundJob(day = "2026-12-22") {
   await queue.send(queue.names.reviewQueueRound, { day });
 }
 
-// The job pg-boss sends at each time of the daytime audit, which is off without DAYTIME_AUDIT_CRON
-async function sendDaytimeAuditJob() {
-  await queue.send(queue.names.daytimeAudit, null);
-}
-
 // The job pg-boss sends at each time of the bot's day, which is off without BOT_ATTENDANCE_CRON
 async function sendBotPickJob() {
   await queue.send(queue.names.botPicks, null);
@@ -659,12 +682,12 @@ const orchestrator = {
   waitForContractAction,
   requestDistribution,
   waitForDistribution,
+  checkWithBot,
   requestAuditRun,
   waitForAuditRun,
   sendNightlyJob,
   sendLaunchRoundJob,
   sendQueueRoundJob,
-  sendDaytimeAuditJob,
   sendBotPickJob,
   stopDatabase,
   startDatabase,

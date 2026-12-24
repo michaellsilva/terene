@@ -56,17 +56,15 @@ function latest(...moments) {
 
 // SQL: when the contract last went from one status to another, as the app saw it or as the external
 // system tells, or null. until: an SQL moment, to leave out what came after it.
-function movedAt({ until = "now()", from = null } = {}) {
-  const changes = `
-    SELECT max(seen_at) FROM contract_status_changes
-    WHERE contract_status_changes.contract_id = contracts.id AND seen_at <= ${until}`;
-
-  return from
-    ? `(${changes} AND previous_status = ANY(${from}))`
-    : `GREATEST(
-        (${changes} AND previous_status IS NOT NULL),
-        CASE WHEN contracts.status_since <= ${until} THEN contracts.status_since END
-      )`;
+function movedAt({ until = "now()" } = {}) {
+  return `GREATEST(
+    (
+      SELECT max(seen_at) FROM contract_status_changes
+      WHERE contract_status_changes.contract_id = contracts.id AND seen_at <= ${until}
+        AND previous_status IS NOT NULL
+    ),
+    CASE WHEN contracts.status_since <= ${until} THEN contracts.status_since END
+  )`;
 }
 
 const stillness = {

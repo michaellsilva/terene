@@ -1,3 +1,4 @@
+import database from "#infra/database.js";
 import authorization from "#models/authorization.js";
 import orchestrator from "#tests/orchestrator.js";
 import seed from "#tests/seed.js";
@@ -226,7 +227,7 @@ describe("GET /bot/parecer", () => {
 
         // The tabs of the bot's page, this one open
         expect(text).toContain(
-          "Conferir 0 na fila Parecer 1 pode aprovar Auditoria dos aprovados 0 com achados",
+          "Conferir 0 na fila Parecer 1 pode aprovar Auditoria dos aprovados 0 com achados hoje",
         );
         expect(html).toMatch(
           /<a (?=[^>]*aria-current="page")[^>]*href="\/bot\/parecer">Parecer</,
@@ -260,8 +261,9 @@ describe("GET /bot/parecer", () => {
         expect(text).toContain("Não sei 1 16,7% dos 6 em andamento");
         // The list
         expect(text).toContain("Pode aprovar 1 contrato");
-        expect(text).toContain(
-          "QD 01 LT 02 Corretor Um Atendente Ana Com pendência Pode aprovar",
+        // With when the registration was read, on the screen and not in a tooltip
+        expect(text).toMatch(
+          /QD 01 LT 02 Corretor Um Atendente Ana Com pendência Pode aprovar Cadastro lido em \d\d\/\d\d às \d\dh\d\d/,
         );
         expect(text).not.toContain("QD 01 LT 01");
         // Nothing was kept of what the bot said before: nothing to set next to the reviewers
@@ -275,8 +277,8 @@ describe("GET /bot/parecer", () => {
         expect(text).toContain(
           "QD 01 LT 01 Corretor Um Atendente Ana Com pendência Só falta assinatura Assinatura: falta o comprador",
         );
-        expect(text).toContain(
-          "QD 02 LT 01 Corretor Dois Atendente Bia Com pendência Conferir de novo Pedido que parece atendido: endereço secundário Corretor respondeu em 02/12 às 09h00",
+        expect(text).toMatch(
+          /QD 02 LT 01 Corretor Dois Atendente Bia Com pendência Conferir de novo Pedido que parece atendido: endereço secundário Cadastro lido em \d\d\/\d\d às \d\dh\d\d Corretor respondeu em 02\/12 às 09h00/,
         );
         expect(text).toContain(
           "QD 02 LT 02 Corretor Dois Atendente Bia Com pendência Tem pendência 1 contato de referência (mínimo 2) Pedido aberto no chat: documento de identidade Conferir nos anexos: certidão de nascimento Não enviado para assinatura",
@@ -289,6 +291,27 @@ describe("GET /bot/parecer", () => {
         );
         // The words of the request stay in the chat
         expect(text).not.toContain("ilegível");
+      });
+
+      test("Says to check again a contract whose registration was read days ago", async () => {
+        const setReadAt = (moment) =>
+          database.query({
+            text: `
+              UPDATE contract_audits SET audited_at = $1
+              FROM contracts
+              WHERE contracts.id = contract_audits.contract_id AND contracts.source_code = 1;
+            `,
+            values: [moment],
+          });
+        await setReadAt("2026-12-01T17:00:00Z");
+
+        const text = textOf(await getPage("/bot/parecer?parecer=recheck"));
+        await setReadAt(new Date().toISOString());
+
+        expect(text).toContain("0 de 6 em andamento podem ser aprovados");
+        expect(text).toContain(
+          "QD 01 LT 02 Corretor Um Atendente Ana Com pendência Conferir de novo Cadastro lido há mais de 2 dias Cadastro lido em 01/12 às 14h00",
+        );
       });
 
       test("Sets the bot next to what the reviewers did afterwards", async () => {

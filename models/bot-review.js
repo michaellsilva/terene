@@ -22,7 +22,8 @@ import visionCost from "#models/vision-cost.js";
 import workerPause from "#models/worker-pause.js";
 
 // The review bot's queue: contracts on their way that someone sent to the bot from its page, to be
-// checked now instead of at the nightly round. The worker takes them one at a time: it reads the
+// checked now. It is what reads the registration of a contract not approved yet: the nightly round only
+// reads its chat and its signatures. The worker takes them one at a time: it reads the
 // contract again (its line in the list, its chat and its signatures, whatever its status), audits the
 // registration of its client (with the attachments, and the model with vision where the worker has
 // one) and keeps the bot's opinion of it (models/review.js). Only reads the source system.
@@ -336,7 +337,7 @@ async function summarize(user) {
 // What the bot's page shows above its three tabs (send contracts and follow the queue, the opinions of
 // the contracts on their way, the audit of the approved ones), in the place chosen: the numbers of the
 // bot, the worker and its nightly round, how many contracts on their way the bot says can be approved
-// and how many approved ones have findings in the registration. A tab that loads one of those lists
+// and how many approved today have findings in the registration. A tab that loads one of those lists
 // itself hands over the promise of it (opinions, audits), so the list is read once.
 async function overview({
   user,
@@ -374,7 +375,7 @@ async function overview({
     // Stopped by the panic button, the worker refuses what is sent, whether it is on or not
     worker_state: paused ? "paused" : worker.state,
     ready: opinionList.verdict_counts.approve,
-    findings: auditList.verdict_counts.findings,
+    findings: auditList.today.findings,
     // Contracts the bot attends that wait for a person's go-ahead
     waiting,
   };

@@ -42,8 +42,6 @@ const QUEUES = {
   "launch-round": { retryLimit: 0, expireInSeconds: 300 },
   // At each time of the queue round the worker asks for a refresh of the review queue
   "review-queue-round": { retryLimit: 0, expireInSeconds: 300 },
-  // At each time of the daytime audit the worker asks for a run of a few approved contracts
-  "daytime-audit": { retryLimit: 0, expireInSeconds: 300 },
 };
 
 // How often the worker looks for a new job in each queue: every second, or every QUEUE_POLLING_SECONDS,
@@ -135,23 +133,14 @@ async function scheduleReviewQueueRound(boss) {
   return `${cron} (${NIGHTLY_TIME_ZONE})`;
 }
 
-// The daytime audit (models/audit.js), in Brasília's time: a few approved contracts at each time. It adds
-// to what the source system gets in business hours, so it only runs where DAYTIME_AUDIT_CRON says when.
-// "" where it is off: the nightly audit reads the approved contracts too then.
-function daytimeAuditCron() {
-  return (process.env.DAYTIME_AUDIT_CRON ?? "").trim();
-}
+// The schedules of earlier versions: pg-boss keeps a schedule in the database until someone takes it out.
+// The daytime audit went when the audit became a button.
+const RETIRED_SCHEDULES = ["daytime-audit"];
 
-async function scheduleDaytimeAudit(boss) {
-  const cron = daytimeAuditCron();
-
-  if (cron === "") {
-    await boss.unschedule("daytime-audit");
-    return null;
+async function dropRetiredSchedules(boss) {
+  for (const name of RETIRED_SCHEDULES) {
+    await boss.unschedule(name);
   }
-
-  await boss.schedule("daytime-audit", cron, null, { tz: NIGHTLY_TIME_ZONE });
-  return `${cron} (${NIGHTLY_TIME_ZONE})`;
 }
 
 // The times at which the review bot picks a contract by itself (models/bot-attendance.js), in Brasília's
@@ -228,7 +217,6 @@ const queue = {
     nightlyRefresh: "nightly-refresh",
     launchRound: "launch-round",
     reviewQueueRound: "review-queue-round",
-    daytimeAudit: "daytime-audit",
   },
   createQueues,
   pollingSeconds,
@@ -236,9 +224,8 @@ const queue = {
   scheduleNightly,
   scheduleLaunchRound,
   scheduleReviewQueueRound,
-  daytimeAuditCron,
-  scheduleDaytimeAudit,
   scheduleBotPicks,
+  dropRetiredSchedules,
   send,
 };
 

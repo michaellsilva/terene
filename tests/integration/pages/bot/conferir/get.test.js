@@ -120,7 +120,7 @@ describe("GET /bot/conferir", () => {
 
         // The tabs of the bot's page, this one open
         expect(text).toContain(
-          "Painel Conferir 1 na fila Parecer 0 podem aprovar Auditoria dos aprovados 0 com achados",
+          "Painel Conferir 1 na fila Parecer 0 podem aprovar Auditoria dos aprovados 0 com achados hoje",
         );
         expect(html).toMatch(
           /<a (?=[^>]*aria-current="page")[^>]*href="\/bot\/conferir">Conferir</,

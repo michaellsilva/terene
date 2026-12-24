@@ -1,3 +1,4 @@
+import database from "#infra/database.js";
 import authorization from "#models/authorization.js";
 import orchestrator from "#tests/orchestrator.js";
 import seed from "#tests/seed.js";
@@ -52,6 +53,7 @@ beforeAll(async () => {
     verdict,
     findings,
     facts,
+    at: "2026-12-01T17:00:00Z",
   });
   await seed.insertContracts(readingId, [
     [
@@ -116,7 +118,7 @@ beforeAll(async () => {
       "approved",
       null,
       null,
-      { error: REFUSED },
+      { error: REFUSED, at: "2026-12-01T17:00:00Z" },
     ],
     [
       7,
@@ -199,6 +201,13 @@ async function get(query = "", options) {
   );
 }
 
+// "2026-12-24", today in Brasília
+function today() {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Sao_Paulo",
+  }).format(new Date());
+}
+
 const codesOf = (body) =>
   body.contracts.map((contract) => contract.source_code);
 
@@ -225,7 +234,7 @@ describe("GET /api/v1/audits", () => {
 
   describe("Administrator", () => {
     test("Gets the approved contracts with findings, and the counts of all the approved", async () => {
-      const response = await get();
+      const response = await get("?period=all");
       expect(response.status).toBe(200);
       expect(response.headers.get("cache-control")).toBe("no-store");
 
@@ -252,6 +261,9 @@ describe("GET /api/v1/audits", () => {
         development: null,
         scope: "approved",
         scope_counts: { approved: 7, open: 2 },
+        period: "all",
+        // Nobody knows when these were approved
+        today: { day: today(), total: 0, audited: 0, findings: 0 },
         verdict: "findings",
         verdict_counts: {
           all: 7,
@@ -334,6 +346,7 @@ describe("GET /api/v1/audits", () => {
             reviewer: "Atendente Ana",
             status: "approved",
             sent_at: "2026-12-01T13:00:00.000Z",
+            approved_at: null,
             verdict: "findings",
             findings: [BLANK_MOTHER, NO_SECOND_ADDRESS],
             facts: { person: "found" },
@@ -352,13 +365,13 @@ describe("GET /api/v1/audits", () => {
     });
 
     test("Never shows the client's name", async () => {
-      const response = await get("?verdict=all");
+      const response = await get("?verdict=all&period=all");
 
       expect(await response.text()).not.toContain("Cliente Secreto");
     });
 
     test("With every verdict, by block and lot", async () => {
-      const responseBody = await (await get("?verdict=all")).json();
+      const responseBody = await (await get("?verdict=all&period=all")).json();
 
       expect(codesOf(responseBody)).toEqual([2, 1, 3, 4, 5, 6, 21]);
       expect(
@@ -395,12 +408,12 @@ describe("GET /api/v1/audits", () => {
     });
 
     test("With one verdict", async () => {
-      expect(codesOf(await (await get("?verdict=unknown")).json())).toEqual([
-        4,
-      ]);
-      expect(codesOf(await (await get("?verdict=unaudited")).json())).toEqual([
-        5, 6,
-      ]);
+      expect(
+        codesOf(await (await get("?verdict=unknown&period=all")).json()),
+      ).toEqual([4]);
+      expect(
+        codesOf(await (await get("?verdict=unaudited&period=all")).json()),
+      ).toEqual([5, 6]);
     });
 
     test("With the contracts still on their way", async () => {
@@ -480,7 +493,9 @@ describe("GET /api/v1/audits", () => {
 
     test("With one city and development", async () => {
       const responseBody = await (
-        await get("?city=Cidade+Beta&development=Jardim+Beta&verdict=all")
+        await get(
+          "?city=Cidade+Beta&development=Jardim+Beta&verdict=all&period=all",
+        )
       ).json();
 
       expect(responseBody).toMatchObject({
@@ -514,6 +529,15 @@ describe("GET /api/v1/audits", () => {
           'Resultado desconhecido: use "all", "findings", "clear", "unknown", "unaudited".',
       });
     });
+
+    test("With a period that does not exist", async () => {
+      const response = await get("?period=ontem");
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        name: "ValidationError",
+        message: 'Período desconhecido: use "today", "all".',
+      });
+    });
   });
 
   describe("Administrator limited to some cities", () => {
@@ -524,7 +548,7 @@ describe("GET /api/v1/audits", () => {
       });
 
       const responseBody = await (
-        await get("?verdict=all", { headers: { cookie } })
+        await get("?verdict=all&period=all", { headers: { cookie } })
       ).json();
 
       expect(responseBody).toMatchObject({
@@ -552,7 +576,7 @@ describe("GET /api/v1/audits", () => {
       });
 
       const responseBody = await (
-        await get("?verdict=all", { headers: { cookie } })
+        await get("?verdict=all&period=all", { headers: { cookie } })
       ).json();
 
       expect(responseBody).toMatchObject({
@@ -563,6 +587,81 @@ describe("GET /api/v1/audits", () => {
         reviewers: [],
         contracts: [],
       });
+    });
+  });
+
+  // Last, since it moves the approvals of some contracts to today
+  describe("With contracts approved today", () => {
+    beforeAll(async () => {
+      // The registration of the first was read after the approval; of the second, before it; the fifth
+      // was never read. The third one was approved yesterday.
+      await database.query(`
+        UPDATE contracts SET status_since = CASE source_code
+          WHEN 3 THEN date_trunc('day', now() AT TIME ZONE 'America/Sao_Paulo')
+            AT TIME ZONE 'America/Sao_Paulo' - interval '1 second'
+          ELSE now()
+        END
+        WHERE source_code IN (1, 2, 3, 5, 21);
+      `);
+      await database.query(`
+        UPDATE contract_audits SET audited_at = now() + interval '1 second'
+        FROM contracts
+        WHERE contracts.id = contract_audits.contract_id AND contracts.source_code IN (1, 21);
+      `);
+    });
+
+    test("Gets only them unless asked for all, with how many were read since the approval", async () => {
+      const responseBody = await (await get("?verdict=all")).json();
+
+      expect(codesOf(responseBody)).toEqual([2, 1, 5, 21]);
+      expect(responseBody).toMatchObject({
+        period: "today",
+        today: { day: today(), total: 4, audited: 2, findings: 2 },
+        // The places count every approved one, so the city chosen in another tab is still here
+        cities: [
+          { name: "Cidade Alfa", total: 6 },
+          { name: "Cidade Beta", total: 1 },
+        ],
+        scope_counts: { approved: 7, open: 2 },
+        verdict_counts: {
+          all: 4,
+          findings: 2,
+          clear: 1,
+          unknown: 0,
+          unaudited: 1,
+        },
+      });
+      expect(responseBody.contracts[0].approved_at).toEqual(expect.any(String));
+    });
+
+    test("Counts the day of the city chosen, whatever the period", async () => {
+      const responseBody = await (
+        await get("?city=Cidade+Beta&verdict=all&period=all")
+      ).json();
+
+      expect(responseBody.today).toEqual({
+        day: today(),
+        total: 1,
+        audited: 1,
+        findings: 1,
+      });
+    });
+
+    test("Counts the day of the cities the account sees", async () => {
+      const { cookie } = await orchestrator.createAuthenticatedUser({
+        features: authorization.features.privileged,
+        cities: ["20"],
+      });
+      const responseBody = await (
+        await get("?verdict=all", { headers: { cookie } })
+      ).json();
+
+      expect(responseBody.today).toMatchObject({ total: 1 });
+      expect(codesOf(responseBody)).toEqual([21]);
+    });
+
+    test("The contracts on their way have no period", async () => {
+      expect(codesOf(await (await get("?scope=open")).json())).toEqual([7, 9]);
     });
   });
 });

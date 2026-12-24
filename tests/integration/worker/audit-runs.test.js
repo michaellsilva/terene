@@ -6,8 +6,16 @@ import fakeDocuments from "#tests/fake-documents.js";
 import fakeSource from "#tests/fake-source.js";
 import orchestrator from "#tests/orchestrator.js";
 
-const { STATUS, PERSON, PHONE, LINKED, FILE, sourceContract, sourcePerson } =
-  fakeSource;
+const {
+  STATUS,
+  PERSON,
+  PHONE,
+  LINKED,
+  FILE,
+  sourceContract,
+  approvedToday,
+  sourcePerson,
+} = fakeSource;
 const HTTP_500 =
   "O sistema de origem recusou a consulta do cadastro do cliente (HTTP 500).";
 const { picture, pdf, scanned } = fakeDocuments;
@@ -80,8 +88,8 @@ async function read(contracts) {
   return reading;
 }
 
-async function audit(options) {
-  const { id } = await orchestrator.requestAuditRun(options);
+async function audit() {
+  const { id } = await orchestrator.requestAuditRun();
   return orchestrator.waitForAuditRun(id);
 }
 
@@ -157,19 +165,33 @@ function married(id, spouse, overrides = {}) {
   });
 }
 
+// The clients whose registration the runs asked for: each is first searched by the seller of the contract
+function searchedClients() {
+  return source.state.peopleSearches
+    .filter(({ seller }) => seller !== "")
+    .map(({ name }) => name)
+    .sort();
+}
+
 describe("Worker process", () => {
   describe("Auditing the registration of the clients", () => {
     test("Reads the registration of each contract's client and saves what is missing", async () => {
       const reading = await read([
-        sourceContract(1),
-        sourceContract(2),
-        sourceContract(3),
-        sourceContract(4),
-        sourceContract(5),
-        sourceContract(6),
-        sourceContract(7),
-        sourceContract(8),
-        sourceContract(9, { review: { status: STATUS.pending } }),
+        approvedToday(1),
+        approvedToday(2),
+        approvedToday(3),
+        approvedToday(4),
+        approvedToday(5),
+        approvedToday(6),
+        approvedToday(7),
+        approvedToday(8),
+        approvedToday(9),
+        // Neither the ones on their way nor the ones approved another day
+        sourceContract(11, { review: { status: STATUS.pending } }),
+        sourceContract(12, {
+          review: { status: STATUS.approved, since: "2026-12-01T11:00:00" },
+        }),
+        sourceContract(13),
         sourceContract(10, { review: { status: STATUS.cancelled } }),
       ]);
       const spouse6 = spouseOf(6);
@@ -222,7 +244,7 @@ describe("Worker process", () => {
       expect(result).toEqual({
         id: result.id,
         status: "done",
-        scope: null,
+        scope: "approved",
         reading_id: reading.id,
         reading_finished_at: reading.finished_at,
         target_count: 9,
@@ -256,6 +278,7 @@ describe("Worker process", () => {
         6: "clear",
         7: "findings",
         8: "findings",
+        9: "findings",
       });
       expect(contracts[1]).toEqual({
         source_code: 1,
@@ -268,6 +291,7 @@ describe("Worker process", () => {
         reviewer: "Conferente Teste",
         status: "approved",
         sent_at: "2026-12-01T13:00:00.000Z",
+        approved_at: contracts[1].approved_at,
         verdict: "clear",
         findings: [],
         facts: {
@@ -342,17 +366,40 @@ describe("Worker process", () => {
         },
       ]);
 
-      // The counts of the approved ones, whatever the verdict asked for
-      expect(approved.scope_counts).toEqual({ approved: 8, open: 1 });
+      expect(contracts[9].findings).toEqual([
+        {
+          kind: "missing_attachment",
+          id: "address_proof",
+          label: "Comprovante de endereço",
+          kinds: ["address_proof"],
+          certain: true,
+        },
+        {
+          kind: "missing_attachment",
+          id: "birth_certificate",
+          label: "Certidão de nascimento",
+          kinds: ["birth_certificate"],
+          certain: true,
+        },
+      ]);
+
+      // The counts of the ones approved today, whatever the verdict asked for, and of all of them
+      expect(approved.scope_counts).toEqual({ approved: 11, open: 1 });
       expect(approved.verdict_counts).toEqual({
-        all: 8,
-        findings: 6,
+        all: 9,
+        findings: 7,
         clear: 2,
         unknown: 0,
         unaudited: 0,
       });
       // The most common findings first
-      expect(approved.finding_counts.slice(0, 2)).toEqual([
+      expect(approved.finding_counts.slice(0, 3)).toEqual([
+        {
+          key: "missing_attachment:address_proof",
+          label: "Falta anexar: comprovante de endereço",
+          group: "attachment",
+          count: 2,
+        },
         {
           key: "missing_attachment:spouse_identity",
           label: "Falta anexar: documento do cônjuge",
@@ -375,34 +422,11 @@ describe("Worker process", () => {
       expect(approved.reviewers).toEqual([
         {
           reviewer: "Conferente Teste",
-          total: 8,
-          findings: 6,
+          total: 9,
+          findings: 7,
           clear: 2,
           unknown: 0,
           unaudited: 0,
-        },
-      ]);
-
-      // The contract still on its way is audited too; the cancelled one is not
-      const open = await list({ scope: "open" });
-
-      expect(open.contracts.map((contract) => contract.source_code)).toEqual([
-        9,
-      ]);
-      expect(open.contracts[0].findings).toEqual([
-        {
-          kind: "missing_attachment",
-          id: "address_proof",
-          label: "Comprovante de endereço",
-          kinds: ["address_proof"],
-          certain: true,
-        },
-        {
-          kind: "missing_attachment",
-          id: "birth_certificate",
-          label: "Certidão de nascimento",
-          kinds: ["birth_certificate"],
-          certain: true,
         },
       ]);
 
@@ -416,7 +440,7 @@ describe("Worker process", () => {
     });
 
     test("Keeps no personal data of the registration", async () => {
-      await read([sourceContract(1), sourceContract(2)]);
+      await read([approvedToday(1), approvedToday(2)]);
       const spouse = spouseOf(2, { mother: "" });
       source.setPeople([
         sourcePerson(1, { mother: "" }),
@@ -454,11 +478,11 @@ describe("Worker process", () => {
 
     test("Says it could not tell when the client is not found or has a namesake", async () => {
       await read([
-        sourceContract(1),
-        sourceContract(2),
-        sourceContract(4),
-        sourceContract(5),
-        sourceContract(6),
+        approvedToday(1),
+        approvedToday(2),
+        approvedToday(4),
+        approvedToday(5),
+        approvedToday(6),
       ]);
       source.setPeople([
         // 1: nobody with the name. 2: two people with the name, of the same seller
@@ -557,10 +581,10 @@ describe("Worker process", () => {
 
     test("Audits a company's registration by the rules of a company", async () => {
       await read([
-        sourceContract(1),
-        sourceContract(2),
-        sourceContract(3),
-        sourceContract(4),
+        approvedToday(1),
+        approvedToday(2),
+        approvedToday(3),
+        approvedToday(4),
       ]);
       const first = representativeOf(1);
       const third = representativeOf(3, { files: [FILE.identity] });
@@ -645,7 +669,7 @@ describe("Worker process", () => {
     });
 
     test("Reads a company's registration in every run, and a person's only when something may have changed", async () => {
-      await read([sourceContract(1), sourceContract(2)]);
+      await read([approvedToday(1), approvedToday(2)]);
       const representative = representativeOf(1);
       source.setPeople([
         companyOf(1, representative),
@@ -667,100 +691,125 @@ describe("Worker process", () => {
       ).toEqual(["Cliente 1"]);
     });
 
-    test("Reads again what may have changed, and leaves alone the approved contracts with nothing to fix", async () => {
-      await read([
-        sourceContract(1),
-        sourceContract(2),
-        sourceContract(3, { review: { status: STATUS.inReview } }),
-        sourceContract(4),
-      ]);
+    test("Reads again the ones with something to fix, and leaves alone the ones with nothing to fix", async () => {
+      const contracts = [1, 2, 3].map((id) => approvedToday(id));
+      await read(contracts);
       source.setPeople([
         sourcePerson(1),
         sourcePerson(2, { mother: "" }),
-        sourcePerson(3),
-        // 4: not found
+        // 3: not found
       ]);
 
-      const first = await audit();
-      expect(first.target_count).toBe(4);
+      expect((await audit()).target_count).toBe(3);
 
       source.state.peopleSearches.length = 0;
       // The broker fixed the registration of the second contract
-      source.setPeople([sourcePerson(1), sourcePerson(2), sourcePerson(3)]);
+      source.setPeople([sourcePerson(1), sourcePerson(2)]);
 
-      const second = await audit();
-
-      expect(second).toMatchObject({
+      expect(await audit()).toMatchObject({
         status: "done",
-        target_count: 3,
-        audited_count: 3,
+        target_count: 2,
+        audited_count: 2,
       });
-      expect(
-        source.state.peopleSearches
-          .filter(({ seller }) => seller !== "")
-          .map(({ name }) => name)
-          .sort(),
-      ).toEqual(["Cliente 2", "Cliente 3", "Cliente 4"]);
+      expect(searchedClients()).toEqual(["Cliente 2", "Cliente 3"]);
       expect(verdictsOf(await list())).toEqual({
         1: "clear",
         2: "clear",
-        4: "unknown",
+        3: "unknown",
       });
-
-      // The contract on its way had nothing to fix, so it is not read again once approved
-      source.state.peopleSearches.length = 0;
-      await read([
-        sourceContract(1),
-        sourceContract(2),
-        sourceContract(3),
-        sourceContract(4),
-      ]);
-
-      const third = await audit();
-
-      expect(third.target_count).toBe(1);
-      expect(
-        source.state.peopleSearches
-          .filter(({ seller }) => seller !== "")
-          .map(({ name }) => name),
-      ).toEqual(["Cliente 4"]);
     });
 
-    test("Audits only the group of contracts asked for", async () => {
-      await read([
-        sourceContract(1),
-        sourceContract(2, { review: { status: STATUS.inReview } }),
-        sourceContract(3, { review: { status: STATUS.pending } }),
-      ]);
-      source.setPeople([1, 2, 3].map((id) => sourcePerson(id)));
+    test("Reads again a registration read before the approval, whatever it had then", async () => {
+      await read([approvedToday(1), approvedToday(2)]);
+      source.setPeople([sourcePerson(1), sourcePerson(2)]);
+      await audit();
 
-      const open = await audit({ scope: "open" });
+      // As if the bot had read the first one the day before, with the contract still on its way
+      await database.query(`
+        UPDATE contract_audits SET
+          audited_at = audited_at - interval '1 day', checked_at = checked_at - interval '1 day'
+        FROM contracts
+        WHERE contracts.id = contract_audits.contract_id AND contracts.source_code = 1;
+      `);
+      expect((await list()).today).toMatchObject({ total: 2, audited: 1 });
 
-      expect(open).toMatchObject({
+      source.state.peopleSearches.length = 0;
+      source.setPeople([sourcePerson(1, { mother: "" }), sourcePerson(2)]);
+
+      expect((await audit()).target_count).toBe(1);
+      expect(searchedClients()).toEqual(["Cliente 1"]);
+
+      const audits = await list();
+
+      expect(verdictsOf(audits)).toEqual({ 1: "findings", 2: "clear" });
+      expect(audits.today).toMatchObject({ total: 2, audited: 2, findings: 1 });
+    });
+
+    test("Reads only the contracts approved on the day, by Brasília's time", async () => {
+      await read([1, 2, 3, 4, 5].map((id) => sourceContract(id)));
+      source.setPeople([1, 2, 3, 4, 5].map((id) => sourcePerson(id)));
+      // The first and the last second of the day, and the ones next to them. The fifth has no time of
+      // approval anywhere.
+      await database.query(`
+        UPDATE contracts SET status_since = midnight + CASE source_code
+          WHEN 1 THEN interval '-1 second'
+          WHEN 2 THEN interval '0 seconds'
+          WHEN 3 THEN interval '1 day - 1 second'
+          WHEN 4 THEN interval '1 day'
+        END
+        FROM (
+          SELECT date_trunc('day', now() AT TIME ZONE 'America/Sao_Paulo')
+            AT TIME ZONE 'America/Sao_Paulo' AS midnight
+        ) AS today;
+      `);
+
+      expect(await audit()).toMatchObject({
         status: "done",
-        scope: "open",
         target_count: 2,
         waiting_count: 0,
-        audited_count: 2,
       });
-      expect(verdictsOf(await list())).toEqual({ 1: "unaudited" });
-      expect(verdictsOf(await list({ scope: "open" }))).toEqual({
+      expect(searchedClients()).toEqual(["Cliente 2", "Cliente 3"]);
+      expect(verdictsOf(await list({ period: "all" }))).toEqual({
+        1: "unaudited",
         2: "clear",
         3: "clear",
+        4: "unaudited",
+        5: "unaudited",
       });
+    });
 
-      const approved = await audit({ scope: "approved" });
+    test("Goes by when the app saw the approval where the source system does not tell its time", async () => {
+      const pending = (id) =>
+        sourceContract(id, { review: { status: STATUS.pending } });
 
-      expect(approved).toMatchObject({
-        scope: "approved",
-        target_count: 1,
-        audited_count: 1,
+      await read([pending(1), sourceContract(2)]);
+      await read([sourceContract(1), sourceContract(2)]);
+      source.setPeople([sourcePerson(1), sourcePerson(2)]);
+
+      // The second one was already approved when the app first saw it
+      expect((await audit()).target_count).toBe(1);
+      expect(searchedClients()).toEqual(["Cliente 1"]);
+    });
+
+    test("Ends at once on a day without approvals", async () => {
+      await read([
+        sourceContract(1, { review: { status: STATUS.pending } }),
+        sourceContract(2),
+      ]);
+      source.setPeople([sourcePerson(1), sourcePerson(2)]);
+
+      expect(await audit()).toMatchObject({
+        status: "done",
+        target_count: 0,
+        waiting_count: 0,
+        audited_count: 0,
+        cities: [],
       });
-      expect(verdictsOf(await list())).toEqual({ 1: "clear" });
+      expect(source.state.peopleSearches).toEqual([]);
     });
 
     test("Keeps the verdict of a registration the external system refuses, with the reason", async () => {
-      await read([sourceContract(1), sourceContract(2), sourceContract(3)]);
+      await read([approvedToday(1), approvedToday(2), approvedToday(3)]);
       source.setPeople([
         sourcePerson(1, { mother: "" }),
         sourcePerson(2, { mother: "" }),
@@ -830,7 +879,7 @@ describe("Worker process", () => {
 
     test("Stops when the external system refuses eight registrations in a row", async () => {
       const ids = Array.from({ length: 10 }, (_, index) => index + 1);
-      await read(ids.map((id) => sourceContract(id)));
+      await read(ids.map((id) => approvedToday(id)));
       source.setPeople(ids.map((id) => sourcePerson(id)));
 
       for (const id of ids) {
@@ -856,7 +905,7 @@ describe("Worker process", () => {
     });
 
     test("Refuses a registration without a field the profile names, instead of calling it blank", async () => {
-      await read([sourceContract(1), sourceContract(2)]);
+      await read([approvedToday(1), approvedToday(2)]);
       const changed = sourcePerson(1);
       delete changed.mother;
       source.setPeople([changed, sourcePerson(2)]);
@@ -880,7 +929,7 @@ describe("Worker process", () => {
     });
 
     test("Signs in again when the session ends in the middle", async () => {
-      await read([sourceContract(1), sourceContract(2)]);
+      await read([approvedToday(1), approvedToday(2)]);
       source.setPeople([sourcePerson(1), sourcePerson(2)]);
       const signInsBefore = source.state.signIns;
       source.state.personDelay = 50;
@@ -905,7 +954,7 @@ describe("Worker process", () => {
     });
 
     test("Only reads the registration: no other path of the external system is called", async () => {
-      await read([sourceContract(1)]);
+      await read([approvedToday(1)]);
       source.setPeople([sourcePerson(1)]);
       source.state.requests.length = 0;
 
@@ -922,7 +971,7 @@ describe("Worker process", () => {
 
   describe("Reading the attached documents", () => {
     test("Finds a required document attached under another type, or inside another file", async () => {
-      await read([sourceContract(1), sourceContract(2), sourceContract(3)]);
+      await read([approvedToday(1), approvedToday(2), approvedToday(3)]);
       source.setPeople([
         // The bill went in as a second identity document
         sourcePerson(1, {
@@ -988,7 +1037,7 @@ describe("Worker process", () => {
     });
 
     test("Says a document is missing only when every attachment was read and is something else", async () => {
-      await read([1, 2, 3, 4, 5, 6].map((id) => sourceContract(id)));
+      await read([1, 2, 3, 4, 5, 6].map((id) => approvedToday(id)));
       const spouse = spouseOf(6, { files: [] });
       source.setPeople([
         // Two cards and a certificate, all read: no proof of address
@@ -1082,7 +1131,7 @@ describe("Worker process", () => {
     });
 
     test("Leaves the attachments alone when nothing is missing by their types", async () => {
-      await read([sourceContract(1)]);
+      await read([approvedToday(1)]);
       source.setPeople([
         sourcePerson(1, {
           files: [
@@ -1103,7 +1152,7 @@ describe("Worker process", () => {
     });
 
     test("Reads a file only from the system's own host, without the session, and keeps nothing of it", async () => {
-      await read([sourceContract(1)]);
+      await read([approvedToday(1)]);
       // The same server under another name: reachable, but not the host of the system
       const elsewhere = new URL(process.env.SOURCE_URL);
       elsewhere.hostname = "localhost";
@@ -1185,7 +1234,7 @@ describe("Worker process", () => {
     // The first registration has nothing missing; the second has a paper to spare, which the fake
     // profile does not recognize
     async function auditTwoContracts() {
-      await read([sourceContract(1), sourceContract(2)]);
+      await read([approvedToday(1), approvedToday(2)]);
       source.setPeople([
         sourcePerson(1),
         sourcePerson(2, {
@@ -1274,128 +1323,69 @@ describe("Worker process", () => {
       worker = await orchestrator.startWorker();
     });
 
-    test("Leaves the contracts past the limit for the next run, the ones on their way and the newest first", async () => {
-      await read([
-        sourceContract(1, { review: { status: STATUS.pending } }),
-        sourceContract(2),
-        sourceContract(3),
-        sourceContract(4),
-      ]);
-      source.setPeople([1, 2, 3, 4].map((id) => sourcePerson(id)));
+    test("Leaves the contracts past the limit for the next run, the newest first", async () => {
+      await read([1, 2, 3].map((id) => approvedToday(id)));
+      source.setPeople([1, 2, 3].map((id) => sourcePerson(id)));
 
-      const first = await audit();
-
-      expect(first).toMatchObject({
+      expect(await audit()).toMatchObject({
         status: "done",
         target_count: 2,
-        waiting_count: 2,
+        waiting_count: 1,
         audited_count: 2,
         cities: [
           {
             code: "10",
             target_count: 2,
-            waiting_count: 2,
+            waiting_count: 1,
             audited_count: 2,
             failed_count: 0,
           },
         ],
       });
       expect(verdictsOf(await list())).toEqual({
-        2: "unaudited",
-        3: "unaudited",
-        4: "clear",
-      });
-      expect(verdictsOf(await list({ scope: "open" }))).toEqual({ 1: "clear" });
-
-      // The one on its way is read again in every run, and the approved ones take what is left
-      const second = await audit();
-
-      expect(second).toMatchObject({
-        target_count: 2,
-        waiting_count: 1,
-        audited_count: 2,
-      });
-      expect(verdictsOf(await list())).toEqual({
-        2: "unaudited",
-        3: "clear",
-        4: "clear",
-      });
-
-      const third = await audit();
-
-      expect(third).toMatchObject({
-        target_count: 2,
-        waiting_count: 0,
-        audited_count: 2,
-      });
-      expect(verdictsOf(await list())).toEqual({
+        1: "unaudited",
         2: "clear",
         3: "clear",
-        4: "clear",
       });
-    });
 
-    test("Reads first the contracts on their way it never audited", async () => {
-      const sent = (ids) =>
-        ids.map((id) =>
-          sourceContract(id, { review: { status: STATUS.inReview } }),
-        );
-
-      await read(sent([1, 2]));
-      source.setPeople([1, 2, 3, 4].map((id) => sourcePerson(id)));
-      await audit();
-
-      // Two contracts sent since then
-      await read(sent([1, 2, 3, 4]));
-      source.state.peopleSearches.length = 0;
-
-      const second = await audit();
-
-      expect(second).toMatchObject({ target_count: 2, waiting_count: 2 });
-      expect(searchedClients()).toEqual(["Cliente 3", "Cliente 4"]);
-      expect(verdictsOf(await list({ scope: "open" }))).toEqual({
+      expect(await audit()).toMatchObject({
+        target_count: 1,
+        waiting_count: 0,
+        audited_count: 1,
+      });
+      expect(verdictsOf(await list())).toEqual({
         1: "clear",
         2: "clear",
         3: "clear",
-        4: "clear",
       });
     });
 
-    test("Reads the contracts on their way before the approved ones it already audited", async () => {
-      await read([
-        sourceContract(1, { review: { status: STATUS.pending } }),
-        sourceContract(2),
-        sourceContract(3),
-      ]);
-      // The approved ones have something to fix, so every run reads them again
-      source.setPeople([
-        sourcePerson(1),
-        sourcePerson(2, { mother: "" }),
-        sourcePerson(3, { mother: "" }),
-      ]);
-
+    test("Reads the ones it did not read yet before the ones with something to look at again", async () => {
+      await read([approvedToday(2), approvedToday(3)]);
+      // They have something to fix, so every run reads them again
+      const blank = [2, 3].map((id) => sourcePerson(id, { mother: "" }));
+      source.setPeople([sourcePerson(1), ...blank]);
       await audit();
-      await audit();
-      expect(verdictsOf(await list())).toEqual({
-        2: "findings",
-        3: "findings",
-      });
-      expect(verdictsOf(await list({ scope: "open" }))).toEqual({ 1: "clear" });
 
+      // One more approved since then, older than the other two
+      await read([1, 2, 3].map((id) => approvedToday(id)));
+      // The approvals of the two stay as they were
+      await database.query(
+        "UPDATE contracts SET status_since = now() - interval '1 minute' WHERE source_code <> 1;",
+      );
+      await database.query(`
+        UPDATE contract_audits SET checked_at = checked_at - interval '1 minute'
+        FROM contracts
+        WHERE contracts.id = contract_audits.contract_id AND contracts.source_code = 2;
+      `);
       source.state.peopleSearches.length = 0;
-      const third = await audit();
 
-      // Of the approved ones, the one looked at longest ago
-      expect(third).toMatchObject({ target_count: 2, waiting_count: 1 });
-      expect(searchedClients()).toEqual(["Cliente 1", "Cliente 3"]);
+      // Of the ones already read, the one looked at longest ago
+      expect(await audit()).toMatchObject({
+        target_count: 2,
+        waiting_count: 1,
+      });
+      expect(searchedClients()).toEqual(["Cliente 1", "Cliente 2"]);
     });
-
-    // The clients whose registration the run asked for, by the seller of the contract
-    function searchedClients() {
-      return source.state.peopleSearches
-        .filter(({ seller }) => seller !== "")
-        .map(({ name }) => name)
-        .sort();
-    }
   });
 });

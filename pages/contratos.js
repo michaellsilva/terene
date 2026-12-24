@@ -1818,7 +1818,7 @@ function BotOpinion({ bot }) {
     state = `Conferido pelo bot em ${formatMoment(check.finished_at)}`;
   } else {
     state = opinion.audited_at
-      ? `Cadastro auditado em ${formatMoment(opinion.audited_at)}`
+      ? `Cadastro lido em ${formatMoment(opinion.audited_at)}`
       : "Cadastro ainda não auditado";
   }
 

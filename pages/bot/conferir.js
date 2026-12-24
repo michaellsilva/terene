@@ -34,8 +34,8 @@ import layout from "../../styles/layout.module.css";
 
 // The "Conferir" tab of the review bot's page (components/bot-tabs.js), for administrators while its
 // opinions are measured: choose contracts on their way and send them to the bot, which reads each one
-// again, audits its registration and gives its opinion now instead of at the nightly round; follow the
-// queue; and say whether each opinion is right.
+// again, audits its registration and gives its opinion, which nothing else does before the approval; follow
+// the queue; and say whether each opinion is right.
 const ALL = reviewRules.allVerdicts;
 
 export const getServerSideProps = controller.guardPage(

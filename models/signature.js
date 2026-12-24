@@ -125,10 +125,10 @@ const WAITING_BY_CITY = `COALESCE(
 )`;
 
 // Creates a sweep and hands it to the worker, or returns the one already queued or running. The
-// nightly one audits the registrations afterwards (auditAfter); the launch round's looks at the
+// nightly one leaves the still requests for another night (nightly); the launch round's looks at the
 // contracts of its cities only (onlyCities). Both look at the contracts on their way too (onTheirWay).
 async function request({
-  auditAfter = false,
+  nightly = false,
   onTheirWay = false,
   onlyCities = null,
 } = {}) {
@@ -149,7 +149,7 @@ async function request({
       try {
         await queue.send(queue.names.signatureSweeps, {
           sweepId: sweep.id,
-          ...(auditAfter ? { auditAfter } : {}),
+          ...(nightly ? { nightly } : {}),
           ...(onTheirWay ? { onTheirWay } : {}),
         });
       } catch (error) {
@@ -353,7 +353,8 @@ async function run(
     await recordFailure(sweepId, error);
   }
 
-  // The connection, for what the worker does after the nightly sweep; none when it could not sign in
+  // The connection, or none when it could not sign in: the worker keeps the bot's opinions after a sweep
+  // that looked at the signatures
   return connection;
 }
 

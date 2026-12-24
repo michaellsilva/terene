@@ -80,7 +80,8 @@ async function insertDoneReading({
 // A signature is its state, or { state, checkedAt }, checked at 2026-12-01T15:30Z unless it says when.
 // A pendency is { items, automatic, last_message, error, readAt }, read at 2026-12-01T16:00Z unless it
 // says when or items is null.
-// An audit is { verdict, findings, facts, error }, given at 2026-12-01T17:00Z unless verdict is null.
+// An audit is { verdict, findings, facts, error, at }, given an hour ago unless it says when or verdict is
+// null.
 // An approval is { since, integration, checkedAt }: when the contract was approved, its state in the ERP
 // ("none", "integrated" or "undone") and when that was seen, 2026-12-01T15:30Z unless it says when.
 // The contracts are of city: { code, name }, sent at sentAt. seenAt: when the signatures and the chats
@@ -169,8 +170,8 @@ async function insertContracts(
           )
           VALUES (
             $1, $2::text, $3, $4, $5, 'seed',
-            CASE WHEN $2::text IS NOT NULL THEN '2026-12-01T17:00:00Z'::timestamptz END, $6,
-            '2026-12-01T17:00:00Z'
+            CASE WHEN $2::text IS NOT NULL THEN COALESCE($7::timestamptz, now() - interval '1 hour') END,
+            $6, COALESCE($7::timestamptz, now() - interval '1 hour')
           );
         `,
         values: [
@@ -182,6 +183,7 @@ async function insertContracts(
             : null,
           status,
           audit.error ?? null,
+          audit.at ?? null,
         ],
       });
     }

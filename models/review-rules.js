@@ -9,7 +9,7 @@ import signatureStatus from "#models/signature-status.js";
 // the screens use it too.
 
 // Goes up when a rule here changes: an opinion is kept with the version that gave it
-const VERSION = 4;
+const VERSION = 5;
 
 // The color is decoration next to the text, which always says the opinion in words
 const VERDICTS = [
@@ -24,7 +24,8 @@ const VERDICTS = [
 const STATUSES = auditRules.scopes.find(({ id }) => id === "open").statuses;
 
 // Each kind of reason with the opinion it asks for, the strongest first: something to fix decides
-// before something the bot could not see, and that before a request that looks answered
+// before something the bot could not see, and that before a request that looks answered. A registration
+// read too long ago comes last: it only decides where nothing else is in the way
 const KINDS = [
   { id: "finding", verdict: "pendency" },
   { id: "request", verdict: "pendency" },
@@ -36,7 +37,13 @@ const KINDS = [
   { id: "new_file", verdict: "recheck" },
   { id: "signature", verdict: "signature" },
   { id: "signature_unchecked", verdict: "signature" },
+  { id: "old_registration", verdict: "recheck" },
 ];
+
+// How long what the audit saw in a registration is enough to approve the contract: the broker may
+// change it at any time, and nothing reads it again by itself
+const REGISTRATION_KEPT_DAYS = 2;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 // The team approves a contract after the broker and the buyer signed: the company signs later
 const SIGNED = new Set(["signed", "company_only"]);
@@ -63,14 +70,14 @@ const kindRank = new Map(KINDS.map(({ id }, index) => [id, index]));
 const verdictOfKind = new Map(KINDS.map(({ id, verdict }) => [id, verdict]));
 
 // contract: { audit, items, signature }.
-// - audit: { verdict, findings, facts } as the audit saved them, or null when it never read the
-//   registration;
+// - audit: { verdict, findings, facts, audited_at } as the audit saved them, or null when it never read
+//   the registration;
 // - items: what the chat says is still open (models/pendency.js), or null when it was not read;
 // - signature: where the signatures stand (models/signature-status.js), or null when nobody looked.
 // Whoever calls says "not read" too for a chat or a signature seen too long ago: a contract goes back
 // to review and is printed again. In every status the three have to be known.
 // Gives { verdict, reasons }, the reasons always in the same order. A contract is only "approve" when
-// every rule could be told and none found anything.
+// every rule could be told, none found anything and the registration was read in the last days.
 function opine({ audit = null, items = null, signature = null }) {
   const reasons = [];
   const findings = audit?.findings ?? [];
@@ -115,6 +122,15 @@ function opine({ audit = null, items = null, signature = null }) {
     );
   }
 
+  // Said only where the registration is what would let the contract be approved
+  if (
+    told &&
+    isOld(audit.audited_at) &&
+    reasons.every(({ kind }) => verdictOfKind.get(kind) === "signature")
+  ) {
+    reasons.push({ kind: "old_registration" });
+  }
+
   reasons.sort(
     (first, second) =>
       kindRank.get(first.kind) - kindRank.get(second.kind) ||
@@ -127,6 +143,13 @@ function opine({ audit = null, items = null, signature = null }) {
         ?.verdict ?? "approve",
     reasons,
   };
+}
+
+// Whether a registration read then has to be read again before the contract is approved
+function isOld(auditedAt) {
+  return (
+    Date.now() - new Date(auditedAt).getTime() > REGISTRATION_KEPT_DAYS * DAY_MS
+  );
 }
 
 // The requests the bot does not weigh: a signature is left to the signatures themselves, and the
@@ -247,6 +270,8 @@ function describe(reason) {
         : `Assinatura: ${lowerFirst(signatureStatus.find(reason.state).label)}`;
     case "signature_unchecked":
       return "Assinatura ainda não verificada";
+    case "old_registration":
+      return `Cadastro lido há mais de ${REGISTRATION_KEPT_DAYS} dias`;
     default:
       return "Motivo desconhecido";
   }
@@ -301,6 +326,7 @@ const reviewRules = {
   allVerdicts: "all",
   findVerdict: (id) => verdictsById.get(id) ?? verdictsById.get("unknown"),
   opine,
+  isOld,
   keyOf,
   describe,
   decisive,

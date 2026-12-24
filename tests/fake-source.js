@@ -47,6 +47,19 @@ function sourceContract(id, overrides = {}) {
   };
 }
 
+// A contract approved just now, as the external system writes the moment: without offset, in its time zone.
+// The audit reads only the ones approved on the day of the run.
+function approvedToday(id, overrides = {}) {
+  const now = new Date()
+    .toLocaleString("sv-SE", { timeZone: "America/Sao_Paulo" })
+    .replace(" ", "T");
+
+  return sourceContract(id, {
+    review: { status: STATUS.approved, since: now },
+    ...overrides,
+  });
+}
+
 // Labels of tests/fake-source.profile.json
 const REQUEST = {
   open: "Waiting for signatures",
@@ -1695,6 +1708,7 @@ const fakeSource = {
   robotState,
   robotRequest,
   sourceContract,
+  approvedToday,
   sourceProposal,
   signers,
   signersOf,

@@ -52,17 +52,7 @@ async function read(contracts) {
   return reading;
 }
 
-// An audit run, and the opinions the worker keeps when it ends
-async function audit() {
-  const keptBefore = timesKept();
-  const { id } = await orchestrator.requestAuditRun();
-  const run = await orchestrator.waitForAuditRun(id);
-  expect(run.status).toBe("done");
-  await waitForOpinions(keptBefore);
-}
-
-// What the worker does at 3:00: a reading with its chats, the signature sweep, the audit of the
-// registrations and, last, the opinions
+// What the worker does at 3:00: a reading with its chats, the signature sweep and, last, the opinions
 async function nightlyRound() {
   const keptBefore = timesKept();
   await orchestrator.sendNightlyJob();
@@ -100,7 +90,7 @@ async function opinions() {
 
 describe("Worker process", () => {
   describe("Keeping the review bot's opinions", () => {
-    test("Keeps the opinion of each contract on its way when an audit run ends", async () => {
+    test("Keeps the opinion of each contract on its way when the nightly round ends, with the registrations as the bot read them", async () => {
       // Both reviewers ask for the second address: one client still lacks it, the other filled it in
       for (const code of [2, 4]) {
         source.setChat(code, [
@@ -123,15 +113,19 @@ describe("Worker process", () => {
         sourcePerson(3),
         sourcePerson(4),
       ]);
+      await orchestrator.checkWithBot([2, 3, 4]);
+      source.state.peopleSearches.length = 0;
 
-      await audit();
+      await nightlyRound();
+
+      expect(source.state.peopleSearches).toEqual([]);
 
       // Nothing of the approved contract: the bot speaks of the ones still on their way
       expect(await opinions()).toEqual([
         {
           source_code: 2,
           verdict: "pendency",
-          // The finding says what the request asks for, and no sweep looked at the signatures yet
+          // The finding says what the request asks for, and the list of requests has nothing of it
           reasons: [
             {
               kind: "finding",
@@ -140,18 +134,17 @@ describe("Worker process", () => {
             { kind: "signature_unchecked" },
           ],
           contract_status: "pending",
-          rules: "4",
-          seen_again: false,
+          rules: "5",
+          seen_again: true,
         },
-        // In review: its chat and its signatures are read by the nightly round, not by a reading
-        // someone asks for
+        // In review, with nothing against it but the signatures
         {
           source_code: 3,
-          verdict: "unknown",
-          reasons: [{ kind: "chat_unread" }, { kind: "signature_unchecked" }],
+          verdict: "signature",
+          reasons: [{ kind: "signature_unchecked" }],
           contract_status: "in_review",
-          rules: "4",
-          seen_again: false,
+          rules: "5",
+          seen_again: true,
         },
         {
           source_code: 4,
@@ -161,8 +154,8 @@ describe("Worker process", () => {
             { kind: "signature_unchecked" },
           ],
           contract_status: "pending",
-          rules: "4",
-          seen_again: false,
+          rules: "5",
+          seen_again: true,
         },
       ]);
 
@@ -219,7 +212,7 @@ describe("Worker process", () => {
         }),
       ]);
 
-      await audit();
+      await orchestrator.checkWithBot([2, 3, 4]);
 
       expect(
         (await opinions()).map(({ source_code: code, verdict, reasons }) => [
@@ -236,11 +229,7 @@ describe("Worker process", () => {
             { kind: "signature_unchecked" },
           ],
         ],
-        [
-          3,
-          "unknown",
-          [{ kind: "chat_unread" }, { kind: "signature_unchecked" }],
-        ],
+        [3, "signature", [{ kind: "signature_unchecked" }]],
         [
           4,
           "pendency",
@@ -251,11 +240,15 @@ describe("Worker process", () => {
         ],
       ]);
 
-      // Only the headers of the files, only of who has a request open, and without the session; the
-      // newest contract is audited first
+      // Only the headers of the files, only of who has a request open, and without the session.
+      // Contracts sent together have no order in the bot's queue.
       expect(source.state.fileDownloads).toEqual([]);
-      expect(source.state.fileChecks).toEqual(
-        [4, 2].flatMap((code) =>
+      expect(
+        source.state.fileChecks.toSorted((a, b) =>
+          a.path.localeCompare(b.path),
+        ),
+      ).toEqual(
+        [2, 4].flatMap((code) =>
           [1, 2, 3].map((number) => ({
             path: `/files/9000000000${code}/${number}`,
             cookie: null,
@@ -296,7 +289,7 @@ describe("Worker process", () => {
         contractIn(STATUS.inReview, 7),
         sourceContract(8),
       ];
-      source.setContracts(contracts);
+      await read(contracts);
       source.setChat(5, [unreadableIdentity(5)]);
       source.setChat(7, [unreadableIdentity(7)]);
       source.setPeople([
@@ -324,6 +317,8 @@ describe("Worker process", () => {
         signersOf({ broker: SIGNATURE.signed, buyer: SIGNATURE.waiting }),
       );
 
+      await orchestrator.checkWithBot([3, 5, 6, 7]);
+      source.state.chatRequests.length = 0;
       await nightlyRound();
 
       // The chat of every contract on its way, and of no approved one
@@ -352,7 +347,7 @@ describe("Worker process", () => {
 
       const [night] = (
         await database.query(
-          "SELECT chat_total, chat_read FROM readings ORDER BY created_at;",
+          "SELECT chat_total, chat_read FROM readings ORDER BY created_at DESC LIMIT 1;",
         )
       ).rows;
       expect(night).toEqual({ chat_total: 4, chat_read: 4 });
@@ -376,8 +371,8 @@ describe("Worker process", () => {
       ]);
       source.setPeople([sourcePerson(2, NO_SECOND_ADDRESS), sourcePerson(3)]);
 
-      await audit();
-      await audit();
+      await orchestrator.checkWithBot([2, 3]);
+      await orchestrator.checkWithBot([2, 3]);
 
       // The same opinions again: no new row, only the time they were last given
       expect(await opinions()).toEqual([
@@ -395,7 +390,7 @@ describe("Worker process", () => {
 
       // The broker fills in the second address
       source.setPeople([sourcePerson(2), sourcePerson(3)]);
-      await audit();
+      await orchestrator.checkWithBot([2, 3]);
 
       expect(
         (await opinions()).map(({ source_code: code, verdict }) => [

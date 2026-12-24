@@ -159,7 +159,7 @@ async function collect(readingId, { signal, sweepAfter = false } = {}) {
     try {
       await signature.request(
         onlyCities === null
-          ? { auditAfter: true, onTheirWay }
+          ? { nightly: true, onTheirWay }
           : { onlyCities, onTheirWay },
       );
     } catch (error) {

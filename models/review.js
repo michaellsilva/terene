@@ -220,9 +220,9 @@ async function ofContract(contractId) {
   };
 }
 
-// Run by the worker when an audit run ends, the moment the app knows most about each contract, and
-// after each launch round, with the chats and the signatures just read: keeps the opinion of every
-// contract on its way, of all the cities. A failure here does not fail the job.
+// Run by the worker after the signature sweep of the nightly round and of each launch round, with the
+// chats and the signatures just read: keeps the opinion of every contract on its way, of all the cities.
+// A failure here does not fail the job.
 async function recordAll() {
   try {
     const { given, kept } = await record();
@@ -275,6 +275,7 @@ function opinionOf(row, reading) {
       verdict: row.audit_verdict,
       findings: row.findings ?? [],
       facts: row.facts,
+      audited_at: row.audited_at.toISOString(),
     },
     items: chatStands(row, reading) ? row.pendency_items : null,
     signature: signature.stands(

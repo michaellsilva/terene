@@ -1,3 +1,4 @@
+import { PgBoss } from "pg-boss";
 import database from "#infra/database.js";
 import orchestrator from "#tests/orchestrator.js";
 
@@ -20,6 +21,30 @@ describe("Worker process", () => {
 
         const exitCode = await orchestrator.stopWorker(worker);
         expect(exitCode).toBe(0);
+      });
+
+      test("Takes out the schedule of the daytime audit, which an earlier version left in the database", async () => {
+        const boss = new PgBoss({
+          connectionString: process.env.DATABASE_URL,
+          supervise: false,
+          schedule: false,
+        });
+        await boss.start();
+        await boss.createQueue("daytime-audit");
+        await boss.schedule("daytime-audit", "0 4 29 2 *");
+        await boss.stop({ graceful: false });
+
+        const schedules = async () => {
+          const { rows } = await database.query(
+            "SELECT name FROM pgboss.schedule ORDER BY name;",
+          );
+          return rows.map(({ name }) => name);
+        };
+        expect(await schedules()).toContain("daytime-audit");
+
+        await orchestrator.stopWorker(await orchestrator.startWorker());
+
+        expect(await schedules()).toEqual(["nightly-refresh"]);
       });
 
       test("Fails a reading that a previous worker left running", async () => {

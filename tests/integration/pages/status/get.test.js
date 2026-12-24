@@ -391,24 +391,8 @@ describe("GET /status", () => {
         );
       });
 
-      test("Says how much the daytime audit asked for, apart from the other registrations", async () => {
-        await database.query(`
-          INSERT INTO source_usage (day, kind, count, daily_limit)
-          VALUES ((now() AT TIME ZONE 'America/Sao_Paulo')::date, 'daytime_registration', 120, 500);
-        `);
-
-        const text = textOf(await getPage());
-
-        expect(text).toContain(
-          "Auditoria de dia 120 de 500 consultas de cadastro ao sistema de origem, à parte das outras",
-        );
-        expect(text).not.toContain("Cadastros hoje");
-      });
-
       test("Says nothing of a limit the worker never counted", async () => {
         const text = textOf(await getPage());
-
-        expect(text).not.toContain("Auditoria de dia");
 
         expect(text).not.toContain("Assinaturas hoje");
         expect(text).not.toContain("Cadastros hoje");

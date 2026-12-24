@@ -7,6 +7,9 @@ import seed from "#tests/seed.js";
 
 const BETA = { code: "20", name: "Cidade Beta" };
 
+// The audit is of the contracts approved on the day
+const APPROVED_TODAY = { since: new Date().toISOString() };
+
 const administrator = {
   email: "administradora@example.com",
   password: "senha-da-administradora",
@@ -38,7 +41,7 @@ test.beforeAll(async () => {
       },
     ],
   });
-  // Two approved contracts the audit already read: one with something missing in the registration
+  // Two contracts approved today that the audit already read: one with something missing in the registration
   await seed.insertContracts(
     readingId,
     [
@@ -58,6 +61,7 @@ test.beforeAll(async () => {
             { kind: "second_address", state: "blank" },
           ],
         },
+        APPROVED_TODAY,
       ],
       [
         2,
@@ -69,6 +73,7 @@ test.beforeAll(async () => {
         null,
         null,
         { verdict: "clear" },
+        APPROVED_TODAY,
       ],
       // Contracts still on their way: one with nothing left to do, one with something to fix
       [
@@ -282,7 +287,7 @@ test.describe("An administrator", () => {
 
     await test.step("The administrator asks for an audit of the approved ones", async () => {
       await adminPage
-        .getByRole("button", { name: "Auditar cadastros" })
+        .getByRole("button", { name: "Auditar aprovados do dia" })
         .click();
 
       await expect(
@@ -299,12 +304,13 @@ test.describe("An administrator", () => {
       await adminPage.getByRole("link", { name: /^Parecer/ }).click();
 
       await expect(adminPage).toHaveURL(/\/bot\/parecer$/);
-      // The text as it is on the screen, where the opinion and the broker's answer are two lines
+      // The text as it is on the screen, where the opinion and when the registration was read are two lines
       await expect(
         adminPage.getByRole("row").filter({ hasText: "QD 02 LT 01" }),
-      ).toContainText("Pode aprovar Corretor respondeu em 02/12 às 09h00", {
-        useInnerText: true,
-      });
+      ).toContainText("Pode aprovar Cadastro lido em", { useInnerText: true });
+      await expect(
+        adminPage.getByRole("row").filter({ hasText: "QD 02 LT 01" }),
+      ).toContainText("Corretor respondeu em 02/12 às 09h00");
       await expect(adminPage.getByText("QD 02 LT 02")).toHaveCount(0);
 
       await adminPage.getByRole("link", { name: /^Tem pendência/ }).click();

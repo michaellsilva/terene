@@ -268,15 +268,11 @@ function ContractList({ list, search }) {
   );
 }
 
-// The opinion of one contract and the reasons for it, in words; the time the registration was read is
-// in the tooltip
+// The opinion of one contract and the reasons for it, in words, with when its registration was read:
+// nothing reads it again by itself, and the broker may have changed it since
 function OpinionCell({ item }) {
-  const title = item.audited_at
-    ? `Cadastro auditado em ${formatMoment(item.audited_at)}`
-    : undefined;
-
   return (
-    <div title={title}>
+    <div>
       {reviewRules.findVerdict(item.verdict).label}
       {item.reasons.length > 0 && (
         <ul className={lists.pendencies}>
@@ -286,6 +282,11 @@ function OpinionCell({ item }) {
             </li>
           ))}
         </ul>
+      )}
+      {item.audited_at && (
+        <div className={lists.muted}>
+          {`Cadastro lido em ${formatMoment(item.audited_at)}`}
+        </div>
       )}
       {item.last_message?.from === "broker" && (
         <div className={lists.muted}>

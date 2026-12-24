@@ -9,7 +9,8 @@ router.get(controller.canRequest("read:audit"), getHandler);
 
 export default router.handler(controller.errorHandlers);
 
-// The contracts of the latest reading with what the audit found in each, of the cities the user sees
+// The contracts of the latest reading with what the audit found in each, of the cities the user sees: the
+// ones approved today, or all of them with "period=all"
 async function getHandler(request, response) {
   const list = await audit.listLatest({
     user: request.context.user,
@@ -17,6 +18,7 @@ async function getHandler(request, response) {
     development: single(request.query.development),
     scope: single(request.query.scope),
     verdict: single(request.query.verdict),
+    period: single(request.query.period),
   });
   response.setHeader("Cache-Control", "no-store");
   return response.status(200).json(list);
