@@ -569,7 +569,8 @@
       },
       "bodyFormat": "form",
       "success": "ok",
-      "message": "message"
+      "message": "message",
+      "file": "attachment"
     },
     "integrate": {
       "path": "/integrate",
@@ -580,6 +581,99 @@
       "success": "code",
       "successValue": 0,
       "message": "message"
+    },
+    "bill": {
+      "sources": [
+        {
+          "status": [95],
+          "values": {
+            "company": "company",
+            "work": "work",
+            "sale": "sale"
+          },
+          "installments": {
+            "path": "/erp/sale-installments",
+            "body": {
+              "data": {
+                "company": "{company}",
+                "work": "{work}",
+                "sale": "{sale}"
+              }
+            }
+          },
+          "issue": {
+            "path": "/erp/sale-bill",
+            "body": {
+              "data": {
+                "company": "{company}",
+                "work": "{work}",
+                "sale": "{sale}",
+                "items": [
+                  {
+                    "number": "{number}",
+                    "kind": "{type}",
+                    "general": "{general}",
+                    "value": "{amount}"
+                  }
+                ]
+              }
+            },
+            "success": "bills",
+            "message": "error"
+          }
+        },
+        {
+          "status": [91, 92],
+          "values": {
+            "proposal": "number"
+          },
+          "installments": {
+            "path": "/erp/proposal-installments",
+            "body": {
+              "proposal": "{proposal}"
+            }
+          },
+          "issue": {
+            "path": "/erp/proposal-bill",
+            "body": {
+              "data": {
+                "proposal": "{proposal}",
+                "items": [
+                  {
+                    "number": "{number}",
+                    "kind": "{type}",
+                    "general": "{general}",
+                    "value": "{amount}"
+                  }
+                ]
+              }
+            },
+            "success": "0.pdf",
+            "message": "error"
+          }
+        }
+      ],
+      "installment": {
+        "number": "number",
+        "type": "kind",
+        "amount": "value",
+        "due": "due",
+        "bill": "billCode",
+        "values": {
+          "general": "general",
+          "bank": "bank"
+        }
+      },
+      "commission": ["CM"],
+      "file": {
+        "path": "/erp/bill-file",
+        "body": {
+          "bill": {
+            "code": "{bill}",
+            "bank": "{bank}"
+          }
+        }
+      }
     }
   }
 }

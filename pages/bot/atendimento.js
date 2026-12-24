@@ -26,13 +26,16 @@ import styles from "../../styles/bot-attendance.module.css";
 import lists from "../../styles/list.module.css";
 import layout from "../../styles/layout.module.css";
 
-// The "Atendimento" tab of the review bot's page (components/bot-tabs.js): hand a contract awaiting
-// review to the bot, which takes it as a reviewer does, one at a time, and follow it step by step. Every
-// step that changes the source system waits for the go-ahead of a person who may change contracts
-// (create:contract_action), who may also change the message the bot writes in the chat.
+// The "Atendimento" tab of the review bot's page (components/bot-tabs.js): the contracts the bot attends
+// as a reviewer does, step by step, the ones that wait for a person first. The bot picks one at each of
+// its times, or a person hands it one from the list. Every step that changes the source system waits for
+// the go-ahead of a person who may change contracts (create:contract_action), who may also change the
+// message the bot writes in the chat.
 const AWAITING = "awaiting";
-// While the bot has a contract, its steps are read again this often
+// While the bot has a contract, its steps are read again this often; without one, a contract it picks
+// shows up in this other time
 const POLL_MS = 4_000;
+const IDLE_POLL_MS = 60_000;
 
 export const getServerSideProps = controller.guardPage(
   "read:audit",
@@ -108,8 +111,8 @@ export default function AttendancePage(props) {
   return <Attend {...props} />;
 }
 
-// The attendance the page came with, kept up to date: while the bot has a contract it is read again,
-// and when the attendance ends the page is loaded again, for the contracts awaiting review as they are
+// The attendances the page came with, kept up to date: while the bot has a contract they are read
+// again, and when one ends the page is loaded again, for the contracts awaiting review as they are
 function useAttendance(pageAttendance) {
   const router = useRouter();
   const [attendance, setAttendance] = useState(pageAttendance);
@@ -120,7 +123,7 @@ function useAttendance(pageAttendance) {
     setAttendance(pageAttendance);
   }
 
-  const open = Boolean(attendance?.open);
+  const open = attendance?.open.length ?? 0;
 
   const reload = useCallback(async () => {
     try {
@@ -139,19 +142,15 @@ function useAttendance(pageAttendance) {
   }, []);
 
   useEffect(() => {
-    if (!open) {
-      return undefined;
-    }
-
-    const timer = setInterval(reload, POLL_MS);
+    const timer = setInterval(reload, open > 0 ? POLL_MS : IDLE_POLL_MS);
     return () => clearInterval(timer);
   }, [open, reload]);
 
-  // The attendance ended, by itself or by a person's click: the page is loaded again
+  // An attendance ended, by itself or by a person's click: the page is loaded again
   const wasOpen = useRef(open);
 
   useEffect(() => {
-    if (wasOpen.current && !open) {
+    if (open < wasOpen.current) {
       router.replace(router.asPath, undefined, { scroll: false });
     }
 
@@ -180,7 +179,9 @@ function Attend({
     [list, search],
   );
   const searching = contractSearch.isActive(search);
-  const busy = Boolean(attendance?.open) || Boolean(attendance?.busy_elsewhere);
+  const today = attendance?.today ?? null;
+  const full = today !== null && today.used >= today.limit;
+  const busy = Boolean(attendance?.busy) || full;
 
   async function handOver(item) {
     setSending(true);
@@ -204,19 +205,21 @@ function Attend({
     setSending(false);
   }
 
-  async function decide(decision, extra = {}) {
+  async function decide(id, decision, extra = {}) {
     setSending(true);
     setNotice(null);
 
-    const { ok, body } = await post(
-      `/api/v1/bot-attendances/${attendance.open.id}/decisions`,
-      { decision, ...extra },
-    );
+    const { ok, body } = await post(`/api/v1/bot-attendances/${id}/decisions`, {
+      decision,
+      ...extra,
+    });
 
     if (ok) {
       setAttendance((current) => ({
         ...current,
-        open: body.status === "open" ? body : null,
+        open: current.open.flatMap((item) =>
+          item.id !== id ? [item] : body.status === "open" ? [body] : [],
+        ),
       }));
       await reload();
     } else {
@@ -275,19 +278,22 @@ function Attend({
             <WorkerWarning state={overview?.worker_state} />
             {notice && <Notice tone={notice.tone}>{notice.text}</Notice>}
 
-            {attendance?.open && (
+            {attendance && <Standing attendance={attendance} />}
+
+            {attendance?.open.map((item) => (
               <AttendanceCard
-                item={attendance.open}
+                key={item.id}
+                item={item}
                 canAct={canAct}
                 sending={sending}
-                onDecide={decide}
+                onDecide={(decision, extra) => decide(item.id, decision, extra)}
               />
-            )}
+            ))}
 
             {attendance?.busy_elsewhere && (
               <Notice tone="warning">
                 O bot está com um contrato de uma cidade que a sua conta não vê.
-                Ele atende um contrato de cada vez.
+                Ele confere um contrato de cada vez.
               </Notice>
             )}
 
@@ -305,9 +311,11 @@ function Attend({
               <p className={styles.hint}>
                 {!canAct
                   ? "Só quem pode mudar contratos no sistema de origem deixa um contrato com o bot."
-                  : busy
-                    ? "O bot atende um contrato de cada vez: termine ou pare o atendimento em andamento para deixar outro com ele."
-                    : "O bot assume o contrato que você escolher, na conta dele no sistema de origem, e espera o seu ok antes de cada passo que muda alguma coisa."}
+                  : full
+                    ? "O bot já assumiu hoje o limite de contratos do dia."
+                    : busy
+                      ? "O bot confere um contrato de cada vez: decida o que ele espera, ou pare o atendimento, para deixar outro com ele. Os que esperam o corretor ou as assinaturas não contam."
+                      : "O bot assume o contrato que você escolher, na conta dele no sistema de origem, e espera o seu ok antes de cada passo que muda alguma coisa."}
               </p>
               {shown.length === 0 ? (
                 <p className={lists.listEmpty}>
@@ -351,6 +359,24 @@ function Attend({
       </main>
     </>
   );
+}
+
+// "2 esperando o seu ok · 1 em andamento · 3 de 5 contratos hoje"
+function Standing({ attendance }) {
+  const { open, waiting_count: waiting, today } = attendance;
+  const parts = [
+    waiting > 0 && `${formatInteger(waiting)} esperando o seu ok`,
+    open.length > waiting &&
+      `${formatInteger(open.length - waiting)} em andamento`,
+    today &&
+      `${formatInteger(today.used)} de ${countOf(today.limit, "contrato", "contratos")} hoje`,
+  ].filter(Boolean);
+
+  return parts.length > 0 ? (
+    <p className={styles.standing} role="status">
+      {parts.join(" · ")}
+    </p>
+  ) : null;
 }
 
 // The button that hands a contract to the bot, which asks once more before it goes
@@ -398,12 +424,14 @@ function AttendanceCard({ item, canAct, sending, onDecide }) {
   const signature = signatureStatus.find(item.signature_state);
   const hold = item.hold && botAttendanceRules.findHold(item.hold);
   const verdict = item.verdict && reviewRules.findVerdict(item.verdict);
+  const titleId = `attendance-${item.id}`;
+  const picked = item.steps.length === 1 && item.steps[0].status === "waiting";
 
   return (
-    <section className={styles.card} aria-labelledby="attendance-title">
+    <section className={styles.card} aria-labelledby={titleId}>
       <div className={styles.cardHead}>
-        <h2 id="attendance-title" className={styles.cardTitle}>
-          {`Com o bot: ${unitOf(item)}`}
+        <h2 id={titleId} className={styles.cardTitle}>
+          {`${picked ? "O bot quer assumir" : "Com o bot"}: ${unitOf(item)}`}
           <span className={styles.cardPlace}>
             {[item.development, item.city].filter(Boolean).join(" · ")}
           </span>
@@ -540,7 +568,9 @@ function Step({ step, canAct, sending, options, onDecide }) {
                   disabled={sending}
                   onClick={() => onDecide("skip", { step_id: step.id })}
                 >
-                  Pular
+                  {step.kind === "take"
+                    ? "Deixar para os conferentes"
+                    : "Pular"}
                 </button>
               )}
             </div>
@@ -555,7 +585,10 @@ function Step({ step, canAct, sending, options, onDecide }) {
 // the contract back to the queue or stop the bot. The last two ask once more.
 function Options({ item, sending, onDecide }) {
   const [confirming, setConfirming] = useState(null);
-  const shown = ["review", "look", "release", "stop"].filter((id) =>
+  const approved = item.steps.some(
+    ({ kind, status }) => kind === "approve" && status === "done",
+  );
+  const shown = ["review", "look", "bill", "release", "stop"].filter((id) =>
     item.options.includes(id),
   );
 
@@ -567,7 +600,9 @@ function Options({ item, sending, onDecide }) {
     const question =
       confirming === "release"
         ? "Devolver o contrato para a fila de conferência? O bot sai do contrato."
-        : "Parar o bot? O contrato fica como está no sistema de origem, com a conta do bot.";
+        : approved
+          ? "Encerrar? O contrato já está aprovado, e o que falta fica com você."
+          : "Parar o bot? O contrato fica como está no sistema de origem, com a conta do bot.";
 
     return (
       <div className={styles.controls}>
@@ -581,7 +616,11 @@ function Options({ item, sending, onDecide }) {
             setConfirming(null);
           }}
         >
-          {confirming === "release" ? "Devolver" : "Parar"}
+          {confirming === "release"
+            ? "Devolver"
+            : approved
+              ? "Encerrar atendimento"
+              : "Parar"}
         </button>
         <button
           type="button"
@@ -607,7 +646,9 @@ function Options({ item, sending, onDecide }) {
             id === "release" || id === "stop" ? setConfirming(id) : onDecide(id)
           }
         >
-          {botAttendanceRules.decisions.find((item) => item.id === id).label}
+          {id === "stop" && approved
+            ? "Encerrar"
+            : botAttendanceRules.decisions.find((item) => item.id === id).label}
         </button>
       ))}
     </div>
@@ -655,7 +696,9 @@ function stateOf(step) {
     case "queued":
       return "Na vez";
     case "running":
-      return step.kind === "wait_signatures" && step.due_at
+      return step.kind === "wait_signatures" &&
+        step.due_at &&
+        new Date(step.due_at) > new Date()
         ? `Esperando até ${timeOf(step.due_at)}`
         : (definition?.running ?? "Fazendo…");
     case "done":
@@ -683,6 +726,18 @@ function noteOf(step) {
 
   const result = step.result ?? {};
 
+  if (step.kind === "take" && step.status === "waiting") {
+    return "É o contrato que espera há mais tempo. Com o seu ok, o bot assume e escreve a primeira mensagem para você aprovar.";
+  }
+
+  if (step.kind === "find_bill" && step.status === "done") {
+    return billNote(result);
+  }
+
+  if (step.kind === "bill" && result.already) {
+    return "A parcela já tinha boleto.";
+  }
+
   if (step.kind === "take" && step.status === "done") {
     if (result.integrated) {
       return "O contrato já estava integrado com o ERP.";
@@ -691,8 +746,9 @@ function noteOf(step) {
     return (
       {
         city: "O contrato não está integrado, e nesta cidade quem integra é o estande.",
-        after_review:
-          "O produto deste contrato só é integrado depois da conferência aprovada.",
+        after_review: result.integrates_after
+          ? "O produto deste contrato só é integrado depois da aprovação: o bot integra depois do seu ok."
+          : "O produto deste contrato só é integrado depois da conferência aprovada.",
         unread: "Não deu para ler se o contrato está integrado com o ERP.",
         no_write:
           "O contrato não está integrado, e o perfil do sistema de origem não tem a integração.",
@@ -720,6 +776,24 @@ function noteOf(step) {
   }
 
   return null;
+}
+
+// "Parcela 1 (CC): R$ 1.350,50, vence em 10/01/2027."
+function billNote({ integrated, installment }) {
+  if (!installment) {
+    return integrated
+      ? "O ERP não tem parcela da corretagem deste contrato."
+      : "O contrato ainda não aparece no ERP.";
+  }
+
+  const { number, type, amount, due, issued } = installment;
+  const [year, month, day] = due.split("-");
+  const money = amount.toLocaleString("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  });
+
+  return `Parcela ${number} (${type}): ${money}, vence em ${day}/${month}/${year}.${issued ? " Já tem boleto." : ""}`;
 }
 
 // "14h05"

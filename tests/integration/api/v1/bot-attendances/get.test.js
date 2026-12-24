@@ -83,8 +83,11 @@ describe("GET /api/v1/bot-attendances", () => {
       expect(response.status).toBe(200);
       expect(response.headers.get("cache-control")).toBe("no-store");
       expect(await response.json()).toEqual({
-        open: null,
+        open: [],
+        waiting_count: 0,
+        busy: false,
         busy_elsewhere: false,
+        today: null,
         recent: [],
       });
     });
@@ -113,9 +116,11 @@ describe("GET /api/v1/bot-attendances", () => {
         await get(await orchestrator.asAdministrator())
       ).json();
 
-      expect(body.open).toEqual({
+      expect(body.open).toHaveLength(1);
+      expect(body.open[0]).toEqual({
         id,
         status: "open",
+        scheduled: false,
         source_code: 21,
         city: "Cidade Beta",
         development: "Jardim Beta",
@@ -165,7 +170,11 @@ describe("GET /api/v1/bot-attendances", () => {
         created_at: expect.any(String),
         finished_at: null,
       });
-      expect(body.busy_elsewhere).toBe(false);
+      expect(body).toMatchObject({
+        waiting_count: 1,
+        busy: true,
+        busy_elsewhere: false,
+      });
       expect(body.recent).toEqual([
         expect.objectContaining({
           source_code: 2,
@@ -187,7 +196,47 @@ describe("GET /api/v1/bot-attendances", () => {
 
       const body = await (await get({ headers: { cookie } })).json();
 
-      expect(body).toEqual({ open: null, busy_elsewhere: true, recent: [] });
+      expect(body).toEqual({
+        open: [],
+        waiting_count: 0,
+        busy: true,
+        busy_elsewhere: true,
+        today: null,
+        recent: [],
+      });
+    });
+
+    test("Puts the ones that wait for a person first, and says how many the bot took today", async () => {
+      const parked = await seed.insertBotAttendance(21, {
+        parked: true,
+        steps: [
+          { kind: "take", status: "done" },
+          { kind: "wait_broker", status: "running" },
+        ],
+      });
+      const picked = await seed.insertBotAttendance(1, {
+        scheduled: true,
+        steps: [{ kind: "take", status: "waiting" }],
+      });
+      await database.query(`
+        INSERT INTO source_usage (day, kind, count, daily_limit)
+        VALUES ((now() AT TIME ZONE 'America/Sao_Paulo')::date, 'bot_contract', 3, 5);
+      `);
+
+      const body = await (
+        await get(await orchestrator.asAdministrator())
+      ).json();
+      await database.query("TRUNCATE source_usage;");
+
+      expect(body.open).toMatchObject([
+        { id: picked, scheduled: true, options: ["go", "skip"] },
+        { id: parked, options: ["review", "release", "stop"] },
+      ]);
+      expect(body).toMatchObject({
+        waiting_count: 1,
+        busy: true,
+        today: { used: 3, limit: 5 },
+      });
     });
 
     test("Shows the attendant only to who sees the attendants", async () => {
@@ -200,8 +249,8 @@ describe("GET /api/v1/bot-attendances", () => {
 
       const body = await (await get({ headers: { cookie } })).json();
 
-      expect(body.open.source_code).toBe(21);
-      expect(body.open).not.toHaveProperty("reviewer");
+      expect(body.open[0].source_code).toBe(21);
+      expect(body.open[0]).not.toHaveProperty("reviewer");
     });
   });
 });

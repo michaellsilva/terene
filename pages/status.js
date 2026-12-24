@@ -428,7 +428,14 @@ const LIMITS = {
     rest: "no bot",
   },
   // All of it is the rounds'
-  daytime_registration: { label: "Auditoria de dia" },
+  daytime_registration: {
+    label: "Auditoria de dia",
+    note: "consultas de cadastro ao sistema de origem, à parte das outras",
+  },
+  bot_contract: {
+    label: "Contratos do bot hoje",
+    note: "assumidos pelo bot no sistema de origem",
+  },
 };
 
 function LimitCard({ kind, used, limit, rounds }) {
@@ -449,7 +456,7 @@ function LimitCard({ kind, used, limit, rounds }) {
       note={
         texts.rest
           ? `consultas ao sistema de origem · até ${formatInteger(rounds)} ${texts.rounds}, o resto ${texts.rest}`
-          : "consultas de cadastro ao sistema de origem, à parte das outras"
+          : texts.note
       }
     />
   );

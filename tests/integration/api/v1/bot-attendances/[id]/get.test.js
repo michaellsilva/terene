@@ -41,6 +41,7 @@ beforeAll(async () => {
       { kind: "take", status: "done" },
       { kind: "announce", status: "done", text: "Olá!" },
       { kind: "review", status: "done", result: { verdict: "pendency" } },
+      { kind: "ask_fix", status: "skipped", text: "Falta o comprovante." },
     ],
   });
 });
@@ -81,6 +82,7 @@ describe("GET /api/v1/bot-attendances/[id]", () => {
           { kind: "take", status: "done" },
           { kind: "announce", status: "done", text: "Olá!" },
           { kind: "review", status: "done", result: { verdict: "pendency" } },
+          { kind: "ask_fix", status: "skipped" },
         ],
       });
     });

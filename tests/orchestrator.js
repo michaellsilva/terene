@@ -512,6 +512,11 @@ async function sendDaytimeAuditJob() {
   await queue.send(queue.names.daytimeAudit, null);
 }
 
+// The job pg-boss sends at each time of the bot's day, which is off without BOT_ATTENDANCE_CRON
+async function sendBotPickJob() {
+  await queue.send(queue.names.botPicks, null);
+}
+
 // `env` replaces settings for this worker only: an empty value stands for a setting left out
 async function startWorker({ env } = {}) {
   const worker = spawn(process.execPath, ["worker/index.js"], {
@@ -589,6 +594,7 @@ const orchestrator = {
   sendNightlyJob,
   sendLaunchRoundJob,
   sendDaytimeAuditJob,
+  sendBotPickJob,
   stopDatabase,
   startDatabase,
   startWorker,

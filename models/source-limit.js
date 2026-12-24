@@ -29,6 +29,12 @@ const KINDS = {
     standard: 200,
     roundShare: 1,
   },
+  // Not a request: how many contracts the review bot takes in a day (models/bot-attendance.js)
+  bot_contract: {
+    setting: "BOT_DAILY_LIMIT",
+    standard: 5,
+    roundShare: 1,
+  },
 };
 
 const TAKE = `

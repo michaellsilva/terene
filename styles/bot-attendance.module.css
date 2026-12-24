@@ -7,6 +7,13 @@
   font-size: 13px;
 }
 
+.standing {
+  margin: 0 0 16px;
+  color: var(--ink-secondary);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
 .confirm {
   display: inline-flex;
   flex-wrap: wrap;

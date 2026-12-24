@@ -97,10 +97,11 @@ async function pageImages(bytes, maxSide) {
   }
 }
 
-// A reader for one run. read(bytes, { recognized }) gives { pages, complete } or null when the file is
-// not a picture or a PDF, or cannot be read. pages has the text of each page read, and complete is
-// false when the file has more pages than were read. recognized(text), when given, says the text
-// already tells what the page is: a page that reads badly is not turned and read again then.
+// A reader for one run. read(bytes, { recognized }) gives { pages, complete, pageCount } or null when
+// the file is not a picture or a PDF, or cannot be read. pages has the text of each page read,
+// pageCount is how many the file has, and complete is false when it has more than were read.
+// recognized(text), when given, says the text already tells what the page is: a page that reads badly
+// is not turned and read again then.
 function open() {
   let pool = null;
 
@@ -184,7 +185,11 @@ function open() {
     );
     canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
 
-    return { pages: [await readPicture(task, canvas)], complete: true };
+    return {
+      pages: [await readPicture(task, canvas)],
+      complete: true,
+      pageCount: 1,
+    };
   }
 
   async function readPdf(task, bytes) {
@@ -226,6 +231,7 @@ function open() {
       return {
         pages: await Promise.all(pages),
         complete: pdf.numPages <= MAX_PAGES,
+        pageCount: pdf.numPages,
       };
     } finally {
       await loading.destroy();
