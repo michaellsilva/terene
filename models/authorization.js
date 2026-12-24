@@ -30,7 +30,8 @@ const ACTIVATED_FEATURES = [
 ];
 
 // "Pode buscar", given by an administrator on the users page: reading the source system again with
-// Ler agora, Atualizar and Verificar assinaturas
+// Ler agora, Atualizar, Atualizar fila (a contract refresh of many contracts at once) and Verificar
+// assinaturas
 const SEARCH_FEATURES = [
   "create:reading",
   "create:contract_refresh",
@@ -273,6 +274,15 @@ function filterOutput(user, feature, output) {
       ...output,
       cities: output.cities && seen,
       ...sumsOverCities(seen, SWEEP_COUNTERS),
+    };
+  }
+
+  // A refresh of the review queue shows only the user's cities
+  if (feature === "read:review_queue_refresh") {
+    return {
+      ...output,
+      cities:
+        output.cities?.filter((city) => canSeeCity(user, city.code)) ?? null,
     };
   }
 

@@ -144,6 +144,7 @@ function StatusContent({ user, system, databaseError }) {
               />
               <NightlyCard nightly={system.worker.nightly} />
               <LaunchRoundCard launchRound={system.worker.launch_round} />
+              <QueueRoundCard queueRound={system.worker.queue_round} />
               {system.limits.map((limit) => (
                 <LimitCard key={limit.kind} {...limit} />
               ))}
@@ -410,6 +411,45 @@ function LaunchRoundCard({ launchRound }) {
       label="Rodada do lançamento"
       value="Agendada"
       note={`${launchRound.cron} · só as cidades em lançamento · ${zone}`}
+    />
+  );
+}
+
+// "A cada hora, das 8h15 às 18h15, em dias úteis" for the usual schedule; any other one as written
+function QueueRoundCard({ queueRound }) {
+  if (!queueRound) {
+    return <Card label="Fila de conferência" value="Desligada" />;
+  }
+
+  const zone =
+    queueRound.time_zone === DISPLAY_TIME_ZONE
+      ? "horário de Brasília"
+      : queueRound.time_zone;
+  const hourly = queueRound.cron
+    .trim()
+    .match(/^(\d{1,2}) (\d{1,2})-(\d{1,2}) \* \* (\*|1-5)$/);
+
+  if (!hourly) {
+    return (
+      <Card
+        label="Fila de conferência"
+        value="Agendada"
+        note={`${queueRound.cron} · ${zone}`}
+      />
+    );
+  }
+
+  const [, minute, first, last, weekdays] = hourly;
+  const at = (hour) => `${Number(hour)}h${minute.padStart(2, "0")}`;
+  // The round skips the national holidays whatever the schedule
+  const days =
+    weekdays === "1-5" ? "em dias úteis" : "todos os dias, menos feriados";
+
+  return (
+    <Card
+      label="Fila de conferência"
+      value="A cada hora"
+      note={`das ${at(first)} às ${at(last)}, ${days} · ${zone}`}
     />
   );
 }

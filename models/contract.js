@@ -1,10 +1,12 @@
 import database from "#infra/database.js";
 import { ValidationError } from "#infra/errors.js";
 import authorization from "#models/authorization.js";
+import calendar from "#models/calendar.js";
 import contractStatus from "#models/contract-status.js";
 import integrationStatus from "#models/integration-status.js";
 import pendency from "#models/pendency.js";
 import readingPosition from "#models/reading-position.js";
+import reviewQueue from "#models/review-queue.js";
 import signatureStatus from "#models/signature-status.js";
 import signature from "#models/signature.js";
 
@@ -12,7 +14,7 @@ import signature from "#models/signature.js";
 // the cities the user sees, with what the team needs to find and chase each one: block and lot, broker and attendant. The client's name and every other personal field stay
 // out of the list. Approved contracts also carry where their signatures stand, since when they are
 // approved and whether they were sent to the ERP, and contracts with a pendência what their chat says is
-// still open.
+// still open. The ones in the review queue carry how many days they have waited, the oldest first.
 const SIGNED_STATUSES = new Set(
   contractStatus.list
     .filter((status) => status.withSignature)
@@ -139,6 +141,19 @@ async function listLatest({
       )
     : inIntegration;
 
+  // Of the city chosen, or of every city the user sees
+  const inView = (item) =>
+    place.city
+      ? item.name === place.city
+      : authorization.canSeeCity(user, item.code);
+  const queueState =
+    selectedStatus.inQueue && reading
+      ? await reviewQueue.findState(
+          readingPosition.positionOf(reading, inView),
+          user,
+        )
+      : null;
+
   // The chat counters of the user's cities
   const shownReading =
     reading && authorization.filterOutput(user, "read:reading", reading);
@@ -148,11 +163,7 @@ async function listLatest({
       id: shownReading.id,
       finished_at: shownReading.finished_at.toISOString(),
       // When the contracts shown were read: of the city chosen, or the oldest time of the user's cities
-      position_at: readingPosition.positionOf(reading, (item) =>
-        place.city
-          ? item.name === place.city
-          : authorization.canSeeCity(user, item.code),
-      ),
+      position_at: readingPosition.positionOf(reading, inView),
       chat_total: shownReading.chat_total,
       chat_read: shownReading.chat_read,
       chat_failed: shownReading.chat_failed,
@@ -193,7 +204,24 @@ async function listLatest({
           (contract) => contract.integration.state,
         )
       : null,
-    contracts: shown.sort(byUnit),
+    // When the queue shown was read, on its own or with the reading, and the refresh on its way
+    review_queue: queueState && {
+      position_at: readingPosition.positionOf(
+        reading,
+        inView,
+        queueState.readAt,
+      ),
+      active:
+        queueState.active &&
+        authorization.filterOutput(
+          user,
+          "read:review_queue_refresh",
+          queueState.active,
+        ),
+    },
+    contracts: selectedStatus.inQueue
+      ? shown.map(withWait).sort(byWait)
+      : shown.sort(byUnit),
   };
 }
 
@@ -367,6 +395,30 @@ function countBy(items, keyOf) {
   }
 
   return counts;
+}
+
+// How many days ago the contract was sent for review
+function withWait(contract) {
+  return {
+    ...contract,
+    waiting_days: Math.max(
+      0,
+      calendar.daysBetween(
+        calendar.dayOf(contract.sent_at),
+        calendar.dayOf(new Date()),
+      ),
+    ),
+  };
+}
+
+// By city and development, as every list, and in each one the contract sent first
+function byWait(first, second) {
+  return (
+    collator.compare(first.city ?? "", second.city ?? "") ||
+    collator.compare(first.development, second.development) ||
+    Date.parse(first.sent_at) - Date.parse(second.sent_at) ||
+    byUnit(first, second)
+  );
 }
 
 // By city and development, then block and lot as numbers ("QD 9" before "QD 10"); units out of the

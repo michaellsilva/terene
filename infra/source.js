@@ -187,6 +187,9 @@ const profileSchema = z.object({
     }),
     // The system's status code ("none" when the contract has no review yet) to the app's status
     statuses: z.record(z.string(), z.string()),
+    // What to put in "{search}" for the list to bring only the contracts of a status, by the app's
+    // status: the label the system's own screen shows. Without it, one status cannot be read on its own.
+    statusSearch: z.record(z.string(), z.string().min(1)).optional(),
   }),
   // The contracts with their signature requests, a page at a time: "{city}", "{start}" (rows to skip)
   // and "{pageSize}" are filled in for each page
@@ -1144,21 +1147,19 @@ async function connect({ registrationKind = "registration" } = {}) {
     return { ...contract, cityCode, status: statuses[statusKey] ?? "unknown" };
   }
 
-  // One pass over every page of one city of SOURCE_CITIES. The list can change while it is read, so a
-  // pass is complete only when every page reported the same total and no contract came twice. The
-  // contracts of the developments left out of the setting and the ones of the brokers of
-  // SOURCE_IGNORED_BROKERS are read, to tell whether the pass is complete, and then dropped.
-  async function readContracts(city) {
+  // Every page of the list of one city, or of what a search finds in it: { contracts, reportedTotals },
+  // with the totals the pages reported
+  async function readPages(cityCode, search = "") {
     const contracts = [];
     const reportedTotals = new Set();
     let totalPages = 1;
 
     for (let page = 1; page <= totalPages; page++) {
-      let result = await fetchPage(page, { city: city.code });
+      let result = await fetchPage(page, { city: cityCode, search });
 
       if (result === SESSION_LOST) {
         await signIn();
-        result = await fetchPage(page, { city: city.code });
+        result = await fetchPage(page, { city: cityCode, search });
       }
 
       if (result === SESSION_LOST) {
@@ -1169,23 +1170,34 @@ async function connect({ registrationKind = "registration" } = {}) {
 
       totalPages = result.totalPages;
       reportedTotals.add(result.totalRecords);
-      contracts.push(
-        ...result.items.map((item) => toContract(item, city.code)),
-      );
+      contracts.push(...result.items.map((item) => toContract(item, cityCode)));
     }
 
+    return { contracts, reportedTotals };
+  }
+
+  // Without the contracts of the developments left out of the setting
+  function ofDevelopments(contracts, city) {
+    return city.developments.length > 0
+      ? contracts.filter((contract) =>
+          city.developments.includes(contract.developmentCode),
+        )
+      : contracts;
+  }
+
+  // One pass over every page of one city of SOURCE_CITIES. The list can change while it is read, so a
+  // pass is complete only when every page reported the same total and no contract came twice. The
+  // contracts of the developments left out of the setting and the ones of the brokers of
+  // SOURCE_IGNORED_BROKERS are read, to tell whether the pass is complete, and then dropped.
+  async function readContracts(city) {
+    const { contracts, reportedTotals } = await readPages(city.code);
     const codes = new Set(contracts.map((contract) => contract.code));
     const complete =
       codes.size === contracts.length &&
       reportedTotals.size === 1 &&
       reportedTotals.has(contracts.length);
-    const ofDevelopments =
-      city.developments.length > 0
-        ? contracts.filter((contract) =>
-            city.developments.includes(contract.developmentCode),
-          )
-        : contracts;
-    const kept = ofDevelopments.filter(
+    const inDevelopments = ofDevelopments(contracts, city);
+    const kept = inDevelopments.filter(
       (contract) => !ignoresBroker(contract.broker),
     );
 
@@ -1195,10 +1207,38 @@ async function connect({ registrationKind = "registration" } = {}) {
       cityName: contracts[0]?.cityName ?? null,
       complete,
       duplicates: contracts.length - codes.size,
-      leftOut: contracts.length - ofDevelopments.length,
-      ignored: ofDevelopments.length - kept.length,
+      leftOut: contracts.length - inDevelopments.length,
+      ignored: inDevelopments.length - kept.length,
       reportedTotals: [...reportedTotals],
     };
+  }
+
+  // The contracts of one city in one of the app's statuses, by the search of the list: one request when
+  // they fit in a page. The search may find its words in another column too, so what comes in another
+  // status is dropped, with the same contracts a pass drops.
+  async function readStatus(city, status) {
+    requireSearch(profile.contractList.body, "contractList");
+    const search = profile.contractList.statusSearch?.[status];
+
+    if (!search) {
+      throw new SourceError({
+        message:
+          "O perfil do sistema de origem não diz como buscar os contratos de um status.",
+        action: `Acrescente contractList.statusSearch.${status} ao perfil apontado por SOURCE_PROFILE.`,
+      });
+    }
+
+    const { contracts } = await readPages(city.code, search);
+
+    return ofDevelopments(contracts, city).filter(
+      (contract) =>
+        contract.status === status && !ignoresBroker(contract.broker),
+    );
+  }
+
+  // How many requests a pass over so many contracts takes
+  function pagesOf(count) {
+    return Math.max(1, Math.ceil(count / profile.contractList.pageSize));
   }
 
   // One contract, searched by its code in the list of its city: null when the list does not have it,
@@ -3003,6 +3043,8 @@ async function connect({ registrationKind = "registration" } = {}) {
       ? registrationVersionOf(profile.registration)
       : null,
     readContracts,
+    readStatus,
+    pagesOf,
     findContract,
     readSignatureRequests,
     findSignatureRequests,
@@ -3758,9 +3800,19 @@ function takeUsage() {
   return taken;
 }
 
+// Whether the profile says how to search the contracts of each of those statuses
+async function searchesStatuses(statuses) {
+  const { profile } = await loadConfiguration();
+
+  return statuses.every(
+    (status) => profile.contractList.statusSearch?.[status],
+  );
+}
+
 const source = {
   connect,
   configuredCities,
+  searchesStatuses,
   halt,
   limit,
   takeUsage,

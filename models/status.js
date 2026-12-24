@@ -27,10 +27,12 @@ async function getStatus() {
 
 // pg-boss keeps a row for each instance it started, refreshed every 30 seconds, and reads one as quiet
 // after three missed beats. Only the worker registers there: the app sends its jobs with registerInstance
-// off. The nightly reading and the launch round are the worker's schedules, kept by pg-boss too.
+// off. The nightly reading, the launch round and the queue round are the worker's schedules, kept by
+// pg-boss too.
 const QUIET_BEATS = 3;
 const NIGHTLY_QUEUE = "nightly-refresh";
 const LAUNCH_ROUND_QUEUE = "launch-round";
+const REVIEW_QUEUE_ROUND_QUEUE = "review-queue-round";
 
 // The worker as the queue sees it: "live", "quiet" (it stopped answering: it crashed, or its machine
 // went off or offline), "stopped" (it was shut down) or "never" (it never started on this database)
@@ -40,7 +42,12 @@ async function getWorker() {
   );
 
   if (!queueResult.rows[0].exists) {
-    return { state: "never", nightly: null, launch_round: null };
+    return {
+      state: "never",
+      nightly: null,
+      launch_round: null,
+      queue_round: null,
+    };
   }
 
   const instanceResult = await database.query({
@@ -57,7 +64,7 @@ async function getWorker() {
   });
   const scheduleResult = await database.query({
     text: "SELECT name, cron, timezone FROM pgboss.schedule WHERE name = ANY($1::text[]);",
-    values: [[NIGHTLY_QUEUE, LAUNCH_ROUND_QUEUE]],
+    values: [[NIGHTLY_QUEUE, LAUNCH_ROUND_QUEUE, REVIEW_QUEUE_ROUND_QUEUE]],
   });
   const [instance] = instanceResult.rows;
   const scheduleOf = (name) => {
@@ -66,11 +73,14 @@ async function getWorker() {
       ? { cron: schedule.cron, time_zone: schedule.timezone }
       : null;
   };
-  const nightly = scheduleOf(NIGHTLY_QUEUE);
-  const launchRound = scheduleOf(LAUNCH_ROUND_QUEUE);
+  const schedules = {
+    nightly: scheduleOf(NIGHTLY_QUEUE),
+    launch_round: scheduleOf(LAUNCH_ROUND_QUEUE),
+    queue_round: scheduleOf(REVIEW_QUEUE_ROUND_QUEUE),
+  };
 
   if (!instance) {
-    return { state: "never", nightly, launch_round: launchRound };
+    return { state: "never", ...schedules };
   }
 
   return {
@@ -78,8 +88,7 @@ async function getWorker() {
     started_at: instance.started_on.toISOString(),
     heartbeat_at: instance.heartbeat_on.toISOString(),
     stopped_at: instance.stopped_on?.toISOString() ?? null,
-    nightly,
-    launch_round: launchRound,
+    ...schedules,
   };
 }
 

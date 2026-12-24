@@ -283,6 +283,60 @@ test.describe("An operator who may search", () => {
       );
     });
 
+    await test.step("Reads only the review queue again and sees who came in and who left", async () => {
+      const status = page.getByRole("navigation", { name: "Status" });
+      await status.getByRole("link", { name: /^Em conferência/ }).click();
+      await expect(contractsOf(page)).toHaveCount(1);
+      await expect(contractsOf(page)).toContainText("QD 01 LT 06");
+      // Contract 6 got a pendência, and a reviewer took contract 7
+      source.setContracts(
+        CONTRACTS.map((contract) =>
+          contract.id === 6
+            ? { ...contract, review: { status: STATUS.pending } }
+            : contract.id === 7
+              ? { ...contract, review: { status: STATUS.inReview } }
+              : contract,
+        ),
+      );
+
+      await page.getByRole("button", { name: "Atualizar fila" }).click();
+
+      await expect(
+        page.getByText(/^Posição de .+ · fila de \d\d\/\d\d às /),
+      ).toBeVisible();
+      await expect(contractsOf(page)).toHaveCount(1);
+      await expect(contractsOf(page)).toContainText("QD 01 LT 07");
+      await expect(contractsOf(page)).toContainText(/\d+ dias/);
+      await expect(
+        page.getByRole("button", { name: "Atualizar fila" }),
+      ).toBeEnabled();
+      await person.expectToFitPhone(page);
+
+      // Going to another list while the queue is read: the end of it does not bring the person back
+      let answerSearch;
+      source.state.onSearch = () =>
+        new Promise((resolve) => {
+          answerSearch = resolve;
+        });
+      await page.getByRole("button", { name: "Atualizar fila" }).click();
+      await expect(
+        page.getByText(/^Atualizando a fila de conferência/),
+      ).toBeVisible();
+      await status.getByRole("link", { name: /^Aprovado \d+$/ }).click();
+      await expect(page).toHaveURL(/status=approved(&|$)/);
+      await expect(
+        page.getByRole("button", { name: "Atualizar fila" }),
+      ).toBeHidden();
+      // What loads again is the list the person is in
+      const reloaded = page.waitForResponse(
+        /\/contratos\.json\?.*status=approved(&|$)/,
+      );
+      source.state.onSearch = null;
+      answerSearch();
+      await reloaded;
+      await expect(page).toHaveURL(/status=approved(&|$)/);
+    });
+
     await test.step("Opens the reports and downloads the summary's image", async () => {
       // The bar on top stays there at the end of a long page
       await page.mouse.wheel(0, 5_000);

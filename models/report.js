@@ -1,4 +1,5 @@
 import authorization from "#models/authorization.js";
+import calendar from "#models/calendar.js";
 import contract from "#models/contract.js";
 import contractStatus from "#models/contract-status.js";
 import integrationStatus from "#models/integration-status.js";
@@ -17,17 +18,9 @@ import signature from "#models/signature.js";
 // at the launch of each city (SOURCE_LAUNCH_DATES, kept in the reading's cities): a contract sent before its
 // city's launch date stays out, and a city without one keeps all of its contracts.
 
-// A day is a day in Brasília, as on the screens (components/format.js)
-const TIME_ZONE = "America/Sao_Paulo";
-const dayFormat = new Intl.DateTimeFormat("en-CA", {
-  timeZone: TIME_ZONE,
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-});
+const { dayOf, daysBetween } = calendar;
 // The newest sending days offered as filters and drawn day by day
 const DAYS_SHOWN = 7;
-const MS_PER_DAY = 86_400_000;
 const STATUSES = contractStatus.list.filter((status) => !status.outOfTotals);
 // The approved contracts, with a pendência or not: at this stage a missing signature needs attention
 const APPROVED = ["approved", "approved_with_pending"];
@@ -482,15 +475,6 @@ function countKinds(rows) {
   }
 
   return kinds;
-}
-
-// "2026-12-01", the day in Brasília
-function dayOf(instant) {
-  return dayFormat.format(new Date(instant));
-}
-
-function daysBetween(from, to) {
-  return Math.round((Date.parse(to) - Date.parse(from)) / MS_PER_DAY);
 }
 
 const report = {

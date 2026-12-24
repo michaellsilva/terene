@@ -14,6 +14,7 @@ import launchRound from "#models/launch-round.js";
 import pendency from "#models/pendency.js";
 import reading from "#models/reading.js";
 import review from "#models/review.js";
+import reviewQueue from "#models/review-queue.js";
 import signature from "#models/signature.js";
 import sourceLimit from "#models/source-limit.js";
 import workerPause from "#models/worker-pause.js";
@@ -57,6 +58,7 @@ await reading.failInterrupted();
 await pendency.failInterrupted();
 await signature.failInterrupted();
 await contractRefresh.failInterrupted();
+await reviewQueue.failInterrupted();
 await contractAction.failInterrupted();
 await audit.failInterrupted();
 await botReview.failInterrupted();
@@ -107,6 +109,14 @@ await boss.work(
   async ([job]) => {
     // A click reads the chat and the signature whatever the contract's status: the menu shows them
     await contractRefresh.run(job.data.refreshId, { onTheirWay: true });
+  },
+);
+
+await boss.work(
+  queue.names.reviewQueueRefreshes,
+  { pollingIntervalSeconds },
+  async ([job]) => {
+    await reviewQueue.run(job.data.refreshId, { signal: stopSignal(job) });
   },
 );
 
@@ -257,6 +267,44 @@ await boss.work(
 const round = await queue.scheduleLaunchRound(boss);
 console.log(
   round ? `[worker] launch round at ${round}` : "[worker] launch round off",
+);
+
+// During business hours: the contracts awaiting review and in review of every city, read again
+const QUEUE_ROUND_SKIPPED = {
+  holiday: "it is a national holiday",
+  busy: "a reading or a refresh is on its way",
+  no_reading: "nothing was read yet",
+  no_search: "the profile has no contractList.statusSearch",
+};
+
+await boss.work(
+  queue.names.reviewQueueRound,
+  { pollingIntervalSeconds },
+  async ([job]) => {
+    if (paused) {
+      console.log("[worker] review queue round skipped: the worker is stopped");
+      return;
+    }
+
+    try {
+      const { refresh, skipped } = await reviewQueue.startRound(job.data?.day);
+
+      console.log(
+        refresh
+          ? `[worker] review queue round: refresh ${refresh.id}`
+          : `[worker] review queue round skipped: ${QUEUE_ROUND_SKIPPED[skipped]}`,
+      );
+    } catch (error) {
+      console.error(`[worker] review queue round failed: ${error.message}`);
+    }
+  },
+);
+
+const queueRound = await queue.scheduleReviewQueueRound(boss);
+console.log(
+  queueRound
+    ? `[worker] review queue round at ${queueRound}`
+    : "[worker] review queue round off",
 );
 
 // During the day, only where DAYTIME_AUDIT_CRON says when: a few approved contracts audited each time

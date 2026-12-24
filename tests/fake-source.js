@@ -19,6 +19,14 @@ const STATUS = {
   approvedByBroker: 109,
 };
 
+// What the source's screen calls some of them: its search finds these words too. A contract without a
+// review yet is waiting for one.
+const STATUS_LABELS = {
+  [STATUS.awaiting]: "Waiting for review",
+  [STATUS.inReview]: "In review",
+  [STATUS.pending]: "With pending items",
+};
+
 // The city of SOURCE_CITIES in .env.test
 const CITY = { id: "10", name: "Cidade Alfa" };
 
@@ -366,6 +374,9 @@ async function start() {
       listBodies: [],
       // Codes searched in the contract list and in the list of signature requests
       searches: [],
+      // Runs before each search of the contract list is answered, which waits for it:
+      // ({ text, page, city }) => void
+      onSearch: null,
       proposals: [],
       // The city of each page of the list of signature requests
       signatureCities: [],
@@ -915,7 +926,7 @@ async function start() {
     response.end(headersOnly ? undefined : file.content);
   }
 
-  function listContracts(request, body, response) {
+  async function listContracts(request, body, response) {
     if (!hasSession(request)) {
       return redirectToSignIn(response);
     }
@@ -941,6 +952,7 @@ async function start() {
 
     if (query.text) {
       state.searches.push(query.text);
+      await state.onSearch?.(query);
     } else {
       if (query.page === 1) {
         state.passes++;
@@ -954,12 +966,19 @@ async function start() {
       });
     }
 
-    // Each city has its own list. Like the real one, the search finds the code inside other numbers too.
+    // Each city has its own list. Like the real one, the search finds the code inside other numbers
+    // too, and the words of any column: the status and the development.
     const inCity = state.contracts.filter(
       (contract) => contract.city.id === query.city,
     );
     const found = query.text
-      ? inCity.filter((contract) => String(contract.id).includes(query.text))
+      ? inCity.filter((contract) =>
+          [
+            String(contract.id),
+            STATUS_LABELS[contract.review?.status ?? STATUS.awaiting] ?? "",
+            contract.development.name,
+          ].some((column) => column.includes(query.text)),
+        )
       : inCity;
 
     const total = found.length;

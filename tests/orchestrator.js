@@ -391,6 +391,45 @@ async function waitForContractRefresh(id) {
   }
 }
 
+// Reads the review queue again: of one city, by its name, or of every city
+async function requestQueueRefresh(city = null) {
+  const response = await fetch(
+    `${origin}/api/v1/review-queue-refreshes`,
+    await asOperator({
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(city ? { city } : {}),
+    }),
+  );
+
+  if (response.status !== 201) {
+    throw new Error(
+      `Queue refresh request returned ${response.status}: ${await response.text()}`,
+    );
+  }
+
+  return response.json();
+}
+
+// Waits until the worker finishes the refresh of the queue, however it ends
+async function waitForQueueRefresh(id) {
+  return retry(fetchRefresh, waitingFor(30));
+
+  async function fetchRefresh() {
+    const response = await fetch(
+      `${origin}/api/v1/review-queue-refreshes/${id}`,
+      await asOperator(),
+    );
+    const refresh = await response.json();
+
+    if (["queued", "running"].includes(refresh.status)) {
+      throw new Error(`Queue refresh is still ${refresh.status}`);
+    }
+
+    return refresh;
+  }
+}
+
 // options: what the action takes besides the contract, as the API reads them ({ assignee: 501 },
 // { then_collect: true })
 async function requestContractAction(
@@ -507,6 +546,12 @@ async function sendLaunchRoundJob() {
   await queue.send(queue.names.launchRound, null);
 }
 
+// The job pg-boss sends at each time of the queue round (REVIEW_QUEUE_CRON is empty in the tests), as if
+// on that day: a business day, so the tests pass on a holiday too
+async function sendQueueRoundJob(day = "2026-12-22") {
+  await queue.send(queue.names.reviewQueueRound, { day });
+}
+
 // The job pg-boss sends at each time of the daytime audit, which is off without DAYTIME_AUDIT_CRON
 async function sendDaytimeAuditJob() {
   await queue.send(queue.names.daytimeAudit, null);
@@ -585,6 +630,8 @@ const orchestrator = {
   waitForSignatureSweep,
   requestContractRefresh,
   waitForContractRefresh,
+  requestQueueRefresh,
+  waitForQueueRefresh,
   requestContractAction,
   waitForContractAction,
   requestDistribution,
@@ -593,6 +640,7 @@ const orchestrator = {
   waitForAuditRun,
   sendNightlyJob,
   sendLaunchRoundJob,
+  sendQueueRoundJob,
   sendDaytimeAuditJob,
   sendBotPickJob,
   stopDatabase,

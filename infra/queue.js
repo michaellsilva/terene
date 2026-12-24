@@ -14,6 +14,9 @@ const QUEUES = {
   // One contract read again by the button on its row: a few calls, which wait for their turn among the
   // requests of the other jobs
   "contract-refreshes": { retryLimit: 0, expireInSeconds: 900 },
+  // The contracts awaiting review and in review read again (models/review-queue.js): a few requests for
+  // each city, or a pass over its list
+  "review-queue-refreshes": { retryLimit: 0, expireInSeconds: 1_800 },
   // A change asked for on a contract's row (approve, send to be signed). An approval may wait up to
   // 10 minutes for the signatures. Never run twice: a write is not repeated.
   "contract-actions": { retryLimit: 0, expireInSeconds: 1_800 },
@@ -37,6 +40,8 @@ const QUEUES = {
   "nightly-refresh": { retryLimit: 0, expireInSeconds: 300 },
   // At each time of the launch round the worker asks for a reading of the cities in their launch
   "launch-round": { retryLimit: 0, expireInSeconds: 300 },
+  // At each time of the queue round the worker asks for a refresh of the review queue
+  "review-queue-round": { retryLimit: 0, expireInSeconds: 300 },
   // At each time of the daytime audit the worker asks for a run of a few approved contracts
   "daytime-audit": { retryLimit: 0, expireInSeconds: 300 },
 };
@@ -91,6 +96,27 @@ async function scheduleLaunchRound(boss) {
   }
 
   await boss.schedule("launch-round", cron, null, { tz: NIGHTLY_TIME_ZONE });
+  return `${cron} (${NIGHTLY_TIME_ZONE})`;
+}
+
+// The queue round (models/review-queue.js), in Brasília's time: once an hour in business hours, from 8:15
+// to 18:15, Monday to Friday, a quarter past so it does not start together with a launch round. The round
+// itself skips the holidays. REVIEW_QUEUE_CRON changes the times, and an empty value turns it off.
+const DEFAULT_REVIEW_QUEUE_CRON = "15 8-18 * * 1-5";
+
+async function scheduleReviewQueueRound(boss) {
+  const cron = (
+    process.env.REVIEW_QUEUE_CRON ?? DEFAULT_REVIEW_QUEUE_CRON
+  ).trim();
+
+  if (cron === "") {
+    await boss.unschedule("review-queue-round");
+    return null;
+  }
+
+  await boss.schedule("review-queue-round", cron, null, {
+    tz: NIGHTLY_TIME_ZONE,
+  });
   return `${cron} (${NIGHTLY_TIME_ZONE})`;
 }
 
@@ -173,6 +199,7 @@ const queue = {
     readings: "readings",
     signatureSweeps: "signature-sweeps",
     contractRefreshes: "contract-refreshes",
+    reviewQueueRefreshes: "review-queue-refreshes",
     contractActions: "contract-actions",
     auditRuns: "audit-runs",
     botReviews: "bot-reviews",
@@ -180,12 +207,14 @@ const queue = {
     botPicks: "bot-picks",
     nightlyRefresh: "nightly-refresh",
     launchRound: "launch-round",
+    reviewQueueRound: "review-queue-round",
     daytimeAudit: "daytime-audit",
   },
   createQueues,
   pollingSeconds,
   scheduleNightly,
   scheduleLaunchRound,
+  scheduleReviewQueueRound,
   scheduleDaytimeAudit,
   scheduleBotPicks,
   send,

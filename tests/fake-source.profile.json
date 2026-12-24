@@ -50,6 +50,10 @@
       "108": "reviewed_awaiting_broker",
       "109": "approved_by_broker",
       "none": "awaiting"
+    },
+    "statusSearch": {
+      "awaiting": "Waiting for review",
+      "in_review": "In review"
     }
   },
   "signatureList": {

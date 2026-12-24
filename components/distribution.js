@@ -7,22 +7,32 @@ import layout from "../styles/layout.module.css";
 // "Distribuir": the contracts awaiting review of a city handed out among the people who may receive
 // them. The person picks who takes part, by name or a whole team at once, and sees the split before
 // anything changes: the oldest contract first, to whoever has the fewest in review, never past the limit.
-// onRefresh reads one contract of the city again, which is when the worker reads who may receive it.
+// Before the split, onRefreshQueue reads the city's review queue again and gives what went wrong, or
+// null; then onRefresh reads one of its contracts, which is when the worker reads who may receive it.
 export default function DistributeDialog({
   city,
   development,
+  onRefreshQueue,
   onRefresh,
   onStarted,
   onCancel,
 }) {
   const dialog = useRef(null);
   const [data, setData] = useState(null);
-  const [reading, setReading] = useState(false);
+  // What is being read again: "queue", "people" or null
+  const [reading, setReading] = useState(null);
+  const [queueError, setQueueError] = useState(null);
   const [error, setError] = useState(null);
   const [chosen, setChosen] = useState(() => new Set());
   const [sending, setSending] = useState(false);
   // Only the first render's values are used to load the list
-  const first = useRef({ city, development, onRefresh, onStarted });
+  const first = useRef({
+    city,
+    development,
+    onRefreshQueue,
+    onRefresh,
+    onStarted,
+  });
 
   useEffect(() => {
     dialog.current?.showModal();
@@ -62,7 +72,7 @@ export default function DistributeDialog({
     };
 
     (async () => {
-      const preview = await load();
+      let preview = await load();
 
       // A distribution of the city still on its way: the page goes on following it
       if (preview?.active) {
@@ -70,15 +80,30 @@ export default function DistributeDialog({
         return;
       }
 
+      if (preview && asked.onRefreshQueue) {
+        setReading("queue");
+        const failure = await asked.onRefreshQueue();
+
+        if (cancelled) {
+          return;
+        }
+
+        setQueueError(failure);
+        preview = await load();
+      }
+
       // Who may receive the contracts is read with one of them, as when its menu opens
       if (preview && preview.contracts.length > 0 && asked.onRefresh) {
-        setReading(true);
+        setReading("people");
         await asked.onRefresh(preview.contracts[0]);
 
         if (!cancelled) {
           await load();
-          setReading(false);
         }
+      }
+
+      if (!cancelled) {
+        setReading(null);
       }
     })();
 
@@ -179,6 +204,12 @@ export default function DistributeDialog({
         {describeState({ data, reading, error })}
       </p>
 
+      {queueError && (
+        <p className={styles.state}>
+          {`A fila não foi atualizada: os contratos são os da última posição. ${queueError.message} ${queueError.action ?? ""}`.trim()}
+        </p>
+      )}
+
       {data && people.length > 0 && (
         <>
           <div className={styles.groups} role="group" aria-label="Equipes">
@@ -243,7 +274,9 @@ export default function DistributeDialog({
         <button
           type="button"
           className={layout.button}
-          disabled={sending || reading || plan.assignments.length === 0}
+          disabled={
+            sending || reading !== null || plan.assignments.length === 0
+          }
           onClick={confirm}
         >
           {plan.assignments.length > 0
@@ -265,7 +298,11 @@ function describeState({ data, reading, error }) {
     return "Carregando…";
   }
 
-  if (reading) {
+  if (reading === "queue") {
+    return "Atualizando a fila de conferência da cidade…";
+  }
+
+  if (reading === "people") {
     return "Lendo de novo quem pode receber os contratos…";
   }
 

@@ -2,7 +2,12 @@ import Head from "next/head";
 import Link from "next/link";
 import { useRouter } from "next/router";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { countOf, formatInteger, formatMoment } from "#components/format.js";
+import {
+  countOf,
+  formatAge,
+  formatInteger,
+  formatMoment,
+} from "#components/format.js";
 import ChipRow from "#components/chip-row.js";
 import { groupByDevelopment } from "#components/contract-groups.js";
 import DistributeDialog, {
@@ -58,6 +63,8 @@ const BOT_REASONS_SHOWN = 2;
 // After "Aprovar com pendência" with "Depois, mandar para assinatura", the worker queues the request to
 // sign in a moment; past this long the screen stops waiting for it
 const FOLLOW_UP_LIMIT_MS = 30_000;
+// "Distribuir" reads the review queue again first, unless it was read this long ago or less
+const QUEUE_FRESH_MS = 2 * 60_000;
 // The address takes the search this long after the typing stops
 const SEARCH_DELAY_MS = 400;
 
@@ -170,6 +177,11 @@ function ContractsContent({ user, list, databaseError }) {
     list?.status === "awaiting" &&
     distributionCity !== null &&
     list.contracts.length > 0;
+  // "Atualizar fila": the refresh of the review queue being followed, and what went wrong with the last
+  const [queueRefresh, setQueueRefresh] = useState(
+    () => list?.review_queue?.active ?? null,
+  );
+  const [queueRefreshError, setQueueRefreshError] = useState(null);
   // The window open, and the distribution being followed to its last contract
   const [distributing, setDistributing] = useState(false);
   const [distribution, setDistribution] = useState(null);
@@ -197,6 +209,14 @@ function ContractsContent({ user, list, databaseError }) {
       router.events.off("routeChangeError", end);
     };
   }, [router.events]);
+
+  // The router of the latest render, for what goes on for minutes: by its end the person may be in
+  // another list, which is the one to load again
+  const latestRouter = useRef(router);
+
+  useEffect(() => {
+    latestRouter.current = router;
+  }, [router]);
 
   // The address follows the search box without loading the list again, so a reload or a shared link
   // keeps it
@@ -678,6 +698,115 @@ function ContractsContent({ user, list, databaseError }) {
     }
   }
 
+  // Follows a refresh of the review queue to its last city, reloading the list as each city is done.
+  // Gives null, or what went wrong.
+  async function followQueueRefresh(started) {
+    const doneCities = ({ cities }) =>
+      (cities ?? []).filter((city) => city.status === "done").length;
+    const reload = async () => {
+      if (!leaving.current) {
+        const { current: here } = latestRouter;
+        await here.replace(here.asPath, undefined, { scroll: false });
+      }
+    };
+    let current = started;
+    let progressAt = Date.now();
+
+    setQueueRefresh(current);
+
+    try {
+      while (isRunning(current)) {
+        if (Date.now() - progressAt > CONTRACT_ACTION_LIMIT_MS) {
+          throw {
+            message: "A atualização da fila está demorando mais que o normal.",
+            action:
+              "Daqui a pouco, recarregue a página para ver os contratos. O worker está ligado?",
+          };
+        }
+
+        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+
+        if (!mounted.current) {
+          return null;
+        }
+
+        const polled = await fetch(
+          `/api/v1/review-queue-refreshes/${current.id}`,
+        );
+        const body = await polled.json();
+
+        if (!polled.ok) {
+          throw body;
+        }
+
+        const advanced = doneCities(body) !== doneCities(current);
+
+        if (advanced || body.status !== current.status) {
+          progressAt = Date.now();
+        }
+
+        current = body;
+        setQueueRefresh(current);
+
+        if (advanced && isRunning(current)) {
+          await reload();
+        }
+      }
+
+      // The cities read before a failure are saved
+      await reload();
+      return current.error;
+    } catch (error) {
+      return {
+        message: error?.message ?? "O servidor do Terene não respondeu.",
+        action: error?.action,
+      };
+    } finally {
+      if (mounted.current) {
+        setQueueRefresh(null);
+      }
+    }
+  }
+
+  // Reads the review queue again: of one city, or of every city the account sees. Gives null, or what
+  // went wrong.
+  async function refreshQueue(city) {
+    setQueueRefreshError(null);
+
+    try {
+      const response = await fetch("/api/v1/review-queue-refreshes", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(city ? { city } : {}),
+      });
+      const body = await response.json();
+
+      return response.ok ? await followQueueRefresh(body) : body;
+    } catch {
+      return {
+        message: "O servidor do Terene não respondeu.",
+        action: "Confira a conexão e tente de novo.",
+      };
+    }
+  }
+
+  // The one on its way when the page opened
+  const openedWith = useRef(queueRefresh);
+  const follow = useRef(followQueueRefresh);
+
+  useEffect(() => {
+    const started = openedWith.current;
+    openedWith.current = null;
+
+    if (started) {
+      follow.current(started).then((error) => {
+        if (mounted.current) {
+          setQueueRefreshError(error);
+        }
+      });
+    }
+  }, []);
+
   async function startSweep() {
     setRequesting(true);
     setRequestError(null);
@@ -773,6 +902,16 @@ function ContractsContent({ user, list, databaseError }) {
 
             {status.withChat && <ChatProgress reading={list.latestReading} />}
 
+            {status.inQueue && queueRefresh && !distributing && (
+              <QueueProgress refresh={queueRefresh} />
+            )}
+
+            {status.inQueue && queueRefreshError && (
+              <Notice tone="warning">
+                {`Não deu para atualizar a fila. ${queueRefreshError.message} ${queueRefreshError.action ?? ""}`.trim()}
+              </Notice>
+            )}
+
             {distribution && (
               <Notice tone="info">
                 {`Distribuindo os contratos de ${distribution.city}: ${distribution.counts.total - distribution.counts.queued - distribution.counts.running} de ${formatInteger(distribution.counts.total)}. Um de cada vez.`}
@@ -799,6 +938,13 @@ function ContractsContent({ user, list, databaseError }) {
               acting={actingContracts}
               menu={menu}
               onMenu={canAct ? openMenu : null}
+              onRefreshQueue={
+                canRefresh && status.inQueue
+                  ? async () =>
+                      setQueueRefreshError(await refreshQueue(list.city))
+                  : null
+              }
+              refreshingQueue={queueRefresh !== null}
               onDistribute={canDistribute ? () => setDistributing(true) : null}
               distributing={distributing || distribution !== null}
               onCloseMenu={() => setMenu(null)}
@@ -814,6 +960,14 @@ function ContractsContent({ user, list, databaseError }) {
           <DistributeDialog
             city={distributionCity}
             development={list.development}
+            onRefreshQueue={
+              canRefresh
+                ? () =>
+                    isFresh(list.review_queue)
+                      ? null
+                      : refreshQueue(distributionCity)
+                : null
+            }
             onRefresh={canRefresh ? refreshContract : null}
             onStarted={followDistribution}
             onCancel={() => setDistributing(false)}
@@ -1063,6 +1217,26 @@ function SweepProgress({ sweep, queueHint }) {
   );
 }
 
+// How far the refresh of the review queue is
+function QueueProgress({ refresh }) {
+  if (refresh.status === "queued") {
+    return <Notice tone="info">Atualização da fila pedida ao worker.</Notice>;
+  }
+
+  const cities = refresh.cities ?? [];
+  const reading = cities.findIndex((city) => city.status === "reading");
+  const place =
+    cities.length > 1 && reading !== -1
+      ? `: ${cities[reading].name ?? "cidade"}, ${formatInteger(reading + 1)} de ${formatInteger(cities.length)}`
+      : "";
+
+  return (
+    <Notice tone="info">
+      {`Atualizando a fila de conferência${place}. A lista abaixo se atualiza sozinha.`}
+    </Notice>
+  );
+}
+
 // The chats of the contracts with a pendência are read right after each reading
 function ChatProgress({ reading }) {
   if (reading.chat_total === null) {
@@ -1117,6 +1291,8 @@ function ContractTable({
   acting,
   menu,
   onMenu,
+  onRefreshQueue,
+  refreshingQueue,
   onDistribute,
   distributing,
   onCloseMenu,
@@ -1134,6 +1310,7 @@ function ContractTable({
   const showCity = list.city === null && list.cities.length > 1;
   const showPendency = status.withChat === true;
   const showSignature = list.signature !== null;
+  const showWait = status.inQueue === true;
   const filter = showSignature
     ? signatureStatus.findFilter(list.signature)
     : null;
@@ -1161,6 +1338,7 @@ function ContractTable({
       showPendency,
       showPendency,
       showSignature,
+      showWait,
       showActions,
     ].filter(Boolean).length;
   // "18", or "2 de 18" while searching
@@ -1189,16 +1367,29 @@ function ContractTable({
         />
       )}
 
-      {onDistribute && (
+      {(onRefreshQueue || onDistribute) && (
         <div className={styles.listTools}>
-          <button
-            type="button"
-            className={styles.sweepButton}
-            onClick={onDistribute}
-            disabled={distributing}
-          >
-            Distribuir
-          </button>
+          {onRefreshQueue && (
+            <button
+              type="button"
+              className={styles.sweepButton}
+              onClick={onRefreshQueue}
+              disabled={refreshingQueue}
+              title="Ler de novo só os contratos aguardando e em conferência"
+            >
+              {refreshingQueue ? "Atualizando…" : "Atualizar fila"}
+            </button>
+          )}
+          {onDistribute && (
+            <button
+              type="button"
+              className={styles.sweepButton}
+              onClick={onDistribute}
+              disabled={distributing}
+            >
+              Distribuir
+            </button>
+          )}
         </div>
       )}
 
@@ -1220,6 +1411,7 @@ function ContractTable({
                 {showPendency && <th scope="col">Pendência</th>}
                 {showPendency && <th scope="col">Última mensagem</th>}
                 {showSignature && <th scope="col">Assinatura</th>}
+                {showWait && <th scope="col">Espera</th>}
                 {showActions && (
                   <th scope="col">
                     <span className={styles.visuallyHidden}>
@@ -1284,6 +1476,14 @@ function ContractTable({
                       <td className={styles.signature}>
                         <SignatureCell signature={item.signature} />
                         <IntegrationLine item={item} />
+                      </td>
+                    )}
+                    {showWait && (
+                      <td
+                        className={styles.wait}
+                        title={`Enviado em ${formatMoment(item.sent_at)}`}
+                      >
+                        {formatAge(item.waiting_days)}
                       </td>
                     )}
                     {showActions && (
@@ -1828,13 +2028,21 @@ function integrationOf(list) {
     : list.integration;
 }
 
-// "Posição de 15/12 às 20h19 · assinaturas de 15/12 às 20h33", the second in the statuses that have them
+// "Posição de 15/12 às 20h19 · assinaturas de 15/12 às 20h33", the second in the statuses that have them.
+// In the review queue, "Posição de 15/12 às 03h10 · fila de 15/12 às 14h32" once it was read on its own.
 function describePosition(list) {
   if (!list?.latestReading) {
     return "Nenhuma leitura concluída ainda.";
   }
 
   const position = `Posição de ${formatMoment(list.latestReading.position_at)}`;
+
+  if (
+    list.review_queue &&
+    list.review_queue.position_at !== list.latestReading.position_at
+  ) {
+    return `${position} · fila de ${formatMoment(list.review_queue.position_at)}`;
+  }
 
   if (!list.signature) {
     return position;
@@ -1884,6 +2092,14 @@ function isReadingChats(reading) {
     reading !== undefined &&
     reading.chat_total !== null &&
     reading.chat_finished_at === null
+  );
+}
+
+// Whether the queue shown was read a moment ago
+function isFresh(reviewQueue) {
+  return (
+    reviewQueue !== null &&
+    Date.now() - Date.parse(reviewQueue.position_at) <= QUEUE_FRESH_MS
   );
 }
 

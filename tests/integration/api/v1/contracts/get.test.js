@@ -1,3 +1,4 @@
+import database from "#infra/database.js";
 import orchestrator from "#tests/orchestrator.js";
 import seed from "#tests/seed.js";
 
@@ -92,6 +93,7 @@ describe("GET /api/v1/contracts", () => {
           integrated: 0,
           unchecked: 0,
         },
+        review_queue: null,
         contracts: [],
       });
     });
@@ -673,6 +675,158 @@ describe("GET /api/v1/contracts", () => {
         expect(body.developments).toEqual([]);
         expect(body.status_counts).toEqual({});
         expect(body.contracts).toEqual([]);
+      });
+
+      describe("With contracts in the review queue", () => {
+        const DAY_MS = 86_400_000;
+        const daysAgo = (days) =>
+          new Date(Date.now() - days * DAY_MS).toISOString();
+        const queued = (code, unit, status = "awaiting") => [
+          code,
+          "Residencial Alfa",
+          unit,
+          "Ana Corretora",
+          null,
+          status,
+        ];
+        const BETA = { code: "20", name: "Cidade Beta" };
+        // Read at 13:00 and 13:05 of the day after the reading
+        const refreshedAt = {
+          10: "2026-12-03T13:00:00.000Z",
+          20: "2026-12-03T13:05:00.000Z",
+        };
+
+        async function insertRefresh({ status, codes: cities, at }) {
+          await database.query({
+            text: `
+              INSERT INTO review_queue_refreshes (status, cities, created_at, started_at)
+              VALUES ($1, $2, $3, $3);
+            `,
+            values: [
+              status,
+              JSON.stringify(
+                cities.map((code) => ({
+                  code,
+                  name: code === "10" ? "Cidade Alfa" : BETA.name,
+                  status: "done",
+                  read_at: refreshedAt[code],
+                })),
+              ),
+              at,
+            ],
+          });
+        }
+
+        beforeAll(async () => {
+          const readingId = await seed.insertDoneReading({
+            at: "2026-12-03T06:00:00Z",
+            cities: [seed.CITY, BETA],
+          });
+          await seed.insertContracts(readingId, [queued(61, "QD 1 LT 1")], {
+            sentAt: daysAgo(1),
+          });
+          await seed.insertContracts(
+            readingId,
+            [
+              queued(62, "QD 7 LT 1"),
+              queued(63, "QD 6 LT 1"),
+              queued(64, "QD 5 LT 1", "in_review"),
+            ],
+            { sentAt: daysAgo(4) },
+          );
+          await seed.insertContracts(readingId, [queued(65, "QD 9 LT 1")], {
+            sentAt: daysAgo(0),
+            city: BETA,
+          });
+        });
+
+        test("Lists first, in each development, the ones sent first, with how many days they have waited", async () => {
+          const body = await getList({ status: "awaiting" });
+
+          expect(
+            body.contracts.map((contract) => [
+              contract.source_code,
+              contract.waiting_days,
+            ]),
+          ).toEqual([
+            [63, 4],
+            [62, 4],
+            [61, 1],
+            [65, 0],
+          ]);
+          const inReview = await getList({ status: "in_review" });
+          expect(inReview.contracts).toEqual([
+            expect.objectContaining({ source_code: 64, waiting_days: 4 }),
+          ]);
+        });
+
+        test("Says when the queue was read: with the reading, until it is read on its own", async () => {
+          const reading = "2026-12-03T06:00:00.000Z";
+          const queueOf = async (query = {}) =>
+            (await getList({ status: "awaiting", ...query })).review_queue;
+
+          expect(await queueOf()).toEqual({
+            position_at: reading,
+            active: null,
+          });
+
+          // One from before the reading says nothing
+          await insertRefresh({
+            status: "done",
+            codes: ["10", "20"],
+            at: "2026-12-02T13:00:00Z",
+          });
+          expect((await queueOf()).position_at).toBe(reading);
+
+          await insertRefresh({
+            status: "done",
+            codes: ["10"],
+            at: "2026-12-03T13:00:00Z",
+          });
+          expect((await queueOf({ city: "Cidade Alfa" })).position_at).toBe(
+            refreshedAt[10],
+          );
+          // The oldest of the two cities
+          expect((await queueOf()).position_at).toBe(reading);
+
+          // The cities a refresh read before it failed count too
+          await insertRefresh({
+            status: "failed",
+            codes: ["20"],
+            at: "2026-12-03T13:05:00Z",
+          });
+          expect((await queueOf()).position_at).toBe(refreshedAt[10]);
+          expect((await queueOf({ city: "Cidade Beta" })).position_at).toBe(
+            refreshedAt[20],
+          );
+
+          const approved = await getList({ status: "approved" });
+          expect(approved.review_queue).toBeNull();
+        });
+
+        test("Shows the refresh on its way, with the cities the account sees", async () => {
+          await insertRefresh({
+            status: "running",
+            codes: ["10", "20"],
+            at: "2026-12-03T14:00:00Z",
+          });
+          const { cookie } = await orchestrator.createAuthenticatedUser({
+            cities: ["20"],
+          });
+          const response = await fetch(
+            `${orchestrator.origin}/api/v1/contracts?status=awaiting`,
+            { headers: { cookie } },
+          );
+          expect(response.status).toBe(200);
+          const { review_queue: reviewQueue } = await response.json();
+
+          expect(reviewQueue.active).toMatchObject({
+            status: "running",
+            cities: [{ code: "20", name: "Cidade Beta" }],
+          });
+          expect(reviewQueue.active.cities).toHaveLength(1);
+          await database.query("DELETE FROM review_queue_refreshes;");
+        });
       });
 
       // Last: the reading it adds is the latest one from here on
