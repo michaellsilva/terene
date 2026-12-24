@@ -188,6 +188,7 @@ const HOLDS = [
 const DECISIONS = [
   { id: "go", label: "Fazer" },
   { id: "skip", label: "Pular" },
+  { id: "asked", label: "Já pedi" },
   { id: "review", label: "Conferir de novo" },
   { id: "look", label: "Olhar as assinaturas de novo" },
   { id: "bill", label: "Procurar o boleto de novo" },
@@ -317,7 +318,8 @@ function next(facts) {
 
 // Something for the broker to fix: the bot asks for it once and waits for the answer. Checked again with
 // the same things still to fix, it goes on waiting without repeating itself; with other things, it asks
-// again.
+// again. Skipped by a person, the request leaves the contract to them, unless they say they made it
+// themself: then the bot waits as if it had.
 function afterPendency(steps, review) {
   const ask = steps.findLast((step) => step.kind === "ask_fix");
 
@@ -326,21 +328,28 @@ function afterPendency(steps, review) {
   }
 
   if (steps.indexOf(ask) > steps.indexOf(review)) {
-    return (
-      {
-        done: { step: "wait_broker" },
-        skipped: { hold: "review" },
-      }[ask.status] ?? { step: "ask_fix" }
-    );
+    if (wasAsked(ask)) {
+      return { step: "wait_broker" };
+    }
+
+    return ask.status === "skipped" ? { hold: "review" } : { step: "ask_fix" };
   }
 
   const asked = steps
     .slice(0, steps.indexOf(ask))
     .findLast((step) => step.kind === "review" && step.status === "done");
 
-  return ask.status === "done" && sameFixes(asked, review)
+  return wasAsked(ask) && sameFixes(asked, review)
     ? { step: "wait_broker" }
     : { step: "ask_fix" };
+}
+
+// Whether the broker was asked for what the step is about: by the bot, or by a person who said so
+function wasAsked(step) {
+  return (
+    step.status === "done" ||
+    (step.status === "skipped" && step.result?.asked === true)
+  );
 }
 
 function sameFixes(first, second) {
@@ -435,6 +444,11 @@ function options(facts) {
 
       if (find(step.kind).skippable) {
         allowed.push("skip");
+      }
+
+      // Only this step stops the bot when skipped: a person who asked the broker themself says so
+      if (step.kind === "ask_fix") {
+        allowed.push("asked");
       }
     }
 

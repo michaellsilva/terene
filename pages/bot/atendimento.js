@@ -561,6 +561,16 @@ function Step({ step, canAct, sending, options, onDecide }) {
               >
                 {definition?.button ?? "Fazer"}
               </button>
+              {options.includes("asked") && (
+                <button
+                  type="button"
+                  className={layout.secondaryButton}
+                  disabled={sending}
+                  onClick={() => onDecide("asked", { step_id: step.id })}
+                >
+                  Já pedi
+                </button>
+              )}
               {options.includes("skip") && (
                 <button
                   type="button"
@@ -706,7 +716,7 @@ function stateOf(step) {
         ? `Feito às ${timeOf(step.finished_at)}`
         : "Feito";
     case "skipped":
-      return "Pulado";
+      return step.result?.asked ? "Já pedido por uma pessoa" : "Pulado";
     case "refused":
       return "Recusado";
     case "failed":
@@ -728,6 +738,10 @@ function noteOf(step) {
 
   if (step.kind === "take" && step.status === "waiting") {
     return "É o contrato que espera há mais tempo. Com o seu ok, o bot assume e escreve a primeira mensagem para você aprovar.";
+  }
+
+  if (step.kind === "ask_fix" && step.status === "waiting") {
+    return "Com “Já pedi”, o bot não escreve e espera a resposta do corretor. Com “Pular”, ele para e espera você.";
   }
 
   if (step.kind === "find_bill" && step.status === "done") {
