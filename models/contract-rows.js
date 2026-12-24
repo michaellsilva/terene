@@ -1,6 +1,21 @@
 // Saves the contracts as the source system's list has them now, with the status changes: the ones of a
 // reading (models/reading.js) and the ones of the review queue read on its own (models/review-queue.js).
 
+// Who had a contract that came back to the queue, for the SET of whatever saves its line again: the
+// attendant of the row as it was, when it leaves "in review" to await review again, and nobody as soon as
+// it no longer awaits. status: the SQL of the new status.
+function returnedFrom(status) {
+  return ["", "_code"]
+    .map(
+      (suffix) => `returned_from${suffix} = CASE
+        WHEN ${status} <> 'awaiting' THEN NULL
+        WHEN contracts.status = 'in_review' THEN contracts.reviewer${suffix}
+        ELSE contracts.returned_from${suffix}
+      END`,
+    )
+    .join(",\n      ");
+}
+
 // Every statement sees the rows as they were before the insert, so "previous" keeps the old statuses.
 // A row refreshed after $5 is newer than what is being saved, and stays.
 const SAVE_CONTRACTS = `
@@ -16,6 +31,7 @@ const SAVE_CONTRACTS = `
       seller text,
       broker text,
       reviewer text,
+      reviewer_code bigint,
       sent_at timestamp,
       status text,
       source_status integer,
@@ -30,11 +46,12 @@ const SAVE_CONTRACTS = `
   saved AS (
     INSERT INTO contracts (
       source_code, city_code, city_name, development, identifier, client_name, seller, broker,
-      reviewer, sent_at, status, source_status, status_since, last_seen_at, last_reading_id
+      reviewer, reviewer_code, sent_at, status, source_status, status_since, last_seen_at,
+      last_reading_id
     )
     SELECT
       source_code, city_code, city_name, development, identifier, client_name, seller, broker,
-      reviewer, sent_at AT TIME ZONE $3::text, status, source_status,
+      reviewer, reviewer_code, sent_at AT TIME ZONE $3::text, status, source_status,
       status_since AT TIME ZONE $3::text, now(), $2::uuid
     FROM incoming
     ON CONFLICT (source_code) DO UPDATE SET
@@ -46,6 +63,8 @@ const SAVE_CONTRACTS = `
       seller = EXCLUDED.seller,
       broker = EXCLUDED.broker,
       reviewer = EXCLUDED.reviewer,
+      reviewer_code = EXCLUDED.reviewer_code,
+      ${returnedFrom("EXCLUDED.status")},
       sent_at = EXCLUDED.sent_at,
       status = EXCLUDED.status,
       source_status = EXCLUDED.source_status,
@@ -85,6 +104,7 @@ async function save(
     seller: contract.seller,
     broker: contract.broker,
     reviewer: contract.reviewer,
+    reviewer_code: contract.reviewerCode,
     sent_at: contract.sentAt,
     status: contract.status,
     source_status: contract.sourceStatus,
@@ -105,6 +125,7 @@ async function save(
 
 const contractRows = {
   save,
+  returnedFrom,
 };
 
 export default contractRows;

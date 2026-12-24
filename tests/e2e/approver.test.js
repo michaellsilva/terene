@@ -1,5 +1,4 @@
 import { expect, test } from "@playwright/test";
-import database from "#infra/database.js";
 import authorization from "#models/authorization.js";
 import person from "#tests/e2e/person.js";
 import fakeSource from "#tests/fake-source.js";
@@ -15,8 +14,8 @@ const {
 } = fakeSource;
 
 // Approved with a pendência: one the broker and the buyer signed, one the buyer did not. Approved: one
-// never sent to be signed. Awaiting review: one nobody took, to direct by hand, and three to hand out.
-// In review: one to approve with its pendência.
+// never sent to be signed. Awaiting review: one nobody took, to direct by hand, and three to hand out, with
+// one more in another city. In review: one to approve with its pendência.
 const CONTRACTS = [
   sourceContract(1, { review: { status: STATUS.approvedWithPending } }),
   sourceContract(2, { review: { status: STATUS.approvedWithPending } }),
@@ -26,6 +25,12 @@ const CONTRACTS = [
   ...[6, 7, 8].map((id) =>
     sourceContract(id, { review: { status: STATUS.awaiting }, reviewer: null }),
   ),
+  sourceContract(21, {
+    city: { id: "20", name: "Cidade Beta" },
+    development: { id: 7, name: "Jardim Beta" },
+    review: { status: STATUS.awaiting },
+    reviewer: null,
+  }),
 ];
 
 const approver = {
@@ -66,7 +71,11 @@ test.beforeAll(async () => {
   source.setReviewLimits({
     general: 2,
     own: { 501: 1 },
-    teams: { 501: ["Equipe Alfa"], 502: ["Equipe Alfa", "Equipe Beta"] },
+    teams: {
+      501: ["Equipe Alfa"],
+      502: ["Equipe Alfa", "Equipe Beta"],
+      504: ["Equipe Alfa"],
+    },
   });
   source.setSignatures(
     101,
@@ -78,7 +87,9 @@ test.beforeAll(async () => {
   );
 
   // The writes on, against the fake source only
-  worker = await orchestrator.startWorker({ env: { SOURCE_WRITES: "on" } });
+  worker = await orchestrator.startWorker({
+    env: { SOURCE_WRITES: "on", SOURCE_CITIES: "10,20" },
+  });
 
   const reading = await orchestrator.requestReading();
   await orchestrator.waitForReading(reading.id);
@@ -285,10 +296,17 @@ test.describe("A person who may change contracts in the source system", () => {
       });
     });
 
-    await test.step("Hands out the contracts awaiting review among the attendants, each within their limit", async () => {
-      // The window reads the queue again only when it was read more than two minutes ago
-      await database.query(
-        "UPDATE readings SET finished_at = finished_at - interval '10 minutes';",
+    await test.step("Hands out the contracts awaiting review of one of the cities among who is online and reviewing, each within their limit", async () => {
+      // By now two attendants are online and a third of the same team is not
+      source.setAttendants([
+        fakeSource.attendant(501, "Paula Conferente", { online: true }),
+        fakeSource.attendant(502, "Rafael Conferente", { online: true }),
+        fakeSource.attendant(503, "Corretor Qualquer", { isAttendant: false }),
+        fakeSource.attendant(504, "Silvio Conferente"),
+      ]);
+      source.setAttendants(
+        [fakeSource.attendant(501, "Paula Conferente", { online: true })],
+        { city: "20" },
       );
       await page.goto("/contratos?status=awaiting");
       await expect(
@@ -306,25 +324,60 @@ test.describe("A person who may change contracts in the source system", () => {
 
       await page.getByRole("button", { name: "Distribuir" }).click();
       const dialog = page.getByRole("dialog", {
-        name: "Distribuir os contratos de Cidade Alfa",
+        name: "Distribuir os contratos de 2 cidades",
       });
-      await expect(dialog).toContainText("4 contratos aguardando conferência", {
+      await expect(dialog).toContainText("5 contratos aguardando conferência", {
         timeout: 30_000,
       });
       await expect(
         dialog.getByRole("list", { name: "Quem recebe" }),
       ).toBeVisible();
+      // Once each, with the cities each one receives from
+      await expect(
+        dialog.getByRole("listitem").filter({ hasText: "Rafael Conferente" }),
+      ).toContainText("só Cidade Alfa");
+
+      // One city is left out
+      await dialog.getByRole("checkbox", { name: "Cidade Beta · 1" }).uncheck();
+      await expect(dialog).toContainText("4 contratos aguardando conferência");
+
       // Only the review team's attendants, not everyone the source lists
       await expect(dialog).not.toContainText("Corretor Qualquer");
 
-      // A whole team at once
+      // Only who is online receives: who is offline is on the list and cannot be picked
+      await expect(
+        dialog.getByRole("checkbox", { name: /Silvio Conferente/ }),
+      ).toBeDisabled({ timeout: 30_000 });
+      await expect(
+        dialog.getByRole("listitem").filter({ hasText: "Silvio Conferente" }),
+      ).toContainText("offline");
+
+      // Someone who is online and not reviewing today, marked and marked back
+      const rafael = dialog.getByRole("checkbox", {
+        name: /Rafael Conferente/,
+      });
+      await dialog
+        .getByRole("button", {
+          name: "Marcar que Rafael Conferente não está conferindo",
+        })
+        .click();
+      await expect(rafael).toBeDisabled();
+      await expect(
+        dialog.getByRole("button", { name: "Equipe Alfa · 1" }),
+      ).toBeVisible();
+      await dialog
+        .getByRole("button", {
+          name: "Marcar que Rafael Conferente voltou a conferir",
+        })
+        .click();
+      await expect(rafael).toBeEnabled();
+
+      // A whole team at once: the two of its three who are online
       await dialog.getByRole("button", { name: "Equipe Alfa · 2" }).click();
       await expect(
         dialog.getByRole("checkbox", { name: /Paula Conferente/ }),
       ).toBeChecked();
-      await expect(
-        dialog.getByRole("checkbox", { name: /Rafael Conferente/ }),
-      ).toBeChecked();
+      await expect(rafael).toBeChecked();
 
       // Paula may have one in review; Rafael two, and already has the one directed to him above
       const confirm = dialog.getByRole("button", {
@@ -348,11 +401,24 @@ test.describe("A person who may change contracts in the source system", () => {
         ).toBe(true);
       });
 
+      // Paula gives hers back in the source system as soon as she gets it, before the page has the queue
+      // read again
+      await page.route(
+        "**/api/v1/review-queue-refreshes",
+        async (route) => {
+          Object.assign(
+            source.state.contracts.find((item) => item.id === 6),
+            { review: { status: STATUS.awaiting }, reviewer: null },
+          );
+          await route.continue();
+        },
+        { times: 1 },
+      );
       await confirm.click();
 
       await expect(
         page.getByText(
-          "2 contratos direcionados em Cidade Alfa: Paula Conferente 1, Rafael Conferente 1. 2 contratos ficaram em Aguardando: ninguém tinha vaga.",
+          "2 contratos direcionados em Cidade Alfa: Paula Conferente 1, Rafael Conferente 1. 2 contratos ficaram em Aguardando: ninguém tinha vaga. 1 contrato já voltou para a fila: QD 01 LT 06 (estava com Paula Conferente).",
         ),
       ).toBeVisible({ timeout: 60_000 });
       expect(source.state.writes.slice(-2)).toEqual([
@@ -364,8 +430,21 @@ test.describe("A person who may change contracts in the source system", () => {
         page.getByRole("button", { name: "Ações: QD 01 LT 08" }),
       ).toBeVisible();
       await expect(
-        page.getByRole("button", { name: "Ações: QD 01 LT 06" }),
+        page.getByRole("button", { name: "Ações: QD 01 LT 07" }),
       ).toBeHidden();
+      // The one that came back says who had it, in the list and in the window
+      await expect(
+        page.getByRole("row").filter({ hasText: "estava com" }),
+      ).toContainText("Paula Conferente");
+      await page.getByRole("button", { name: "Distribuir" }).click();
+      await expect(dialog).toContainText(
+        "1 contrato voltou para a fila e não vai de novo para a mesma pessoa",
+      );
+      await expect(
+        dialog.getByText("QD 01 LT 06 · Cidade Alfa · estava com"),
+      ).toBeVisible();
+      await dialog.getByRole("button", { name: "Cancelar" }).click();
+      await expect(dialog).toBeHidden();
     });
 
     await test.step("Hands the one left awaiting to the bot, changes its greeting, lets it check and stops it", async () => {

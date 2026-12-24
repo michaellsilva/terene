@@ -252,6 +252,7 @@ describe("Worker process", () => {
         lot: "01",
         broker: "Corretor Teste",
         reviewer: "Conferente Teste",
+        returned_from: null,
         status: "approved",
         sent_at: "2026-12-01T13:00:00.000Z",
         refreshed_at: null,

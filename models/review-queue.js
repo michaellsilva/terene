@@ -8,10 +8,12 @@ import {
 } from "#infra/errors.js";
 import queue from "#infra/queue.js";
 import source from "#infra/source.js";
+import attendants from "#models/attendants.js";
 import authorization from "#models/authorization.js";
 import calendar from "#models/calendar.js";
 import contractRows from "#models/contract-rows.js";
 import contractStatus from "#models/contract-status.js";
+import distributionRules from "#models/distribution-rules.js";
 
 // The review queue: the contracts awaiting review and the ones in review, read again without the rest of
 // the list, to see them as they are now and before handing them out. The source's search brings the
@@ -19,11 +21,18 @@ import contractStatus from "#models/contract-status.js";
 // contracts that left those statuses since the latest reading are read again too, each by its code, so
 // none stays in a list it is no longer in. Their chats and signatures are left for the readings.
 // The contracts go on belonging to the latest reading, and every other one stays as it saw them.
+// Before a distribution (for_distribution) it also reads who may receive the contracts of those cities,
+// with the limits, and the contracts in review of every other city: the source counts them all against
+// each attendant's limit.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const QUEUE_STATUSES = contractStatus.list
   .filter((status) => status.inQueue)
   .map((status) => status.id);
+
+// A distribution takes the refresh made for one that ended this long ago or less, instead of asking for
+// another: with every city, one takes minutes
+const FRESH_MINUTES = 2;
 
 const PUBLIC_COLUMNS =
   "id, status, cities, error, created_at, started_at, finished_at";
@@ -38,15 +47,19 @@ const INTERRUPTED = {
   action: 'Clique em "Atualizar fila" de novo.',
 };
 
-// Creates a refresh of the queue of one city, by its name, or of every city the user sees, and hands it
-// to the worker; { refresh, created: false } with the one already on its way when it covers the same
-// cities. While a whole reading is on its way there is none: it brings the queue too.
+// Creates a refresh of the queue of some cities ({ cities: [names] }), or of every city the user sees, and
+// hands it to the worker; { refresh, created: false } with the one already on its way when it covers the
+// same cities, or, for a distribution (for_distribution: true), with the one that did a moment ago. While
+// a whole reading is on its way there is none: it brings the queue too.
 async function request(input, user) {
-  const cityCodes = await cityCodesOf(input?.city, user);
-  const active = await findActive(cityCodes);
+  const forDistribution = input?.for_distribution === true;
+  const cityCodes = await cityCodesOf(input?.cities, user);
+  const existing =
+    (await findActive(cityCodes, null, { forDistribution })) ??
+    (forDistribution ? await findFresh(cityCodes) : null);
 
-  if (active) {
-    return { refresh: active, created: false };
+  if (existing) {
+    return { refresh: existing, created: false };
   }
 
   const { rows } = await database.query(`
@@ -70,7 +83,10 @@ async function request(input, user) {
     });
   }
 
-  return { refresh: await enqueue(cityCodes), created: true };
+  return {
+    refresh: await enqueue(cityCodes, { forDistribution }),
+    created: true,
+  };
 }
 
 // Asked for by the worker at each time of the queue round (REVIEW_QUEUE_CRON, in infra/queue.js): the
@@ -107,10 +123,13 @@ async function startRound(day = calendar.dayOf(new Date())) {
 }
 
 // Creates the refresh of those cities (null: every city) and hands it to the worker
-async function enqueue(cityCodes) {
+async function enqueue(cityCodes, { forDistribution = false } = {}) {
   const inserted = await database.query({
-    text: `INSERT INTO review_queue_refreshes (city_codes) VALUES ($1) RETURNING ${PUBLIC_COLUMNS};`,
-    values: [cityCodes],
+    text: `
+      INSERT INTO review_queue_refreshes (city_codes, for_distribution) VALUES ($1, $2)
+      RETURNING ${PUBLIC_COLUMNS};
+    `,
+    values: [cityCodes, forDistribution],
   });
   const [refresh] = inserted.rows;
 
@@ -157,6 +176,8 @@ async function findState(since, user) {
         SELECT city->>'code' AS code, max(city->>'read_at') AS read_at
         FROM review_queue_refreshes, jsonb_array_elements(cities) AS city
         WHERE review_queue_refreshes.started_at > $1 AND city->>'status' = 'done'
+          -- Not the ones a distribution read only the contracts in review of
+          AND city->>'awaiting' IS NOT NULL
         GROUP BY city->>'code';
       `,
       values: [since],
@@ -171,12 +192,17 @@ async function findState(since, user) {
 }
 
 // The refresh on its way that reads all of those cities (null: every city). With a user, any one that
-// reads a city the user sees.
-async function findActive(cityCodes, user = null) {
+// reads a city the user sees. With forDistribution, only one asked for by a distribution.
+async function findActive(
+  cityCodes,
+  user = null,
+  { forDistribution = false } = {},
+) {
   const { rows } = await database.query({
     text: `
       SELECT ${PUBLIC_COLUMNS} FROM review_queue_refreshes
       WHERE status IN ('queued', 'running')
+        AND (for_distribution OR NOT $3::boolean)
         AND (
           city_codes IS NULL
           OR CASE WHEN $2::boolean
@@ -190,14 +216,33 @@ async function findActive(cityCodes, user = null) {
     values: [
       user ? authorization.visibleCities(user) : cityCodes,
       user !== null,
+      forDistribution,
     ],
   });
 
   return rows.length > 0 ? serialize(rows[0]) : null;
 }
 
-// The codes of the cities to read: of the one chosen, or of the ones the user sees (null: every city)
-async function cityCodesOf(city, user) {
+// The latest refresh made for a distribution of all of those cities (null: every city), when it ended a
+// moment ago
+async function findFresh(cityCodes) {
+  const { rows } = await database.query({
+    text: `
+      SELECT ${PUBLIC_COLUMNS} FROM review_queue_refreshes
+      WHERE status = 'done' AND for_distribution
+        AND finished_at > now() - make_interval(mins => $2)
+        AND (city_codes IS NULL OR city_codes @> $1::text[])
+      ORDER BY finished_at DESC
+      LIMIT 1;
+    `,
+    values: [cityCodes, FRESH_MINUTES],
+  });
+
+  return rows.length > 0 ? serialize(rows[0]) : null;
+}
+
+// The codes of the cities to read: of the ones chosen, or of the ones the user sees (null: every city)
+async function cityCodesOf(names, user) {
   const visible = authorization.visibleCities(user);
 
   if (visible?.length === 0) {
@@ -207,31 +252,36 @@ async function cityCodesOf(city, user) {
     });
   }
 
-  if (city === undefined || city === null) {
+  if (names === undefined || names === null) {
     return visible;
   }
 
   const { rows } = await database.query(`SELECT cities ${LATEST_READING};`);
-  const found = (rows[0]?.cities ?? []).find(
-    ({ code, name }) =>
-      name === city && (visible === null || visible.includes(code)),
+  const known = new Map(
+    (rows[0]?.cities ?? [])
+      .filter(({ code }) => visible === null || visible.includes(code))
+      .map(({ code, name }) => [name, code]),
   );
 
-  if (!found) {
+  if (
+    !Array.isArray(names) ||
+    names.length === 0 ||
+    names.some((name) => !known.has(name))
+  ) {
     throw new ValidationError({
-      message: "Escolha em city uma cidade da última leitura.",
-      action: "Sem city, a atualização é de todas as cidades da conta.",
+      message: "Escolha em cities só cidades da última leitura.",
+      action: "Sem cities, a atualização é de todas as cidades da conta.",
     });
   }
 
-  return [found.code];
+  return [...new Set(names.map((name) => known.get(name)))];
 }
 
 // Run by the worker for each refresh in the queue, one city after the other. Each city is saved as soon
 // as it is read, so what was read stays when the next one fails or the worker shuts down (signal).
 async function run(refreshId, { signal } = {}) {
   const started = await database.query({
-    text: "UPDATE review_queue_refreshes SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING city_codes;",
+    text: "UPDATE review_queue_refreshes SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING city_codes, for_distribution;",
     values: [refreshId],
   });
 
@@ -239,7 +289,7 @@ async function run(refreshId, { signal } = {}) {
     return;
   }
 
-  const cityCodes = started.rows[0].city_codes;
+  const [{ city_codes: cityCodes, for_distribution: asked }] = started.rows;
 
   try {
     const connection = await source.connect();
@@ -254,11 +304,16 @@ async function run(refreshId, { signal } = {}) {
       });
     }
 
+    // With the writes off nobody receives anything: only the queue is read
+    const forDistribution = asked && Boolean(connection.writes?.assign);
+    const others = forDistribution
+      ? connection.cities.filter((city) => !toRead.includes(city))
+      : [];
     const { rows } = await database.query(`SELECT cities ${LATEST_READING};`);
     const names = new Map(
       (rows[0].cities ?? []).map(({ code, name }) => [code, name]),
     );
-    const cities = toRead.map(({ code }) => ({
+    const cities = [...toRead, ...others].map(({ code }) => ({
       code,
       name: names.get(code) ?? null,
       status: "queued",
@@ -268,11 +323,17 @@ async function run(refreshId, { signal } = {}) {
       left: null,
     }));
 
-    for (const [index, city] of toRead.entries()) {
+    for (const [index, city] of [...toRead, ...others].entries()) {
+      const wholeQueue = index < toRead.length;
       cities[index].status = "reading";
       await saveCities(database, refreshId, cities);
 
-      const read = await readCity(connection, city, signal);
+      const read = await readCity(
+        connection,
+        city,
+        wholeQueue ? QUEUE_STATUSES : [distributionRules.loadStatus],
+        signal,
+      );
 
       if (read === null) {
         await saveFailure(refreshId, INTERRUPTED);
@@ -283,15 +344,27 @@ async function run(refreshId, { signal } = {}) {
         Object.assign(cities[index], {
           status: "done",
           read_at: read.since.toISOString(),
-          awaiting: countIn(read.contracts, "awaiting"),
+          awaiting: wholeQueue ? countIn(read.contracts, "awaiting") : null,
           in_review: countIn(read.contracts, "in_review"),
           left: read.left,
         });
         return cities;
       });
       console.log(
-        `[worker] review queue ${refreshId} city ${city.code}: ${cities[index].awaiting} awaiting, ${cities[index].in_review} in review, ${read.left} left it (${read.missing.length} no longer in the list)`,
+        `[worker] review queue ${refreshId} city ${city.code}: ${wholeQueue ? `${cities[index].awaiting} awaiting, ` : ""}${cities[index].in_review} in review, ${read.left} left it (${read.missing.length} no longer in the list)`,
       );
+
+      if (forDistribution && wholeQueue) {
+        await readTakers(connection, city, read.contracts);
+      }
+    }
+
+    if (forDistribution && connection.writes.reviewLimits) {
+      const limits = await connection.readReviewLimits();
+
+      for (const { code } of toRead) {
+        await attendants.saveLimits(code, limits);
+      }
     }
 
     await database.query({
@@ -303,16 +376,29 @@ async function run(refreshId, { signal } = {}) {
   }
 }
 
-// The queue of one city as the source has it: { since (when it began to be read), contracts (the ones in
-// the queue and the ones that left it), left (how many left it), missing (the codes of the ones that
-// left the list itself) }. Null when the worker is shutting down.
-async function readCity(connection, city, signal) {
+// Who may receive the city's contracts: the source lists them for a contract awaiting review
+async function readTakers(connection, city, contracts) {
+  const awaiting = contracts.find((contract) => contract.status === "awaiting");
+
+  if (awaiting) {
+    await attendants.save(
+      city.code,
+      await connection.readAttendants(awaiting.code),
+    );
+  }
+}
+
+// The contracts of one city in those statuses of the queue as the source has them: { since (when they
+// began to be read), contracts (the ones in the statuses and the ones that left them), left (how many left
+// them), missing (the codes of the ones that left the list itself) }. Null when the worker is shutting
+// down.
+async function readCity(connection, city, statuses, signal) {
   const since = (await database.query("SELECT now() AS now;")).rows[0].now;
   // The last search that brings a contract is the newest: one taken by a reviewer between the two is in
   // both. One given back between them may be in neither, and is read again below.
   const found = new Map();
 
-  for (const status of QUEUE_STATUSES) {
+  for (const status of statuses) {
     if (signal?.aborted) {
       return null;
     }
@@ -331,7 +417,7 @@ async function readCity(connection, city, signal) {
       FROM contracts
       WHERE city_code = $1 AND last_reading_id = (SELECT id ${LATEST_READING});
     `,
-    values: [city.code, QUEUE_STATUSES],
+    values: [city.code, statuses],
   });
   const gone = new Set(
     known.rows

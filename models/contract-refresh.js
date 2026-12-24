@@ -10,6 +10,7 @@ import queue from "#infra/queue.js";
 import source from "#infra/source.js";
 import attendants from "#models/attendants.js";
 import authorization from "#models/authorization.js";
+import contractRows from "#models/contract-rows.js";
 import pendency from "#models/pendency.js";
 import signature from "#models/signature.js";
 
@@ -46,6 +47,8 @@ const SAVE_CONTRACT = `
       seller = $5,
       broker = $6,
       reviewer = $7,
+      reviewer_code = $15,
+      ${contractRows.returnedFrom("$10::text")},
       sent_at = $8::timestamp AT TIME ZONE $9::text,
       status = $10,
       source_status = $11,
@@ -213,7 +216,7 @@ async function run(
       receivers &&
       stored.status === "awaiting" &&
       connection.writes?.assign
-        ? readAttendants(connection, stored, { limits: !given })
+        ? readAttendants(connection, stored)
         : null,
     ]);
 
@@ -272,22 +275,13 @@ async function run(
   }
 }
 
-// Who may receive the contract, saved as the city's list. With "limits" (a refresh asked for on the
-// screen, for a menu or for handing out the city's contracts) and the limits in the profile, also how
-// many contracts each one may have in review at once and their teams; the list is saved first, so a
-// failure of the limits leaves it there.
-async function readAttendants(connection, stored, { limits }) {
+// Who may receive the contract, saved as the city's list. Their limits are read before a distribution
+// (models/review-queue.js), and stay as they were.
+async function readAttendants(connection, stored) {
   await attendants.save(
     stored.city_code,
     await connection.readAttendants(stored.source_code),
   );
-
-  if (limits && connection.writes.reviewLimits) {
-    await attendants.saveLimits(
-      stored.city_code,
-      await connection.readReviewLimits(),
-    );
-  }
 }
 
 async function saveContract(refreshId, contractId, listed, timeZone) {
@@ -308,6 +302,7 @@ async function saveContract(refreshId, contractId, listed, timeZone) {
       refreshId,
       listed.cityName,
       listed.statusSince,
+      listed.reviewerCode,
     ],
   });
 

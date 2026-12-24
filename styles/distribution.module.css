@@ -77,7 +77,8 @@
   grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas:
     "check name receives"
-    "check load receives";
+    "check load receives"
+    "check split split";
   column-gap: 10px;
   align-items: center;
   padding: 8px 2px;
@@ -98,8 +99,14 @@
   overflow-wrap: anywhere;
 }
 
-.online {
+/* Who is offline or not reviewing receives nothing: the row stays, dimmed, and cannot be picked */
+.unable {
   color: var(--ink-secondary);
+  cursor: default;
+}
+
+.unable .name,
+.unable .receives {
   font-weight: 400;
 }
 
@@ -116,6 +123,81 @@
   font-weight: 600;
   text-align: right;
   white-space: nowrap;
+}
+
+/* How many of each city, when several are handed out at once */
+.split {
+  grid-area: split;
+  font-size: 13px;
+}
+
+/* Under the person's numbers: marks them as not reviewing, or as reviewing again */
+.mark {
+  margin: 0 0 8px 30px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--ink-secondary);
+  font: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.mark:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+.mark:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.mark:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* The cities being handed out, each with how many contracts it has awaiting */
+.cities {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 0 0 16px;
+}
+
+.city {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.city input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+
+/* The contracts that came back to the queue, with who had each one */
+.returned {
+  margin: 0 0 12px;
+  font-size: 13px;
+}
+
+.returned summary {
+  cursor: pointer;
+}
+
+.returned ul {
+  max-height: 160px;
+  margin: 8px 0 0;
+  padding-left: 20px;
+  color: var(--ink-secondary);
+  line-height: 1.5;
+  overflow-y: auto;
 }
 
 .dialog .summary {

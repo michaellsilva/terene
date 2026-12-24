@@ -7,6 +7,7 @@ import {
   formatAge,
   formatInteger,
   formatMoment,
+  listNames,
 } from "#components/format.js";
 import ChipRow from "#components/chip-row.js";
 import { groupByDevelopment } from "#components/contract-groups.js";
@@ -22,6 +23,7 @@ import PendencyCell, {
 } from "#components/pendency-cell.js";
 import Picker from "#components/picker.js";
 import PlacePickers from "#components/place-pickers.js";
+import { placeOf } from "#components/queue-refresh.js";
 import SearchBox from "#components/search-box.js";
 import TopBar from "#components/top-bar.js";
 import controller from "#infra/controller.js";
@@ -63,8 +65,6 @@ const BOT_REASONS_SHOWN = 2;
 // After "Aprovar com pendência" with "Depois, mandar para assinatura", the worker queues the request to
 // sign in a moment; past this long the screen stops waiting for it
 const FOLLOW_UP_LIMIT_MS = 30_000;
-// "Distribuir" reads the review queue again first, unless it was read this long ago or less
-const QUEUE_FRESH_MS = 2 * 60_000;
 // The address takes the search this long after the typing stops
 const SEARCH_DELAY_MS = 400;
 
@@ -167,16 +167,16 @@ function ContractsContent({ user, list, databaseError }) {
   // The action waiting for the person to confirm it: { item, entry, data }
   const [confirming, setConfirming] = useState(null);
   const seesNoCity = authorization.visibleCities(user)?.length === 0;
-  // "Distribuir": the contracts awaiting review of one city handed out among its attendants, for whoever
-  // may change contracts and sees the attendants. The city is the one chosen, or the only one there is.
-  const distributionCity =
-    list?.city ?? (list?.cities.length === 1 ? list.cities[0].name : null);
+  // "Distribuir": the contracts awaiting review handed out among the attendants, for whoever may change
+  // contracts and sees the attendants. Of the city chosen, or of all of them (null).
+  const distributionCities = distributionCitiesOf(list);
   const canDistribute =
     canAct &&
     authorization.canSeeReviewers(user) &&
     list?.status === "awaiting" &&
-    distributionCity !== null &&
-    list.contracts.length > 0;
+    list.contracts.length > 0 &&
+    // A development is handed out in its city, never in two that have one with the same name
+    (list.development === null || distributionCities !== null);
   // "Atualizar fila": the refresh of the review queue being followed, and what went wrong with the last
   const [queueRefresh, setQueueRefresh] = useState(
     () => list?.review_queue?.active ?? null,
@@ -615,8 +615,9 @@ function ContractsContent({ user, list, databaseError }) {
     }
   }
 
-  // Follows a distribution to its last contract: each row says what goes on with it meanwhile, and the
-  // notice at the end says who received how many and what did not go
+  // Follows a distribution to its last contract: each row says what goes on with it meanwhile. Then the
+  // queue of its cities is read again, and the notice says who received how many, what did not go and what
+  // is already back in the queue.
   async function followDistribution(started) {
     const codes = new Set(started.actions.map((action) => action.source_code));
     const mark = (current) =>
@@ -683,8 +684,27 @@ function ContractsContent({ user, list, databaseError }) {
         setDistribution(current);
       }
 
+      if (canRefresh) {
+        mark(null);
+        setDistribution(null);
+        setQueueRefreshError(await refreshQueue({ cities: current.cities }));
+
+        if (!mounted.current) {
+          return;
+        }
+
+        const seen = await fetch(
+          `/api/v1/contract-distributions/${current.id}`,
+        );
+
+        if (seen.ok) {
+          current = await seen.json();
+        }
+      }
+
       notify(describeDistribution(current, { left: started.left }));
-      await router.replace(router.asPath, undefined, { scroll: false });
+      const { current: here } = latestRouter;
+      await here.replace(here.asPath, undefined, { scroll: false });
     } catch (error) {
       notify({
         tone: "warning",
@@ -768,16 +788,20 @@ function ContractsContent({ user, list, databaseError }) {
     }
   }
 
-  // Reads the review queue again: of one city, or of every city the account sees. Gives null, or what
-  // went wrong.
-  async function refreshQueue(city) {
+  // Reads the review queue again: of some cities, by name, or of every one the account sees. With
+  // forDistribution, also who may receive the contracts and what each one has in review. Gives null, or
+  // what went wrong.
+  async function refreshQueue({ cities = null, forDistribution = false }) {
     setQueueRefreshError(null);
 
     try {
       const response = await fetch("/api/v1/review-queue-refreshes", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(city ? { city } : {}),
+        body: JSON.stringify({
+          ...(cities && { cities }),
+          ...(forDistribution && { for_distribution: true }),
+        }),
       });
       const body = await response.json();
 
@@ -914,7 +938,7 @@ function ContractsContent({ user, list, databaseError }) {
 
             {distribution && (
               <Notice tone="info">
-                {`Distribuindo os contratos de ${distribution.city}: ${distribution.counts.total - distribution.counts.queued - distribution.counts.running} de ${formatInteger(distribution.counts.total)}. Um de cada vez.`}
+                {`Distribuindo os contratos de ${listNames(distribution.cities)}: ${distribution.counts.total - distribution.counts.queued - distribution.counts.running} de ${formatInteger(distribution.counts.total)}. Um de cada vez.`}
               </Notice>
             )}
 
@@ -941,7 +965,11 @@ function ContractsContent({ user, list, databaseError }) {
               onRefreshQueue={
                 canRefresh && status.inQueue
                   ? async () =>
-                      setQueueRefreshError(await refreshQueue(list.city))
+                      setQueueRefreshError(
+                        await refreshQueue({
+                          cities: list.city && [list.city],
+                        }),
+                      )
                   : null
               }
               refreshingQueue={queueRefresh !== null}
@@ -958,17 +986,19 @@ function ContractsContent({ user, list, databaseError }) {
 
         {distributing && (
           <DistributeDialog
-            city={distributionCity}
+            cities={distributionCities}
             development={list.development}
+            canMark={authorization.can(user, "update:attendant")}
+            refresh={queueRefresh}
             onRefreshQueue={
               canRefresh
                 ? () =>
-                    isFresh(list.review_queue)
-                      ? null
-                      : refreshQueue(distributionCity)
+                    refreshQueue({
+                      cities: distributionCities,
+                      forDistribution: true,
+                    })
                 : null
             }
-            onRefresh={canRefresh ? refreshContract : null}
             onStarted={followDistribution}
             onCancel={() => setDistributing(false)}
           />
@@ -1223,16 +1253,9 @@ function QueueProgress({ refresh }) {
     return <Notice tone="info">Atualização da fila pedida ao worker.</Notice>;
   }
 
-  const cities = refresh.cities ?? [];
-  const reading = cities.findIndex((city) => city.status === "reading");
-  const place =
-    cities.length > 1 && reading !== -1
-      ? `: ${cities[reading].name ?? "cidade"}, ${formatInteger(reading + 1)} de ${formatInteger(cities.length)}`
-      : "";
-
   return (
     <Notice tone="info">
-      {`Atualizando a fila de conferência${place}. A lista abaixo se atualiza sozinha.`}
+      {`Atualizando a fila de conferência${placeOf(refresh)}. A lista abaixo se atualiza sozinha.`}
     </Notice>
   );
 }
@@ -1453,10 +1476,15 @@ function ContractTable({
                         className={
                           item.reviewer
                             ? styles.reviewer
-                            : `${styles.reviewer} ${styles.nobody}`
+                            : item.returned_from
+                              ? `${styles.reviewer} ${styles.returned}`
+                              : `${styles.reviewer} ${styles.nobody}`
                         }
                       >
-                        {item.reviewer ?? "–"}
+                        {item.reviewer ??
+                          (item.returned_from
+                            ? `estava com ${item.returned_from}`
+                            : "–")}
                       </td>
                     )}
                     {showPendency && (
@@ -2095,12 +2123,18 @@ function isReadingChats(reading) {
   );
 }
 
-// Whether the queue shown was read a moment ago
-function isFresh(reviewQueue) {
-  return (
-    reviewQueue !== null &&
-    Date.now() - Date.parse(reviewQueue.position_at) <= QUEUE_FRESH_MS
-  );
+// The cities "Distribuir" hands out, by name: the one chosen, or the only one there is; null for all of
+// them. A development chosen without its city takes the city its contracts are in.
+function distributionCitiesOf(list) {
+  if (list?.city) {
+    return [list.city];
+  }
+
+  const names = list?.development
+    ? [...new Set(list.contracts.map((item) => item.city))]
+    : (list?.cities ?? []).map(({ name }) => name);
+
+  return names.length === 1 ? names : null;
 }
 
 function isRunning(candidate) {

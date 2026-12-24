@@ -52,6 +52,7 @@ describe("Worker process", () => {
             development: { id: 2, name: "Jardim Beta" },
             review: null,
             broker: null,
+            reviewer: { id: 501, name: "Conferente Teste" },
           }),
           sourceContract(5, {
             development: { id: 2, name: "Jardim Beta" },
@@ -147,6 +148,9 @@ describe("Worker process", () => {
           seller: "vendedor.teste",
           broker: null,
           reviewer: "Conferente Teste",
+          reviewer_code: "501",
+          returned_from: null,
+          returned_from_code: null,
           // 10:00 in Brasília, where the source keeps its dates without an offset
           sent_at: new Date("2026-12-01T13:00:00.000Z"),
           status: "awaiting",
@@ -165,6 +169,8 @@ describe("Worker process", () => {
           "cancelled",
         ]);
         expect(contracts[1].reviewer).toBeNull();
+        // The source may not say the code
+        expect(contracts[2].reviewer_code).toBeNull();
         expect(contracts[1].source_status).toBe(STATUS.approvedWithPending);
 
         expect(source.state.signIns).toBe(1);

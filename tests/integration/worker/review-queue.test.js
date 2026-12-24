@@ -60,7 +60,7 @@ async function read(contracts) {
 }
 
 async function refresh(city = null) {
-  const { id } = await orchestrator.requestQueueRefresh(city);
+  const { id } = await orchestrator.requestQueueRefresh(city && [city]);
   return orchestrator.waitForQueueRefresh(id);
 }
 

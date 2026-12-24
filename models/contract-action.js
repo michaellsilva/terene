@@ -15,6 +15,7 @@ import botReview from "#models/bot-review.js";
 import contractActionRules from "#models/contract-action-rules.js";
 import contractRefresh from "#models/contract-refresh.js";
 import contractStatus from "#models/contract-status.js";
+import distributionRules from "#models/distribution-rules.js";
 import reviewRules from "#models/review-rules.js";
 import review from "#models/review.js";
 
@@ -332,7 +333,7 @@ async function run(actionId, { signal } = {}) {
       UPDATE contract_actions SET status = 'running', started_at = now()
       WHERE id = $1 AND status = 'queued'
       RETURNING contract_id, action, status_seen, assignee_code, then_collect, request_code,
-        requested_by;`,
+        requested_by, distribution_id;`,
     values: [actionId],
   });
 
@@ -398,7 +399,9 @@ async function run(actionId, { signal } = {}) {
 
 async function assignTo({ actionId, asked, current, connection }) {
   // The list was read again with the contract: the person chosen must still be in it
-  const listed = await attendants.ofCity(current.contract.city_code);
+  const listed = await attendants.ofCity(current.contract.city_code, {
+    limits: true,
+  });
   const person = listed?.people.find(
     (item) => item.code === Number(asked.assignee_code),
   );
@@ -408,6 +411,15 @@ async function assignTo({ actionId, asked, current, connection }) {
       actionId,
       "O assistente escolhido não está mais na lista do grupo de conferência da cidade.",
     );
+  }
+
+  // A contract of a distribution goes only to who may receive from one as things are now: someone who
+  // went offline or was marked as not reviewing since the split gets nothing more. A contract directed by
+  // name has no such rule.
+  const unfit = asked.distribution_id ? distributionRules.whyNot(person) : null;
+
+  if (unfit) {
+    return await refuse(actionId, unfit);
   }
 
   const failure = await writeOnce(actionId, () =>

@@ -35,7 +35,8 @@ const LATEST_CONTRACTS = `
   SELECT
     contracts.source_code, contracts.city_name, contracts.development, contracts.identifier,
     contracts.broker,
-    contracts.reviewer, contracts.status, contracts.status_since, contracts.sent_at,
+    contracts.reviewer, contracts.returned_from, contracts.status, contracts.status_since,
+    contracts.sent_at,
     contracts.refreshed_at,
     contract_integrations.state AS integration_state,
     contract_integrations.checked_at AS integration_checked_at,
@@ -304,7 +305,11 @@ function toContract(row, { seesReviewers }) {
     identifier: row.identifier,
     ...unitOf(row.identifier),
     broker: row.broker,
-    ...(seesReviewers && { reviewer: row.reviewer }),
+    // returned_from: who had a contract that came back to the queue
+    ...(seesReviewers && {
+      reviewer: row.reviewer,
+      returned_from: row.returned_from,
+    }),
     status: row.status,
     sent_at: row.sent_at.toISOString(),
     // Set when the row came from the refresh button after the reading

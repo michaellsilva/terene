@@ -237,6 +237,11 @@
   min-width: 132px;
 }
 
+/* Who had a contract that came back to the queue, in the place of who has it */
+.returned {
+  color: var(--ink-secondary);
+}
+
 .pendency {
   min-width: 240px;
 }
@@ -764,6 +769,10 @@
 
   .reviewer::before {
     content: "· atendente ";
+  }
+
+  .returned::before {
+    content: "· ";
   }
 
   .nobody {

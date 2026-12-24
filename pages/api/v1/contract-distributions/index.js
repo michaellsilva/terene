@@ -10,12 +10,13 @@ router.post(controller.canRequest("create:contract_action"), postHandler);
 
 export default router.handler(controller.errorHandlers);
 
-// What the screen needs to propose a split (?city=Name&development=Name): the city's contracts awaiting
-// review and who may receive them, with each one's contracts in review, limit and teams
+// What the screen needs to propose a split (?city=Name&city=Other&development=Name; without a city, of
+// every one the account sees with contracts awaiting review): those contracts and who may receive them,
+// with each one's contracts in review, limit and teams
 async function getHandler(request, response) {
   const preview = await distribution.preview(
     {
-      city: single(request.query.city),
+      cities: [request.query.city ?? []].flat(),
       development: single(request.query.development),
     },
     request.context.user,
@@ -24,7 +25,7 @@ async function getHandler(request, response) {
   return response.status(200).json(preview);
 }
 
-// Hands out the city's contracts awaiting review among the people chosen: { city, development, people }
+// Hands out the cities' contracts awaiting review among the people chosen: { cities, development, people }
 async function postHandler(request, response) {
   const created = await distribution.request(
     request.body,
@@ -33,7 +34,7 @@ async function postHandler(request, response) {
   return response.status(201).json(created);
 }
 
-// "?city=a&city=b" keeps the first
+// "?development=a&development=b" keeps the first
 function single(value) {
   return (Array.isArray(value) ? value[0] : value) || undefined;
 }
