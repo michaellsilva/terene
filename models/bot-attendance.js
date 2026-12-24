@@ -10,6 +10,7 @@ import queue from "#infra/queue.js";
 import source from "#infra/source.js";
 import authorization from "#models/authorization.js";
 import botAttendanceRules from "#models/bot-attendance-rules.js";
+import botMessages from "#models/bot-messages.js";
 import botReview from "#models/bot-review.js";
 import contract from "#models/contract.js";
 import contractActionRules from "#models/contract-action-rules.js";
@@ -17,21 +18,43 @@ import contractRefresh from "#models/contract-refresh.js";
 import contractStatus from "#models/contract-status.js";
 import reviewRules from "#models/review-rules.js";
 import review from "#models/review.js";
+import sourceLimit from "#models/source-limit.js";
 
-// The review bot attending a contract by itself, as a reviewer does: it takes a contract awaiting
-// review for the robot's account, tells the broker in the chat, sends the contract to the ERP where
-// that is the reviewer's job, checks it, sends it to be signed when nothing is left to fix and approves
-// it once the broker and the buyer have signed. One contract at a time. Every step that changes the
-// source system waits for a person's go-ahead on the bot's page, writes once at most and is confirmed by
-// reading the contract again; nothing is written without SOURCE_WRITES=on in the worker's environment.
-// While it waits for the signatures the bot does not read the contract's chat again and again: it reads
-// the notification center of the robot's account, one request for every contract, and looks at the
-// contract only when a notice of it comes or the time is up.
+// The review bot attending contracts by itself, as a reviewer does: it takes a contract awaiting review
+// for the robot's account, tells the broker in the chat, sends the contract to the ERP where that is the
+// reviewer's job, checks it, asks the broker for what is left to fix, sends it to be signed when nothing
+// is, approves it once the broker and the buyer have signed and sends the bill of the commission. Every
+// step that changes the source system waits for a person's go-ahead on the bot's page, writes once at
+// most and is confirmed by reading the contract again; nothing is written without SOURCE_WRITES=on in
+// the worker's environment.
+// A person hands it a contract, or it picks one itself at each time of BOT_ATTENDANCE_CRON, never more
+// than BOT_DAILY_LIMIT in a day. It has one contract in its hands at a time: the ones waiting for the
+// broker or for the signatures, which may take a day, are parked and do not hold up the next one.
+// While they wait the bot does not read the chat of each one again and again: it reads the notification
+// center of the robot's account, one request for every contract, and looks at a contract only when a
+// notice of it comes, when the time to sign is up or, during the day, once in a long while.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MESSAGE_MAX_LENGTH = 1000;
 const RECENT_LIMIT = 20;
-// The sign-in of the steps of one attendance is kept this long between two of them
-const CONNECTION_IDLE_MS = 10 * 60_000;
+const TIME_ZONE = "America/Sao_Paulo";
+// How many contracts awaiting review the bot looks at, the oldest first, to find one that still is
+const CANDIDATES = 3;
+// A contract waiting for longer than this is listened to less often
+const FRESH_WAIT_MS = 60 * 60_000;
+const SLOW_BELL = 3;
+// How often the worker sees whether there is something to do: only Terene's own database is asked
+const LONGEST_BEAT_MS = 60_000;
+// The hours of the day in which the bot reads the notification center and looks at the signatures
+// without a notice, in Brasília: from the first to before the second. BOT_WATCH_HOURS changes them.
+const DEFAULT_WATCH_HOURS = "7-20";
+// The sign-in is kept this long between two requests: longer than the slow bell, for the reading of the
+// notification center not to sign in again each time
+const CONNECTION_IDLE_MS = 30 * 60_000;
+
+// The steps that are up to the broker or the client
+const WAITS = botAttendanceRules.steps
+  .filter(({ waits }) => waits)
+  .map(({ id }) => id);
 
 const INTERRUPTED = {
   name: "InterruptedError",
@@ -48,6 +71,7 @@ const COLUMNS = `
   bot_attendances.id, bot_attendances.status, bot_attendances.user_id, bot_attendances.integrated,
   bot_attendances.integrates, bot_attendances.verdict, bot_attendances.reasons,
   bot_attendances.noticed_at, bot_attendances.notices, bot_attendances.error,
+  bot_attendances.scheduled, bot_attendances.parked, bot_attendances.looked_at,
   bot_attendances.created_at, bot_attendances.finished_at,
   contracts.id AS contract_id, contracts.source_code, contracts.city_code, contracts.city_name,
   contracts.development, contracts.identifier, contracts.broker, contracts.reviewer,
@@ -75,24 +99,51 @@ function signatureWaitMs() {
 // How often the notification center is read while the bot waits
 function bellMs() {
   const seconds = Number(process.env.BOT_BELL_SECONDS);
-  return (Number.isFinite(seconds) && seconds > 0 ? seconds : 60) * 1_000;
+  return (Number.isFinite(seconds) && seconds > 0 ? seconds : 300) * 1_000;
 }
 
-// For how long after the time is up a notice still makes the bot look at the signatures by itself
+function beatMs() {
+  return Math.min(bellMs(), LONGEST_BEAT_MS);
+}
+
+// For how long after the time is up the bot still waits for the signatures by itself: three days
 function lateListenMs() {
   const minutes = Number(process.env.BOT_LATE_LISTEN_MINUTES);
-  return (Number.isFinite(minutes) && minutes >= 0 ? minutes : 120) * 60_000;
+  return (Number.isFinite(minutes) && minutes >= 0 ? minutes : 4_320) * 60_000;
+}
+
+// How long the broker has to be quiet, after a notice, for the bot to check the contract again: a person
+// sends a few messages and files in a row
+function replyQuietMs() {
+  const minutes = Number(process.env.BOT_REPLY_QUIET_MINUTES);
+  return (Number.isFinite(minutes) && minutes >= 0 ? minutes : 5) * 60_000;
+}
+
+// How often the bot looks at the signatures of a contract nobody sent a notice of. An empty value or 0
+// turns it off.
+function lookMs() {
+  const setting = process.env.BOT_SIGNATURE_LOOK_MINUTES ?? "60";
+  const minutes = Number(setting);
+  return Number.isFinite(minutes) && minutes > 0 ? minutes * 60_000 : null;
+}
+
+// The cities the bot picks contracts from by itself ("10,20"), or null for all of them
+function pickedCities() {
+  const codes = codesOf(process.env.BOT_ATTENDANCE_CITIES);
+  return codes.length > 0 ? codes : null;
 }
 
 // The cities where the contract reaches the review already sent to the ERP by someone else (the sales
 // stand, during a launch): there the bot never sends it
 function noIntegrationCities() {
-  return new Set(
-    (process.env.BOT_NO_INTEGRATION_CITIES ?? "")
-      .split(",")
-      .map((code) => code.trim())
-      .filter(Boolean),
-  );
+  return new Set(codesOf(process.env.BOT_NO_INTEGRATION_CITIES));
+}
+
+function codesOf(setting = "") {
+  return setting
+    .split(",")
+    .map((code) => code.trim())
+    .filter(Boolean);
 }
 
 // Asks the bot to take a contract awaiting review: { source_code: 1234 }, a contract of the latest
@@ -131,37 +182,31 @@ async function request(input, user) {
     });
   }
 
-  // The attendance and its first step together: an attendance never stays without a step
-  const inserted = await database.query({
-    text: `
-      WITH attendance AS (
-        INSERT INTO bot_attendances (contract_id, user_id)
-        VALUES ($1, $2)
-        ON CONFLICT DO NOTHING
-        RETURNING id
-      )
-      INSERT INTO bot_attendance_steps (attendance_id, kind, status, decided_by, decided_at)
-      SELECT id, 'take', 'queued', $2, now() FROM attendance
-      RETURNING attendance_id;`,
-    values: [found.id, user.id],
-  });
+  // A second click on the same contract finds the first one
+  const before = (await findOpen()).find((row) => row.contract_id === found.id);
 
-  if (inserted.rowCount === 0) {
-    const open = await findOpen();
+  if (before) {
+    return { attendance: await serialize(before, user), created: false };
+  }
 
-    // A second click on the same contract finds the first one
-    if (open && open.contract_id === found.id) {
-      return { attendance: await serialize(open, user), created: false };
-    }
+  const today = await usedToday();
 
+  if (today && today.used >= today.limit) {
     throw new ValidationError({
-      message: "O bot já está com um contrato.",
-      action:
-        "Ele atende um contrato de cada vez: termine ou pare o atendimento em andamento.",
+      message: `O bot já assumiu ${today.used} contratos hoje, o limite do dia.`,
+      action: "Deixe o contrato com ele amanhã, ou com um conferente.",
     });
   }
 
-  const id = inserted.rows[0].attendance_id;
+  const id = await insert(found.id, { userId: user.id });
+
+  if (id === null) {
+    throw new ValidationError({
+      message: "O bot já está com um contrato.",
+      action:
+        "Ele confere um contrato de cada vez: decida o que ele espera, ou pare o atendimento em andamento.",
+    });
+  }
 
   try {
     await wake();
@@ -173,8 +218,108 @@ async function request(input, user) {
   return { attendance: await findById(id, user), created: true };
 }
 
-// What the page of the bot's attendance shows: the one on its way, or null, whether the bot is busy
-// with a contract of a city the user does not see, and the latest ones that ended
+// The attendance and its first step together: an attendance never stays without a step. Handed by a
+// person, the bot takes the contract right away; picked by the bot, it waits for the go-ahead. Null when
+// the bot already has a contract in its hands, or this one.
+async function insert(contractId, { userId = null, scheduled = false } = {}) {
+  const inserted = await database.query({
+    text: `
+      WITH attendance AS (
+        INSERT INTO bot_attendances (contract_id, user_id, scheduled)
+        VALUES ($1, $2::uuid, $3::boolean)
+        ON CONFLICT DO NOTHING
+        RETURNING id
+      )
+      INSERT INTO bot_attendance_steps (attendance_id, kind, status, decided_by, decided_at)
+      SELECT
+        id, 'take', CASE WHEN $3::boolean THEN 'waiting' ELSE 'queued' END, $2::uuid,
+        CASE WHEN $3::boolean THEN NULL ELSE now() END
+      FROM attendance
+      RETURNING attendance_id;`,
+    values: [contractId, userId, scheduled],
+  });
+
+  return inserted.rows[0]?.attendance_id ?? null;
+}
+
+// How many contracts the bot took today and the most it may take, or null without a limit or before the
+// worker counted one
+async function usedToday() {
+  const counted = (await sourceLimit.today()).find(
+    ({ kind }) => kind === "bot_contract",
+  );
+
+  return counted ? { used: counted.used, limit: counted.limit } : null;
+}
+
+// Run by the worker at each time of BOT_ATTENDANCE_CRON: the bot picks the contract that has waited for
+// review the longest, and a person says whether it takes it. A contract it already attended is left to
+// the reviewers. The list is of the latest reading, so each candidate is read again first. Gives
+// { attendance: id, sourceCode } or { skipped }, why nothing was picked.
+async function pick({ signal } = {}) {
+  if (process.env.SOURCE_WRITES !== "on") {
+    return { skipped: "writes_off" };
+  }
+
+  if (!(await sourceLimit.allowsRound("bot_contract"))) {
+    return { skipped: "limit" };
+  }
+
+  if (await hasInHand()) {
+    return { skipped: "busy" };
+  }
+
+  const { rows } = await database.query({
+    text: `
+      SELECT contracts.id, contracts.source_code
+      FROM contracts
+      WHERE contracts.last_reading_id = (
+          SELECT id FROM readings WHERE status = 'done' ORDER BY finished_at DESC LIMIT 1
+        )
+        AND contracts.status = 'awaiting'
+        AND ($1::text[] IS NULL OR contracts.city_code = ANY($1::text[]))
+        AND NOT EXISTS (
+          SELECT 1 FROM bot_attendances
+          WHERE bot_attendances.contract_id = contracts.id AND bot_attendances.status <> 'refused'
+        )
+      ORDER BY contracts.sent_at NULLS LAST, contracts.source_code
+      LIMIT $2;`,
+    values: [pickedCities(), CANDIDATES],
+  });
+
+  for (const candidate of rows) {
+    if (signal?.aborted) {
+      return { skipped: "stopped" };
+    }
+
+    const current = await readAgain(candidate.id, await connect());
+
+    if (current.status !== "awaiting") {
+      continue;
+    }
+
+    const id = await insert(candidate.id, { scheduled: true });
+
+    return id === null
+      ? { skipped: "busy" }
+      : { attendance: id, sourceCode: Number(candidate.source_code) };
+  }
+
+  return { skipped: "none" };
+}
+
+// Whether a contract is in the bot's hands: open, and never parked yet
+async function hasInHand() {
+  const { rows } = await database.query(
+    "SELECT EXISTS (SELECT 1 FROM bot_attendances WHERE status = 'open' AND NOT parked) AS busy;",
+  );
+
+  return rows[0].busy;
+}
+
+// What the page of the bot's attendance shows: the open ones, the ones waiting for a person first,
+// whether the bot has a contract in its hands and whether it is of a city the user does not see, how
+// many it took today and the latest ones that ended
 async function overview(user) {
   const { rows } = await database.query({
     text: `
@@ -186,24 +331,43 @@ async function overview(user) {
       ORDER BY bot_attendances.created_at DESC;`,
     values: [authorization.visibleCities(user), RECENT_LIMIT],
   });
-  const open = rows.find((row) => row.status === "open") ?? null;
-  const busy =
-    open === null &&
-    (
-      await database.query(
-        "SELECT EXISTS (SELECT 1 FROM bot_attendances WHERE status = 'open') AS busy;",
-      )
-    ).rows[0].busy;
+  const all = await Promise.all(rows.map((row) => serialize(row, user)));
+  const open = all
+    .filter(({ status }) => status === "open")
+    .sort(
+      (first, second) =>
+        Number(needsPerson(second)) - Number(needsPerson(first)),
+    );
+  const busy = await hasInHand();
 
   return {
-    open: open && (await serialize(open, user)),
-    busy_elsewhere: busy,
-    recent: await Promise.all(
-      rows
-        .filter((row) => row.status !== "open")
-        .map((row) => serialize(row, user)),
-    ),
+    open,
+    waiting_count: open.filter(needsPerson).length,
+    busy,
+    busy_elsewhere:
+      busy && !rows.some((row) => row.status === "open" && !row.parked),
+    today: await usedToday(),
+    recent: all.filter(({ status }) => status !== "open"),
   };
+}
+
+// Whether an open attendance stands still until a person decides: a step waits for the go-ahead, or the
+// bot stopped. A contract only late to be signed still goes on by itself.
+function needsPerson({ steps, hold }) {
+  return (
+    steps.at(-1)?.status === "waiting" ||
+    (hold !== null && hold !== "signature_late")
+  );
+}
+
+// How many attendances of the cities the user sees wait for a person: the number on the bot's tab
+async function countWaiting(user) {
+  const rows = (await findOpen()).filter((row) =>
+    authorization.canSeeCity(user, row.city_code),
+  );
+  const open = await Promise.all(rows.map((row) => serialize(row, user)));
+
+  return open.filter(needsPerson).length;
 }
 
 async function findById(id, user) {
@@ -233,9 +397,9 @@ async function findById(id, user) {
 
 // What a person decides on an open attendance: { decision: "go", step_id, text } lets the step that
 // waits go ahead (with the message as they left it); "skip" leaves it out; "review" checks the contract
-// again; "look" looks at the signatures again after the time was up; "release" gives the contract back
-// to the queue; "stop" ends the attendance and leaves the contract as it is, once the step on its way
-// ends.
+// again; "look" looks at the signatures again after the time was up; "bill" looks for the bill's
+// installment again; "release" gives the contract back to the queue; "stop" ends the attendance and
+// leaves the contract as it is, once the step on its way ends.
 async function decide(id, input, user) {
   const before = await findById(id, user);
 
@@ -321,18 +485,23 @@ async function decide(id, input, user) {
 
     case "review":
     case "look":
-      if (
-        !(await addStep(
-          id,
-          decision.id === "review" ? "review" : "wait_signatures",
-          { userId: user.id, dueNow: true },
-        ))
-      ) {
+    case "bill": {
+      const kind = {
+        review: "review",
+        look: "wait_signatures",
+        bill: "find_bill",
+      }[decision.id];
+
+      // The bot no longer waits for the broker's answer
+      await leaveOut(id, user.id);
+
+      if (!(await addStep(id, kind, { userId: user.id, dueNow: true }))) {
         throw stale;
       }
 
       await wake();
       break;
+    }
 
     case "release":
       await leaveOut(id, user.id);
@@ -344,9 +513,17 @@ async function decide(id, input, user) {
       await wake();
       break;
 
+    // Approved already, only the bill or the notice is left to a person
     case "stop":
       await leaveOut(id, user.id);
-      await close(id, "stopped");
+      await close(
+        id,
+        before.steps.some(
+          ({ kind, status }) => kind === "approve" && status === "done",
+        )
+          ? "done"
+          : "stopped",
+      );
       break;
   }
 
@@ -367,15 +544,16 @@ function messageOf(value) {
 }
 
 // When a person stops the bot or gives the contract back, the step that waits for the go-ahead or for
-// its turn, and the wait for the signatures, are left out. A step being done ends first.
+// its turn, and the wait for the broker or for the signatures, are left out. A step being done ends
+// first.
 async function leaveOut(attendanceId, userId) {
   await database.query({
     text: `
       UPDATE bot_attendance_steps
       SET status = 'skipped', decided_by = $2, decided_at = now(), finished_at = now()
       WHERE attendance_id = $1
-        AND (status IN ('waiting', 'queued') OR (status = 'running' AND kind = 'wait_signatures'));`,
-    values: [attendanceId, userId],
+        AND (status IN ('waiting', 'queued') OR (status = 'running' AND kind = ANY($3)));`,
+    values: [attendanceId, userId, WAITS],
   });
 }
 
@@ -384,80 +562,81 @@ async function wake() {
   await queue.send(queue.names.botAttendances, {});
 }
 
-// Whether the worker has something to do by itself: a step with its go-ahead, or signatures to wait
-// for (also for a while after the time was up, to see them if they come). The worker asks this at every
-// beat of the bell.
+// Whether the worker has something to do by itself: a step with its go-ahead, or contracts waiting for
+// the broker or for the signatures (also for some days after the time to sign was up, to see them when
+// they come). The worker asks this at every beat of the bell.
 async function hasWork() {
-  const { rows } = await database.query({
-    text: `
-      SELECT EXISTS (
-        SELECT 1
-        FROM bot_attendances
-        JOIN LATERAL (
-          SELECT kind, status, finished_at FROM bot_attendance_steps
-          WHERE attendance_id = bot_attendances.id
-          ORDER BY position DESC
-          LIMIT 1
-        ) last ON true
-        WHERE bot_attendances.status = 'open'
-          AND (
-            last.status = 'queued'
-            OR (last.kind = 'wait_signatures' AND last.status = 'running')
-            OR (
-              last.kind = 'wait_signatures' AND last.status = 'late'
-              AND last.finished_at > now() - make_interval(secs => $1::double precision)
-            )
-          )
-      ) AS work;`,
-    values: [lateListenMs() / 1_000],
-  });
+  const steps = await latestSteps();
 
-  return rows[0].work;
+  return steps.some((step) => step.status === "queued" || isWatched(step));
 }
 
-// Run by the worker when a job wakes it: goes on with the open attendance until it waits for a person
-// or for the signatures. documents and vision are infra/documents.js and infra/vision.js, which only
+// The latest step of each open attendance
+async function latestSteps() {
+  const { rows } = await database.query(`
+    SELECT DISTINCT ON (attendance_id) ${STEP_COLUMNS}
+    FROM bot_attendance_steps
+    WHERE attendance_id IN (SELECT id FROM bot_attendances WHERE status = 'open')
+    ORDER BY attendance_id, position DESC;
+  `);
+
+  return rows;
+}
+
+function isWatched(step) {
+  return (
+    botAttendanceRules.isWait(step.kind) &&
+    (step.status === "running" ||
+      (step.status === "late" &&
+        Date.now() - step.finished_at.getTime() < lateListenMs()))
+  );
+}
+
+// Run by the worker when a job wakes it: goes on with the open attendances, one step at a time, until
+// each waits for a person, for the broker or for the signatures, and listens to the notification center
+// for the ones that wait. documents and vision are infra/documents.js and infra/vision.js, which only
 // the worker loads.
 async function work({ signal, documents = null, vision = null } = {}) {
   const tools = { documents, vision, reader: null, looker: null, open: false };
 
   try {
     while (!signal?.aborted) {
-      const attendance = await findOpen();
+      const attendances = await findOpen();
+      const steps = new Map(
+        (await latestSteps()).map((step) => [step.attendance_id, step]),
+      );
+      const queued = attendances.find(
+        ({ id }) => steps.get(id)?.status === "queued",
+      );
 
-      if (!attendance) {
-        return;
-      }
-
-      const step = await lastStep(attendance.id);
-
-      if (step?.status === "queued") {
-        await runStep(attendance, step, { signal, tools });
+      if (queued) {
+        await runStep(queued, steps.get(queued.id), { signal, tools });
         continue;
       }
 
-      if (
-        step?.kind === "wait_signatures" &&
-        ["running", "late"].includes(step.status)
-      ) {
-        if (await watchSignatures(attendance, step)) {
-          continue;
+      // A step that ended without the next one, as when the worker stopped in between: the next one now
+      let moved = false;
+
+      for (const { id } of attendances) {
+        const step = steps.get(id);
+
+        if (step && !botAttendanceRules.isActive(step.status)) {
+          moved = (await advance(id)) || moved;
         }
-
-        return;
       }
 
-      // A step that ended without the next one, as when the worker stopped in between: the next one
-      // now, and on with it when it is one the bot does by itself
-      if (
-        step &&
-        !botAttendanceRules.isActive(step.status) &&
-        (await advance(attendance.id))
-      ) {
+      if (moved) {
         continue;
       }
 
-      return;
+      const watched = attendances.filter(({ id }) => {
+        const step = steps.get(id);
+        return step && isWatched(step);
+      });
+
+      if (watched.length === 0 || !(await watch(watched, steps, signal))) {
+        return;
+      }
     }
   } finally {
     await tools.reader?.close();
@@ -486,10 +665,14 @@ const RUN = {
   announce: sendMessage,
   integrate,
   review: checkContract,
+  ask_fix: sendMessage,
   collect,
   notify_sent: sendMessage,
   approve,
   notify_approved: sendMessage,
+  find_bill: findBill,
+  bill: issueBill,
+  send_bill: sendBill,
   release,
 };
 
@@ -544,6 +727,13 @@ async function take({ attendance, step, connection }) {
     );
   }
 
+  if (!(await sourceLimit.take("bot_contract"))) {
+    return await refuse(
+      step,
+      "O bot já assumiu hoje o limite de contratos do dia. Nada foi mudado.",
+    );
+  }
+
   const failure = await writeOnce(step, () =>
     connection.take(attendance.source_code),
   );
@@ -573,18 +763,27 @@ async function take({ attendance, step, connection }) {
   const integration = await integrationOf(attendance, connection);
   const whyNot = integrationWhyNot(integration, attendance, connection);
   const integrates = integration?.integrated === false && whyNot === null;
+  const standBills = noIntegrationCities().has(String(attendance.city_code));
 
   await database.query({
     text: "UPDATE bot_attendances SET integrated = $2, integrates = $3 WHERE id = $1;",
     values: [attendance.id, integration?.integrated ?? null, integrates],
   });
   // From here on a notice of this contract is news
-  await listen(connection, attendance, { baseline: true });
+  await listen(connection, { taken: attendance.id });
   await end(step, "done", {
     ...seen(after),
     integrated: integration?.integrated ?? null,
     integrates,
     why_not: integration?.integrated ? null : whyNot,
+    // The product only goes to the ERP once its review is approved: the bot sends it then
+    integrates_after:
+      integration?.integrated === false &&
+      whyNot === "after_review" &&
+      !standBills &&
+      connection.writes.integrate,
+    // Where the sales stand sends the contract to the ERP, it also takes the payment
+    bills: connection.writes.bill && !standBills,
   });
 }
 
@@ -627,11 +826,72 @@ function integrationWhyNot(integration, attendance, connection) {
 }
 
 async function sendMessage({ attendance, step, connection }) {
+  const text = await textNow(step);
   const failure = await writeOnce(step, () =>
-    connection.sendChatMessage(attendance.source_code, messageOf(step.text)),
+    connection.sendChatMessage(attendance.source_code, text),
   );
 
   return failure ? await fail(step, failure) : await end(step, "done");
+}
+
+// The message as it goes: "bom dia" becomes "boa tarde" when the go-ahead came after noon
+async function textNow(step) {
+  const text = botMessages.greetNow(messageOf(step.text));
+
+  if (text !== step.text) {
+    await database.query({
+      text: "UPDATE bot_attendance_steps SET text = $2 WHERE id = $1;",
+      values: [step.id, text],
+    });
+  }
+
+  return text;
+}
+
+// The installment of the commission, for a person to see before the bill is issued. Only a read.
+async function findBill({ attendance, step, connection }) {
+  const { integrated, installment } = await connection.readBill(
+    attendance.source_code,
+    attendance.city_code,
+  );
+
+  await end(step, "done", { integrated, installment });
+}
+
+async function issueBill({ attendance, step, connection }) {
+  let already = false;
+  const failure = await writeOnce(step, async () => {
+    ({ already } = await connection.issueBill(
+      attendance.source_code,
+      attendance.city_code,
+      await installmentOf(attendance.id),
+    ));
+  });
+
+  return failure
+    ? await fail(step, failure)
+    : await end(step, "done", { already });
+}
+
+async function sendBill({ attendance, step, connection }) {
+  // Only read when it goes, and never saved
+  const content = await connection.readBillFile(
+    attendance.source_code,
+    attendance.city_code,
+  );
+  const text = await textNow(step);
+  const failure = await writeOnce(step, () =>
+    connection.sendChatBill(attendance.source_code, text, content),
+  );
+
+  return failure ? await fail(step, failure) : await end(step, "done");
+}
+
+// The installment the bot last found and a person saw
+async function installmentOf(attendanceId) {
+  return (await stepsOf(attendanceId)).findLast(
+    ({ kind, status }) => kind === "find_bill" && status === "done",
+  )?.result?.installment;
 }
 
 async function integrate({ attendance, step, connection }) {
@@ -682,6 +942,8 @@ async function checkContract({ attendance, step, connection, signal, tools }) {
   await end(step, "done", {
     verdict: checked.verdict,
     status_after: checked.status_after,
+    // Checked again with the same things to fix, the bot does not ask for them twice
+    fixes: botMessages.fixesOf(checked.reasons),
   });
 }
 
@@ -823,25 +1085,124 @@ async function release({ attendance, step, connection }) {
       );
 }
 
-// The wait for the signatures: the bot looks at the contract when a notice of it comes or when the
-// time is up, and not in between. Gives true when the broker and the buyer have signed.
-async function watchSignatures(attendance, step) {
-  const late = step.status === "late";
+// After the source system refused the sign-in or did not answer, the bot leaves it alone for some beats
+let quietUntil = 0;
 
-  if (late && Date.now() - step.finished_at.getTime() > lateListenMs()) {
+// One beat of the bell for the attendances that wait: reads the notification center, once for all of
+// them, and looks at the contracts that have news. Gives whether any of them goes on.
+async function watch(attendances, steps, signal) {
+  if (Date.now() < quietUntil) {
     return false;
   }
 
-  const due = !late && Date.now() >= step.due_at.getTime();
+  const listens = await isTimeToListen([...steps.values()].filter(isWatched));
+  const now = Date.now();
+
+  // Nothing to ask of the source system at this beat: not even a sign-in
+  if (
+    !listens &&
+    !attendances.some((attendance) =>
+      hasNews(attendance, steps.get(attendance.id), now),
+    )
+  ) {
+    return false;
+  }
+
+  let moved = false;
 
   try {
     const connection = await connect();
-    const noticed = await listen(connection, attendance);
 
-    if (!due && noticed === 0) {
-      return false;
+    if (listens) {
+      await listen(connection);
     }
 
+    for (const attendance of await findOpen()) {
+      const step = steps.get(attendance.id);
+
+      if (
+        !signal?.aborted &&
+        step &&
+        isWatched(step) &&
+        hasNews(attendance, step, Date.now())
+      ) {
+        moved =
+          (step.kind === "wait_broker"
+            ? await answered(attendance, step)
+            : await lookAtSignatures(attendance, step, connection)) || moved;
+      }
+    }
+  } catch (error) {
+    console.error(
+      `[worker] the bot's bell was not read: ${publicError(error).message}`,
+    );
+    quietUntil = Date.now() + bellMs() * SLOW_BELL;
+  }
+
+  return moved;
+}
+
+// Whether a contract that waits has to be looked at: a notice came since the bot last looked (from the
+// broker, once they have been quiet for a while), the time to sign is up or, during the day, nobody
+// looked for long
+function hasNews(attendance, step, now) {
+  const looked = Math.max(
+    step.started_at.getTime(),
+    attendance.looked_at?.getTime() ?? 0,
+  );
+  const noticed = attendance.noticed_at?.getTime() ?? 0;
+
+  if (step.kind === "wait_broker") {
+    return noticed > looked && now - noticed >= replyQuietMs();
+  }
+
+  const every = lookMs();
+
+  return (
+    noticed > looked ||
+    isDue(step, now) ||
+    (every !== null && now - looked >= every && isWatchingHour(now))
+  );
+}
+
+function isDue(step, now) {
+  return step.status === "running" && now >= step.due_at.getTime();
+}
+
+function isWatchingHour(now) {
+  const hour = Number(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: TIME_ZONE,
+      hour: "2-digit",
+      hourCycle: "h23",
+    }).format(now),
+  );
+
+  const [, from, to] =
+    /^(\d{1,2})-(\d{1,2})$/.exec(
+      (process.env.BOT_WATCH_HOURS ?? DEFAULT_WATCH_HOURS).trim(),
+    ) ?? /^(\d+)-(\d+)$/.exec(DEFAULT_WATCH_HOURS);
+
+  return hour >= Number(from) && hour < Number(to);
+}
+
+// The broker wrote or sent something: the contract is checked again
+async function answered(attendance, step) {
+  await markLooked(attendance.id);
+  await end(step, "done", { answered: true });
+
+  return await advance(attendance.id);
+}
+
+// Gives true when the broker and the buyer have signed
+async function lookAtSignatures(attendance, step, connection) {
+  const late = step.status === "late";
+  const due = isDue(step, Date.now());
+
+  // Before the reading: a notice that comes during it is still news
+  await markLooked(attendance.id);
+
+  try {
     const current = await readAgain(attendance.contract_id, connection);
 
     if (contractActionRules.isSigned(current.signatureState)) {
@@ -858,7 +1219,7 @@ async function watchSignatures(attendance, step) {
       `[worker] bot attendance ${attendance.id}: the signatures were not read: ${publicError(error).message}`,
     );
 
-    // The time is up and the contract cannot be read: a person decides
+    // The time is up and the contract cannot be read: a person may look, and so does the bot later on
     if (due) {
       await end(step, "late", null, publicError(error));
     }
@@ -867,26 +1228,39 @@ async function watchSignatures(attendance, step) {
   return false;
 }
 
-// One read of the notification center of the robot's account, no more often than the bell's beat.
-// Gives how many new notices are of this attendance's contract. With baseline, it only marks how far
-// the notices go now.
-async function listen(connection, attendance, { baseline = false } = {}) {
+async function markLooked(attendanceId) {
+  await database.query({
+    text: "UPDATE bot_attendances SET looked_at = now() WHERE id = $1;",
+    values: [attendanceId],
+  });
+}
+
+// The notification center is read at the bell's beat while a contract has just started to wait, and
+// less often once all of them have waited for long
+async function isTimeToListen(waiting) {
+  const { rows } = await database.query("SELECT checked_at FROM bot_bell;");
+  const checkedAt = rows[0]?.checked_at?.getTime() ?? 0;
+  const fresh = waiting.some(
+    (step) => Date.now() - step.started_at.getTime() < FRESH_WAIT_MS,
+  );
+
+  // Half a beat less, for a beat that comes a little early not to leave the reading to the next one
+  return (
+    isWatchingHour(Date.now()) &&
+    Date.now() - checkedAt >= bellMs() * (fresh ? 1 : SLOW_BELL) - beatMs() / 2
+  );
+}
+
+// One read of the notification center of the robot's account: each new notice of a contract the bot has
+// open is counted on it. taken: the attendance that has just begun, whose notices up to now are not
+// news.
+async function listen(connection, { taken = null } = {}) {
   if (!connection.readsNotifications) {
-    return 0;
+    return;
   }
 
-  const bell = (
-    await database.query("SELECT last_code, checked_at FROM bot_bell;")
-  ).rows[0];
-
-  if (
-    !baseline &&
-    bell?.checked_at &&
-    Date.now() - bell.checked_at.getTime() < bellMs() * 0.8
-  ) {
-    return 0;
-  }
-
+  const bell = (await database.query("SELECT last_code FROM bot_bell;"))
+    .rows[0];
   let notices;
 
   try {
@@ -895,7 +1269,7 @@ async function listen(connection, attendance, { baseline = false } = {}) {
     console.error(
       `[worker] the notification center was not read: ${publicError(error).message}`,
     );
-    return 0;
+    return;
   }
 
   const lastCode = bell?.last_code ?? null;
@@ -911,30 +1285,37 @@ async function listen(connection, attendance, { baseline = false } = {}) {
   });
 
   // The first read ever has nothing to compare with
-  if (baseline || lastCode === null) {
-    return 0;
+  if (lastCode === null) {
+    return;
   }
 
-  const mine = notices.filter(
-    (item) =>
-      item.code > Number(lastCode) &&
-      item.contract === Number(attendance.source_code),
-  ).length;
+  const news = notices
+    .filter((item) => item.code > Number(lastCode) && item.contract !== null)
+    .map((item) => item.contract);
 
-  if (mine > 0) {
+  if (news.length > 0) {
     await database.query({
-      text: "UPDATE bot_attendances SET noticed_at = now(), notices = notices + $2 WHERE id = $1;",
-      values: [attendance.id, mine],
+      text: `
+        UPDATE bot_attendances
+        SET noticed_at = now(), notices = notices + news.count
+        FROM contracts, (
+          SELECT source_code, count(*)::int AS count
+          FROM unnest($1::bigint[]) AS source_code
+          GROUP BY source_code
+        ) AS news
+        WHERE bot_attendances.status = 'open'
+          AND ($2::uuid IS NULL OR bot_attendances.id <> $2::uuid)
+          AND contracts.id = bot_attendances.contract_id
+          AND contracts.source_code = news.source_code;`,
+      values: [news, taken],
     });
   }
-
-  return mine;
 }
 
 // After a step ends: the attendance ends, the next step is added, or nothing when a person has to
 // decide or a step is already on its way. Gives true when the step added is one the bot does by itself.
 async function advance(attendanceId) {
-  const attendance = await findOpen(attendanceId);
+  const [attendance] = await findOpen(attendanceId);
 
   if (!attendance) {
     return false;
@@ -946,7 +1327,8 @@ async function advance(attendanceId) {
     return false;
   }
 
-  const move = botAttendanceRules.next(factsOf(attendance, steps));
+  const facts = factsOf(attendance, steps);
+  const move = botAttendanceRules.next(facts);
 
   if (move.end) {
     await close(
@@ -963,31 +1345,54 @@ async function advance(attendanceId) {
     return false;
   }
 
+  const { auto, message, waits } = botAttendanceRules.find(move.step);
+  const text = message
+    ? botMessages.write(move.step, {
+        seed: attendance.id,
+        broker: attendance.broker,
+        unit: unitOf(attendance.identifier),
+        reasons: attendance.reasons,
+        bill: botAttendanceRules.willBill(facts),
+        due: steps.findLast(({ kind }) => kind === "find_bill")?.result
+          ?.installment?.due,
+      })
+    : null;
+
   return (
-    (await addStep(attendanceId, move.step)) &&
-    Boolean(botAttendanceRules.find(move.step).auto)
+    (await addStep(attendanceId, move.step, { text })) &&
+    Boolean(auto) &&
+    !waits
   );
+}
+
+// "QD 01 LT 02", as the team says it
+function unitOf(identifier) {
+  const { block, lot } = contract.unitOf(identifier);
+  return block && lot ? `QD ${block} LT ${lot}` : identifier;
 }
 
 // A new step at the end of the attendance: waiting for the go-ahead when it writes, on its way when it
 // does not or when the click is the go-ahead. The wait for the signatures ends some minutes after the
 // contract was sent to be signed, or after now when the request was there before the bot; with dueNow
-// (a person's "look again") it ends now. Gives whether it was added: there is one step on its way at a
-// time.
+// (a person's "look again") it ends now. From a wait on, the contract is out of the bot's hands, and it
+// may take another one. Gives whether it was added: there is one step on its way at a time.
 async function addStep(
   attendanceId,
   kind,
-  { userId = null, dueNow = false } = {},
+  { userId = null, dueNow = false, text = null } = {},
 ) {
   const definition = botAttendanceRules.find(kind);
-  const status =
-    kind === "wait_signatures"
-      ? "running"
-      : definition.auto || definition.asked || userId !== null
-        ? "queued"
-        : "waiting";
+  const status = definition.waits
+    ? "running"
+    : definition.auto || definition.asked || userId !== null
+      ? "queued"
+      : "waiting";
   const inserted = await database.query({
     text: `
+      WITH parked AS (
+        UPDATE bot_attendances SET parked = true
+        WHERE id = $1::uuid AND $8::boolean AND NOT parked
+      )
       INSERT INTO bot_attendance_steps (
         attendance_id, kind, status, text, decided_by, decided_at, due_at, started_at
       )
@@ -1007,17 +1412,18 @@ async function addStep(
             now()
           ) + make_interval(secs => $7::double precision)
         END,
-        CASE WHEN $2::varchar = 'wait_signatures' THEN now() ELSE NULL END
+        CASE WHEN $8::boolean THEN now() ELSE NULL END
       )
       ON CONFLICT DO NOTHING;`,
     values: [
       attendanceId,
       kind,
       status,
-      definition.message ?? null,
+      text,
       userId,
       dueNow,
       signatureWaitMs() / 1_000,
+      Boolean(definition.waits),
     ],
   });
 
@@ -1157,29 +1563,28 @@ async function failInterrupted() {
   await database.query({
     text: `
       UPDATE bot_attendance_steps SET status = 'failed', error = $1, finished_at = now()
-      WHERE status = 'running' AND kind <> 'wait_signatures';`,
-    values: [JSON.stringify(INTERRUPTED)],
+      WHERE status = 'running' AND kind <> ALL($2);`,
+    values: [JSON.stringify(INTERRUPTED), WAITS],
   });
 
-  // The next step of the open attendance, also when the worker stopped between the end of a step and
+  // The next step of each open attendance, also when the worker stopped between the end of a step and
   // the next one. A step the bot does by itself waits for the first beat of the bell.
-  const open = await findOpen();
-
-  if (open) {
-    await advance(open.id);
+  for (const { id } of await findOpen()) {
+    await advance(id);
   }
 }
 
-// The open attendance (there is one at most), or the one of that id if it is still open
+// The open attendances, the oldest first, or only the one of that id if it is still open
 async function findOpen(id = null) {
   const { rows } = await database.query({
     text: `
       SELECT ${COLUMNS} ${FROM}
-      WHERE bot_attendances.status = 'open' AND ($1::uuid IS NULL OR bot_attendances.id = $1::uuid);`,
+      WHERE bot_attendances.status = 'open' AND ($1::uuid IS NULL OR bot_attendances.id = $1::uuid)
+      ORDER BY bot_attendances.created_at;`,
     values: [id],
   });
 
-  return rows[0] ?? null;
+  return rows;
 }
 
 async function stepsOf(attendanceId) {
@@ -1191,14 +1596,16 @@ async function stepsOf(attendanceId) {
   return rows;
 }
 
-async function lastStep(attendanceId) {
-  return (await stepsOf(attendanceId)).at(-1) ?? null;
-}
-
 function factsOf(row, steps) {
+  // What the bot saw of the contract when it took it
+  const taken = steps.find(({ kind }) => kind === "take")?.result ?? {};
+
   return {
     steps,
     integrates: row.integrates,
+    integratesAfter: taken.integrates_after === true,
+    bills: taken.bills === true,
+    integrated: row.integrated,
     verdict: row.verdict,
     status: row.contract_status,
     signature: row.signature_state,
@@ -1213,6 +1620,8 @@ async function serialize(row, user) {
   return {
     id: row.id,
     status: row.status,
+    // Picked by the bot, and not handed by a person
+    scheduled: row.scheduled,
     source_code: Number(row.source_code),
     city: row.city_name,
     development: row.development,
@@ -1251,9 +1660,11 @@ async function serialize(row, user) {
 }
 
 const botAttendance = {
-  bellMs,
+  beatMs,
   request,
+  pick,
   overview,
+  countWaiting,
   findById,
   decide,
   hasWork,

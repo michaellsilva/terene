@@ -188,7 +188,7 @@ describe("POST /api/v1/bot-attendances/[id]/decisions", () => {
       for (const [body, message] of [
         [
           { decision: "dance" },
-          "Informe a decisão em decision: go, skip, review, look, release, stop.",
+          "Informe a decisão em decision: go, skip, review, look, bill, release, stop.",
         ],
         [
           { decision: "look" },
@@ -221,6 +221,73 @@ describe("POST /api/v1/bot-attendances/[id]/decisions", () => {
         { kind: "announce", status: "skipped", text: GREETING, decided: true },
         { kind: "release", status: "queued", text: null, decided: true },
       ]);
+    });
+
+    test("Leaves the contract the bot picked to the reviewers", async () => {
+      const id = await seed.insertBotAttendance(1, {
+        scheduled: true,
+        steps: [{ kind: "take", status: "waiting" }],
+      });
+
+      const response = await post(
+        id,
+        { decision: "skip", step_id: await lastStepId(id) },
+        await orchestrator.asWritingAdministrator(),
+      );
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        status: "passed",
+        options: [],
+      });
+    });
+
+    test("Checks again without waiting for the broker any longer", async () => {
+      const id = await seed.insertBotAttendance(1, {
+        parked: true,
+        steps: [
+          { kind: "take", status: "done" },
+          { kind: "ask_fix", status: "done", text: "Falta a certidão." },
+          { kind: "wait_broker", status: "running" },
+        ],
+      });
+
+      const response = await post(
+        id,
+        { decision: "review" },
+        await orchestrator.asWritingAdministrator(),
+      );
+
+      expect(response.status).toBe(200);
+      expect((await stepsOf(id)).slice(-2)).toEqual([
+        { kind: "wait_broker", status: "skipped", text: null, decided: true },
+        { kind: "review", status: "queued", text: null, decided: true },
+      ]);
+    });
+
+    test("Ends an attendance whose contract the bot already approved as done, without the bill", async () => {
+      const id = await seed.insertBotAttendance(1, {
+        parked: true,
+        steps: [
+          { kind: "take", status: "done", result: { bills: true } },
+          { kind: "approve", status: "done" },
+          { kind: "notify_approved", status: "done", text: "Aprovado!" },
+          {
+            kind: "find_bill",
+            status: "done",
+            result: { integrated: true, installment: null },
+          },
+        ],
+      });
+
+      const response = await post(
+        id,
+        { decision: "stop" },
+        await orchestrator.asWritingAdministrator(),
+      );
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ status: "done" });
     });
 
     test("Stops the bot, and nothing more can be decided", async () => {

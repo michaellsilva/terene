@@ -232,7 +232,7 @@ describe("POST /api/v1/bot-attendances", () => {
         name: "ValidationError",
         message: "O bot já está com um contrato.",
         action:
-          "Ele atende um contrato de cada vez: termine ou pare o atendimento em andamento.",
+          "Ele confere um contrato de cada vez: decida o que ele espera, ou pare o atendimento em andamento.",
         status_code: 400,
       });
 
@@ -248,6 +248,44 @@ describe("POST /api/v1/bot-attendances", () => {
       expect(
         (await attendances()).map(({ source_code: code }) => code),
       ).toEqual([1, 2]);
+    });
+
+    test("A contract that waits for the signatures does not hold up the next one", async () => {
+      await seed.insertBotAttendance(3, {
+        parked: true,
+        steps: [
+          { kind: "take", status: "done" },
+          { kind: "wait_broker", status: "running" },
+        ],
+      });
+
+      const response = await post(
+        { source_code: 2 },
+        await orchestrator.asWritingAdministrator(),
+      );
+
+      expect(response.status).toBe(201);
+    });
+
+    test("Refuses a contract past the day's limit", async () => {
+      await database.query(`
+        INSERT INTO source_usage (day, kind, count, daily_limit)
+        VALUES ((now() AT TIME ZONE 'America/Sao_Paulo')::date, 'bot_contract', 5, 5);
+      `);
+      const response = await post(
+        { source_code: 2 },
+        await orchestrator.asWritingAdministrator(),
+      );
+      await database.query("TRUNCATE source_usage;");
+
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        name: "ValidationError",
+        message: "O bot já assumiu 5 contratos hoje, o limite do dia.",
+        action: "Deixe o contrato com ele amanhã, ou com um conferente.",
+        status_code: 400,
+      });
+      expect(await attendances()).toEqual([]);
     });
   });
 });

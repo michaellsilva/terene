@@ -158,8 +158,74 @@ describe("GET /bot/atendimento", () => {
         // One contract at a time: no button on the others meanwhile
         expect(text).not.toContain("Deixar com o bot");
         expect(text).toContain(
-          "O bot atende um contrato de cada vez: termine ou pare o atendimento em andamento para deixar outro com ele.",
+          "O bot confere um contrato de cada vez: decida o que ele espera, ou pare o atendimento, para deixar outro com ele.",
         );
+        expect(text).toContain("1 esperando o seu ok");
+        expect(text).toContain("1 espera o seu ok");
+      });
+
+      test("Shows the contract the bot picked, to take it or leave it to the reviewers", async () => {
+        await seed.insertBotAttendance(1, {
+          scheduled: true,
+          steps: [{ kind: "take", status: "waiting" }],
+        });
+
+        const text = textOf(await getPage("/bot/atendimento"));
+
+        expect(text).toContain("O bot quer assumir: QD 01 LT 01");
+        expect(text).toContain("É o contrato que espera há mais tempo.");
+        expect(text).toContain("Deixar para os conferentes");
+        expect(text).not.toContain("Parar o bot");
+      });
+
+      test("Shows the installment to bill before the go-ahead, and more than one contract at once", async () => {
+        await seed.insertBotAttendance(3, {
+          parked: true,
+          steps: [
+            { kind: "take", status: "done", result: { bills: true } },
+            { kind: "approve", status: "done" },
+            { kind: "notify_approved", status: "done", text: "Aprovado!" },
+            {
+              kind: "find_bill",
+              status: "done",
+              result: {
+                integrated: true,
+                installment: {
+                  number: "1",
+                  type: "CM",
+                  amount: 1350.5,
+                  due: "2027-01-10",
+                  issued: false,
+                },
+              },
+            },
+            { kind: "bill", status: "waiting" },
+          ],
+        });
+        await seed.insertBotAttendance(2, {
+          parked: true,
+          steps: [
+            { kind: "take", status: "done" },
+            { kind: "wait_broker", status: "running" },
+          ],
+        });
+
+        const text = textOf(await getPage("/bot/atendimento")).replace(
+          /\u00a0/g,
+          " ",
+        );
+
+        expect(text).toContain("Com o bot: QD 01 LT 03");
+        expect(text).toContain(
+          "Parcela 1 (CM): R$ 1.350,50, vence em 10/01/2027.",
+        );
+        expect(text).toContain("Gerar o boleto da corretagem");
+        expect(text).toContain("Encerrar");
+        expect(text).toContain("Com o bot: QD 01 LT 02");
+        expect(text).toContain("Esperar a resposta do corretor");
+        expect(text).toContain("1 esperando o seu ok · 1 em andamento");
+        // Both only wait for someone else or are approved: the bot may have another one
+        expect(text).toContain("Deixar com o bot");
       });
 
       test("Lists the attendances that ended", async () => {
