@@ -151,6 +151,7 @@ describe("Worker process", () => {
           sent_at: new Date("2026-12-01T13:00:00.000Z"),
           status: "awaiting",
           source_status: null,
+          status_since: null,
           first_seen_at: contracts[3].first_seen_at,
           last_seen_at: contracts[3].last_seen_at,
           last_reading_id: reading.id,
@@ -179,6 +180,67 @@ describe("Worker process", () => {
             "GET /chat?module=1&key=2&size=500",
             "GET /chat?module=1&key=3&size=500",
           ]),
+        );
+      });
+    });
+
+    describe("With the time each contract entered its status", () => {
+      test("Saves it as an instant, and nothing when the source does not say a real one", async () => {
+        source.setContracts([
+          // The source writes Brasília's time without an offset
+          sourceContract(701, {
+            review: { status: STATUS.approved, since: "2026-12-05T11:25:34" },
+          }),
+          sourceContract(702, {
+            review: {
+              status: STATUS.approved,
+              since: "2026-12-05T23:40:00.123",
+            },
+          }),
+          sourceContract(703),
+          // How the source writes a date it does not have
+          sourceContract(704, {
+            review: { status: STATUS.approved, since: "0001-01-01T00:00:00" },
+          }),
+          sourceContract(705, {
+            review: { status: STATUS.approved, since: "yesterday" },
+          }),
+          sourceContract(706, { review: null }),
+        ]);
+
+        expect((await read()).status).toBe("done");
+
+        const since = (
+          await savedContracts([701, 702, 703, 704, 705, 706])
+        ).map((contract) => contract.status_since?.toISOString() ?? null);
+        expect(since).toEqual([
+          "2026-12-05T14:25:34.000Z",
+          "2026-12-06T02:40:00.123Z",
+          null,
+          null,
+          null,
+          null,
+        ]);
+      });
+
+      test("Follows the contract to its next status", async () => {
+        source.setContracts([
+          sourceContract(711, {
+            review: { status: STATUS.inReview, since: "2026-12-05T09:00:00" },
+          }),
+        ]);
+        await read();
+        source.setContracts([
+          sourceContract(711, {
+            review: { status: STATUS.approved, since: "2026-12-05T10:30:00" },
+          }),
+        ]);
+        await read();
+
+        const [contract] = await savedContracts([711]);
+        expect(contract.status).toBe("approved");
+        expect(contract.status_since.toISOString()).toBe(
+          "2026-12-05T13:30:00.000Z",
         );
       });
     });

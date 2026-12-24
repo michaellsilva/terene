@@ -1,6 +1,7 @@
 import authorization from "#models/authorization.js";
 import contract from "#models/contract.js";
 import contractStatus from "#models/contract-status.js";
+import integrationStatus from "#models/integration-status.js";
 import pendencyKind from "#models/pendency-kind.js";
 import readingPosition from "#models/reading-position.js";
 import signatureStatus from "#models/signature-status.js";
@@ -10,8 +11,9 @@ import signature from "#models/signature.js";
 // - the summary: how many contracts in each status, day by day of sending, and per attendant and broker;
 // - the pendências per broker: what each broker's contracts with a pendência wait for, and for how long;
 // - the approved contracts without signatures: the ones in Aprovado or Aprovado com pendência never sent
-//   to sign or still lacking the broker's or the buyer's signature, per broker.
-// Only what the lists already show: no client's name nor any other personal field. All three start
+//   to sign or still lacking the broker's or the buyer's signature, per broker;
+// - the approved day by day: how many were approved, how many are in the ERP, and the ones that are not.
+// Only what the lists already show: no client's name nor any other personal field. All of them start
 // at the launch of each city (SOURCE_LAUNCH_DATES, kept in the reading's cities): a contract sent before its
 // city's launch date stays out, and a city without one keeps all of its contracts.
 
@@ -256,12 +258,128 @@ async function signatures({ user, city = null, development = null } = {}) {
   };
 }
 
-// The contracts sent on or after their city's launch date
+// The approved contracts by the day of the approval, in all and per city, and the ones that are not in the
+// ERP, the ones approved the longest ago first. The day is of the status the contract is in now: one
+// approved with a pendência and later without it counts on the day of the second approval.
+// day: "2026-12-01" keeps the ones approved that day; a day without any falls back to all of them.
+async function approvals({
+  user,
+  city = null,
+  development = null,
+  day = null,
+} = {}) {
+  const [{ reading, contracts }, sweeps] = await Promise.all([
+    contract.findLatest(user),
+    signature.findLatest(),
+  ]);
+  const place = contract.narrow(
+    sinceLaunch(contracts, reading).filter((item) =>
+      APPROVED.includes(item.status),
+    ),
+    { city, development },
+  );
+  const approvedOn = groupByDay(
+    place.contracts.filter((item) => item.approved_at !== null),
+    (item) => item.approved_at,
+  );
+  const chosenDay = approvedOn.has(day) ? day : null;
+  const scope = chosenDay ? approvedOn.get(chosenDay) : place.contracts;
+  const newest = [...approvedOn.keys()].slice(0, DAYS_SHOWN);
+  const shownDays =
+    chosenDay && !newest.includes(chosenDay) ? [...newest, chosenDay] : newest;
+  const cities = new Map();
+
+  for (const item of scope) {
+    cities.set(item.city, [...(cities.get(item.city) ?? []), item]);
+  }
+
+  return {
+    reading: positionOf(reading, place, user),
+    // When the latest sweep, which sees the integrations before the signatures, started
+    checked_at: sweeps.latestDone?.started_at ?? null,
+    // Whether the integration of any approved contract of the place was seen
+    checked: place.contracts.some(
+      (item) => item.integration.state !== "unchecked",
+    ),
+    cities: place.cities,
+    city: place.city,
+    developments: place.developments,
+    development: place.development,
+    // Of the place on every day, and of the chosen day
+    place_total: place.contracts.length,
+    days: shownDays.map((date) => ({
+      date,
+      total: approvedOn.get(date).length,
+    })),
+    day: chosenDay,
+    ...countIntegrations(scope),
+    // The source system did not say when they were approved: in the total, and in no day
+    undated: scope.filter((item) => item.approved_at === null).length,
+    // Oldest first, as a chart reads; only when no day is chosen
+    by_day: chosenDay
+      ? []
+      : newest.toReversed().map((date) => ({
+          date,
+          ...countIntegrations(approvedOn.get(date)),
+        })),
+    // The cities with the most to send first, each with its contracts out of the ERP
+    by_city: [...cities.entries()]
+      .map(([name, items]) => ({
+        name,
+        ...countIntegrations(items),
+        contracts: items
+          .filter((item) =>
+            integrationStatus.missing.includes(item.integration.state),
+          )
+          .sort(
+            (first, second) =>
+              Number(first.approved_at === null) -
+                Number(second.approved_at === null) ||
+              (first.approved_at ?? "").localeCompare(
+                second.approved_at ?? "",
+              ) ||
+              contract.byUnit(first, second),
+          )
+          .map((item) => ({
+            source_code: item.source_code,
+            development: item.development,
+            identifier: item.identifier,
+            broker: item.broker,
+            ...reviewerOf(item),
+            status: item.status,
+            approved_at: item.approved_at,
+            signature: item.signature.state,
+            integration: item.integration.state,
+          })),
+      }))
+      .sort(
+        (first, second) =>
+          second.missing - first.missing ||
+          collator.compare(first.name ?? "", second.name ?? ""),
+      ),
+  };
+}
+
+// How many of the approved are in the ERP, are not ("undone" among them) and were not checked yet
+function countIntegrations(contracts) {
+  const count = (states) =>
+    contracts.filter((item) => states.includes(item.integration.state)).length;
+
+  return {
+    total: contracts.length,
+    integrated: count(["integrated"]),
+    missing: count(integrationStatus.missing),
+    undone: count(["undone"]),
+    unchecked: count(["unchecked"]),
+  };
+}
+
 // The attendant, when the contract has it: models/contract.js leaves it out for who may not see it
 function reviewerOf(item) {
   return "reviewer" in item ? { reviewer: item.reviewer } : {};
 }
 
+// The contracts sent on or after their city's launch date
 function sinceLaunch(contracts, reading) {
   const launches = launchDates(reading);
 
@@ -295,12 +413,12 @@ function positionOf(reading, place, user) {
     : null;
 }
 
-// Newest day first, each with its contracts
-function groupByDay(contracts) {
+// Newest day first, each with its contracts: by the day of sending, or of another moment of theirs
+function groupByDay(contracts, momentOf = (item) => item.sent_at) {
   const days = new Map();
 
   for (const item of contracts) {
-    const day = dayOf(item.sent_at);
+    const day = dayOf(momentOf(item));
     days.set(day, [...(days.get(day) ?? []), item]);
   }
 
@@ -376,6 +494,7 @@ function daysBetween(from, to) {
 }
 
 const report = {
+  approvals,
   signatures,
   summarize,
   pendencies,

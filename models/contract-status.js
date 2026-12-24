@@ -6,7 +6,7 @@
 // the order keeps any two neighbors in the status bar apart for color-blind readers too; the table under
 // each bar repeats every value in text. The chat of the contracts in a status "withChat" is read after
 // each reading, to show what is still open, and the signatures of the ones "withSignature" are read by
-// the signature sweep.
+// the signature sweep. The ones "withIntegration" are approved: they should be in the ERP by now.
 const STATUSES = [
   {
     id: "approved",
@@ -15,6 +15,7 @@ const STATUSES = [
     color: "#0b4a38",
     main: true,
     withSignature: true,
+    withIntegration: true,
   },
   {
     id: "approved_by_broker",
@@ -30,6 +31,7 @@ const STATUSES = [
     main: true,
     withChat: true,
     withSignature: true,
+    withIntegration: true,
   },
   {
     id: "pending",

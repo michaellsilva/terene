@@ -49,6 +49,7 @@ const SAVE_CONTRACT = `
       sent_at = $8::timestamp AT TIME ZONE $9::text,
       status = $10,
       source_status = $11,
+      status_since = $14::timestamp AT TIME ZONE $9::text,
       last_seen_at = now(),
       refreshed_at = now()
     WHERE id = $1
@@ -306,6 +307,7 @@ async function saveContract(refreshId, contractId, listed, timeZone) {
       listed.sourceStatus,
       refreshId,
       listed.cityName,
+      listed.statusSince,
     ],
   });
 

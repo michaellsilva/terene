@@ -2,6 +2,7 @@ import database from "#infra/database.js";
 import { ValidationError } from "#infra/errors.js";
 import authorization from "#models/authorization.js";
 import contractStatus from "#models/contract-status.js";
+import integrationStatus from "#models/integration-status.js";
 import pendency from "#models/pendency.js";
 import readingPosition from "#models/reading-position.js";
 import signatureStatus from "#models/signature-status.js";
@@ -9,11 +10,17 @@ import signature from "#models/signature.js";
 
 // The contracts of the latest reading, one status at a time, of one city and development or of all
 // the cities the user sees, with what the team needs to find and chase each one: block and lot, broker and attendant. The client's name and every other personal field stay
-// out of the list. Approved contracts also carry where their signatures stand, and contracts with a
-// pendência what their chat says is still open.
+// out of the list. Approved contracts also carry where their signatures stand, since when they are
+// approved and whether they were sent to the ERP, and contracts with a pendência what their chat says is
+// still open.
 const SIGNED_STATUSES = new Set(
   contractStatus.list
     .filter((status) => status.withSignature)
+    .map((status) => status.id),
+);
+const INTEGRATED_STATUSES = new Set(
+  contractStatus.list
+    .filter((status) => status.withIntegration)
     .map((status) => status.id),
 );
 // The approved list opens on the contracts still lacking a signature; the others on all of them
@@ -26,7 +33,10 @@ const LATEST_CONTRACTS = `
   SELECT
     contracts.source_code, contracts.city_name, contracts.development, contracts.identifier,
     contracts.broker,
-    contracts.reviewer, contracts.status, contracts.sent_at, contracts.refreshed_at,
+    contracts.reviewer, contracts.status, contracts.status_since, contracts.sent_at,
+    contracts.refreshed_at,
+    contract_integrations.state AS integration_state,
+    contract_integrations.checked_at AS integration_checked_at,
     contract_signatures.state AS signature_state, contract_signatures.error AS signature_error,
     contract_signatures.checked_at AS signature_checked_at,
     contract_pendencies.items AS pendency_items, contract_pendencies.automatic AS pendency_automatic,
@@ -36,6 +46,7 @@ const LATEST_CONTRACTS = `
   FROM contracts
   LEFT JOIN contract_signatures ON contract_signatures.contract_id = contracts.id
   LEFT JOIN contract_pendencies ON contract_pendencies.contract_id = contracts.id
+  LEFT JOIN contract_integrations ON contract_integrations.contract_id = contracts.id
   WHERE contracts.last_reading_id = $1 AND contracts.status <> 'cancelled'
     AND ($2::text[] IS NULL OR contracts.city_code = ANY($2::text[]));
 `;
@@ -57,12 +68,15 @@ const collator = new Intl.Collator("pt-BR", {
   numeric: true,
 });
 
+// signature and integration are filters of the approved, and work together. Choosing one by integration
+// opens on every signature: what matters then is who is not in the ERP.
 async function listLatest({
   user,
   city = null,
   development = null,
   status = DEFAULT_STATUS,
   signature: signatureFilter = null,
+  integration: integrationFilter = null,
 } = {}) {
   const selectedStatus = contractStatus.list.find(
     (candidate) => candidate.id === status && !candidate.outOfTotals,
@@ -74,11 +88,26 @@ async function listLatest({
     });
   }
 
+  const selectedIntegration = INTEGRATED_STATUSES.has(selectedStatus.id)
+    ? integrationStatus.findFilter(
+        integrationFilter ?? integrationStatus.defaultFilter,
+      )
+    : null;
+
+  if (INTEGRATED_STATUSES.has(selectedStatus.id) && !selectedIntegration) {
+    throw new ValidationError({
+      message: `Filtro de integração desconhecido: use ${listIds(integrationStatus.filters)}.`,
+    });
+  }
+
+  const byIntegration =
+    selectedIntegration !== null &&
+    selectedIntegration.id !== integrationStatus.defaultFilter;
   const withSignatures = SIGNED_STATUSES.has(selectedStatus.id);
   const selectedFilter = withSignatures
     ? signatureStatus.findFilter(
         signatureFilter ??
-          (selectedStatus.id === DEFAULT_STATUS
+          (selectedStatus.id === DEFAULT_STATUS && !byIntegration
             ? signatureStatus.defaultFilter
             : ALL_SIGNATURES),
       )
@@ -99,11 +128,16 @@ async function listLatest({
   const inStatus = scope.filter(
     (contract) => contract.status === selectedStatus.id,
   );
-  const shown = selectedFilter
+  const inIntegration = byIntegration
     ? inStatus.filter((contract) =>
-        selectedFilter.states.includes(contract.signature.state),
+        selectedIntegration.states.includes(contract.integration.state),
       )
     : inStatus;
+  const shown = selectedFilter
+    ? inIntegration.filter((contract) =>
+        selectedFilter.states.includes(contract.signature.state),
+      )
+    : inIntegration;
 
   // The chat counters of the user's cities
   const shownReading =
@@ -141,15 +175,22 @@ async function listLatest({
     development: place.development,
     status: selectedStatus.id,
     signature: selectedFilter?.id ?? null,
+    integration: selectedIntegration?.id ?? null,
     status_counts: countBy(scope, (contract) => contract.status),
+    // Of the contracts of the integration chosen
     signature_counts: selectedFilter
-      ? Object.fromEntries(
-          signatureStatus.filters.map(({ id, states }) => [
-            id,
-            inStatus.filter((contract) =>
-              states.includes(contract.signature.state),
-            ).length,
-          ]),
+      ? countFilters(
+          signatureStatus.filters,
+          inIntegration,
+          (contract) => contract.signature.state,
+        )
+      : null,
+    // Of every contract in the status, whatever its signatures
+    integration_counts: selectedIntegration
+      ? countFilters(
+          integrationStatus.filters,
+          inStatus,
+          (contract) => contract.integration.state,
         )
       : null,
     contracts: shown.sort(byUnit),
@@ -225,6 +266,7 @@ function unitOf(identifier) {
 
 function toContract(row, { seesReviewers }) {
   const withSignatures = SIGNED_STATUSES.has(row.status);
+  const withIntegration = INTEGRATED_STATUSES.has(row.status);
 
   return {
     source_code: Number(row.source_code),
@@ -244,6 +286,20 @@ function toContract(row, { seesReviewers }) {
           state: row.signature_state ?? "unchecked",
           error: row.signature_error,
           checked_at: row.signature_checked_at?.toISOString() ?? null,
+        }
+      : null,
+    // Null in an approved contract too when the source system does not say it
+    approved_at: withIntegration
+      ? (row.status_since?.toISOString() ?? null)
+      : null,
+    integration: withIntegration
+      ? {
+          state: integrationStatus.stateOf({
+            state: row.integration_state,
+            checkedAt: row.integration_checked_at,
+            approvedAt: row.status_since,
+          }),
+          checked_at: row.integration_checked_at?.toISOString() ?? null,
         }
       : null,
     // Items null: the chat was never read
@@ -289,6 +345,16 @@ function summarizeDevelopments(contracts) {
 
   return [...developments.values()].sort((first, second) =>
     collator.compare(first.name, second.name),
+  );
+}
+
+// How many contracts each filter shows, by its id
+function countFilters(filters, contracts, stateOf) {
+  return Object.fromEntries(
+    filters.map(({ id, states }) => [
+      id,
+      contracts.filter((contract) => states.includes(stateOf(contract))).length,
+    ]),
   );
 }
 

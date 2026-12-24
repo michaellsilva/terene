@@ -12,6 +12,7 @@ import queue from "#infra/queue.js";
 import source from "#infra/source.js";
 import cityCounters from "#models/city-counters.js";
 import contractStatus from "#models/contract-status.js";
+import integration from "#models/integration.js";
 import reviewRules from "#models/review-rules.js";
 import sourceLimit from "#models/source-limit.js";
 
@@ -223,6 +224,7 @@ async function run(sweepId, { signal, onTheirWay = false } = {}) {
     const listed = await connection.readSignatureRequests({
       cityCodes: onlyCities,
     });
+    await integration.save(listed.integrations);
     const contracts = (
       await database.query({
         text: APPROVED_CONTRACTS,
@@ -258,7 +260,7 @@ async function run(sweepId, { signal, onTheirWay = false } = {}) {
     });
 
     console.log(
-      `[worker] signature sweep ${sweepId}: ${contracts.length} contracts to check, ${plan.listedCount} in the list of requests (${listed.complete ? "complete" : "incomplete"}), ${plan.settled.length} settled by the list, ${plan.targets.length} requests to read`,
+      `[worker] signature sweep ${sweepId}: ${contracts.length} contracts to check, ${plan.listedCount} in the list of requests (${listed.complete ? "complete" : "incomplete"}), ${plan.settled.length} settled by the list, ${plan.targets.length} requests to read, ${listed.integrations.size} with the ERP integration`,
     );
 
     const outcome = await checkTargets({
@@ -302,20 +304,26 @@ async function run(sweepId, { signal, onTheirWay = false } = {}) {
 }
 
 // One contract on its own, for the refresh button: its requests searched by its code in the list of its
-// city, and the detail of the latest one when it is still open. A refused detail is saved as in a sweep;
-// any other failure goes up to the refresh.
+// city, with where it stands with the ERP, and the detail of the latest one when it is still open. A
+// refused detail is saved as in a sweep; any other failure goes up to the refresh.
 async function checkContract(connection, contract) {
-  const requests = await connection.findSignatureRequests(
+  const listed = await connection.findSignatureRequests(
     contract.source_code,
     contract.city_code,
   );
 
   // Out of the list (it covers the last 366 days), the contract keeps what was saved before
-  if (requests === null) {
+  if (listed === null) {
     return;
   }
 
-  const request = latestRequest(requests);
+  if (listed.integration !== null) {
+    await integration.save(
+      new Map([[Number(contract.source_code), listed.integration]]),
+    );
+  }
+
+  const request = latestRequest(listed.requests);
 
   if (!request || request.status === "finished") {
     await database.query({

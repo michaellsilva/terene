@@ -7,6 +7,7 @@ const {
   STATUS,
   REQUEST,
   SIGNATURE,
+  INTEGRATION,
   sourceContract,
   sourceProposal,
   sourcePerson,
@@ -34,7 +35,7 @@ afterAll(async () => {
 beforeEach(async () => {
   source.reset();
   await database.query(
-    "TRUNCATE readings, contracts, contract_status_changes, sheet_syncs, signature_sweeps, contract_signatures, contract_pendencies, contract_refreshes, contract_actions, audit_runs, contract_audits, contract_reviews, bot_reviews, review_feedback, source_usage, bot_attendances, bot_attendance_steps;",
+    "TRUNCATE readings, contracts, contract_integrations, contract_status_changes, sheet_syncs, signature_sweeps, contract_signatures, contract_pendencies, contract_refreshes, contract_actions, audit_runs, contract_audits, contract_reviews, bot_reviews, review_feedback, source_usage, bot_attendances, bot_attendance_steps;",
   );
 });
 
@@ -168,6 +169,51 @@ describe("Worker process", () => {
       expect(spans.length).toBeGreaterThan(10);
       expect(source.state.maxInFlight).toBe(1);
       expect(Math.min(...gaps)).toBeGreaterThanOrEqual(PAUSE_MS - 5);
+    });
+  });
+
+  describe("Seeing which contracts are in the ERP", () => {
+    beforeAll(async () => {
+      worker = await orchestrator.startWorker();
+    });
+
+    afterAll(async () => {
+      await orchestrator.stopWorker(worker);
+    });
+
+    test("Costs no request: a sweep reads the pages of the list and the open requests, as before", async () => {
+      await read([1, 2, 3, 4, 5].map((id) => sourceContract(id)));
+      openRequests([1, 2, 3, 4, 5]);
+      source.setIntegrations(1, []);
+      source.setIntegrations(2, [{ number: 9002, state: INTEGRATION.deleted }]);
+      source.state.requests.length = 0;
+
+      expect((await sweep()).status).toBe("done");
+
+      const asked = Object.groupBy(source.state.requests, (request) => request);
+      expect(
+        Object.fromEntries(
+          Object.entries(asked).map(([request, all]) => [request, all.length]),
+        ),
+      ).toEqual({
+        "POST /sign-in": 1,
+        "POST /proposals": 3,
+        "POST /signing-status": 5,
+      });
+
+      const { contracts } = await list();
+      expect(
+        contracts.map(({ source_code, integration }) => [
+          source_code,
+          integration.state,
+        ]),
+      ).toEqual([
+        [1, "none"],
+        [2, "undone"],
+        [3, "integrated"],
+        [4, "integrated"],
+        [5, "integrated"],
+      ]);
     });
   });
 
