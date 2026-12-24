@@ -19,6 +19,7 @@ import pendencySubject from "#models/pendency-subject.js";
 import pendency from "#models/pendency.js";
 import readingPosition from "#models/reading-position.js";
 import sourceLimit from "#models/source-limit.js";
+import stillness from "#models/stillness.js";
 
 // The audit reads the registration of the client of each contract in the external system and says what
 // is missing in it: a required field in blank, the second address, the reference contacts, a document
@@ -26,7 +27,9 @@ import sourceLimit from "#models/source-limit.js";
 // saved of each contract is the verdict, the findings and a few counts.
 //
 // An approved contract with nothing to fix in the registration is not read again. The ones still on
-// their way are read again at every run: the broker is still fixing them.
+// their way are read again at every run someone asks for: the broker is still fixing them. The nightly
+// run reads again only the ones the broker did something about, and once in a while the rest that has
+// something to fix.
 const SCOPES = auditRules.scopes;
 const DEFAULT_SCOPE = auditRules.defaultScope;
 const DEFAULT_VERDICT = auditRules.defaultVerdict;
@@ -35,6 +38,9 @@ const AUDITED_STATUSES = SCOPES.flatMap((scope) => scope.statuses);
 const SETTLED_STATUSES = new Set(
   SCOPES.find((scope) => scope.id === DEFAULT_SCOPE).statuses,
 );
+const OPEN_SCOPE = "open";
+// A contract that leaves one of these was with the broker, who had something to fix
+const BROKER_STATUSES = ["pending", "reviewed_awaiting_broker"];
 // A run reads this many registrations and leaves the rest for the next one, so no run weighs on the
 // external system for hours: AUDIT_RUN_LIMIT changes it
 const DEFAULT_RUN_LIMIT = 500;
@@ -57,8 +63,11 @@ const CANDIDATES = `
   SELECT
     contracts.id, contracts.source_code, contracts.city_code, contracts.client_name,
     contracts.seller, contracts.status,
-    contract_audits.verdict, contract_audits.contract_status, contract_audits.rules,
-    contract_audits.checked_at, contract_pendencies.items AS pendency_items,
+    contract_audits.verdict, contract_audits.rules, contract_audits.error,
+    contract_audits.audited_at, contract_audits.checked_at,
+    contract_pendencies.items AS pendency_items, contract_pendencies.last_message,
+    contracts.sent_at, ${stillness.movedAt()} AS moved_at,
+    ${stillness.movedAt({ from: "$3::text[]" })} AS left_broker_at,
     coalesce((contract_audits.facts->>'company')::boolean, false) AS company
   FROM contracts
   LEFT JOIN contract_audits ON contract_audits.contract_id = contracts.id
@@ -140,7 +149,11 @@ const collator = new Intl.Collator("pt-BR", {
 // Creates a run and hands it to the worker, or returns the one already queued or running. With a
 // scope the run audits only that group of contracts; without one, all of them. A daytime run reads only a
 // few of them (requestDaytime).
-async function request({ scope = null, daytime = false } = {}) {
+async function request({
+  scope = null,
+  daytime = false,
+  nightly = false,
+} = {}) {
   if (scope !== null && !SCOPES.some((candidate) => candidate.id === scope)) {
     throw new ValidationError({
       message: `Grupo desconhecido: use ${listIds(SCOPES)}.`,
@@ -165,6 +178,7 @@ async function request({ scope = null, daytime = false } = {}) {
         await queue.send(queue.names.auditRuns, {
           runId: run.id,
           ...(daytime ? { daytime } : {}),
+          ...(nightly ? { nightly } : {}),
         });
       } catch (error) {
         await recordFailure(run.id, error);
@@ -188,15 +202,19 @@ async function request({ scope = null, daytime = false } = {}) {
   });
 }
 
-// After the nightly signature sweep, when the profile reads the registrations. A run that cannot be
-// queued does not fail the sweep's job.
+// After the nightly signature sweep, when the profile reads the registrations. The approved contracts
+// are left to the daytime audit where there is one. A run that cannot be queued does not fail the
+// sweep's job.
 async function requestAfterSweep(connection) {
   if (!connection?.readsRegistration) {
     return;
   }
 
   try {
-    await request();
+    await request({
+      nightly: true,
+      scope: queue.daytimeAuditCron() ? OPEN_SCOPE : null,
+    });
   } catch (error) {
     console.error(
       `[worker] the audit after the nightly sweep was not queued: ${error.message}`,
@@ -205,9 +223,8 @@ async function requestAfterSweep(connection) {
 }
 
 // At each time of the daytime audit (DAYTIME_AUDIT_CRON, in infra/queue.js): a run of a few approved
-// contracts. The nightly run starts with the contracts on their way, which come back every night, and
-// its share of the day's limit ends before the approved ones; these are read here, a few an hour, with a
-// limit of their own. With a run already on its way, this time is skipped.
+// contracts, which the nightly run leaves to it, with a limit of their own. With a run already on its
+// way, this time is skipped.
 async function requestDaytime() {
   return request({ scope: DEFAULT_SCOPE, daytime: true });
 }
@@ -242,15 +259,22 @@ async function findById(id) {
   return serialize(result.rows[0]);
 }
 
-// The latest run, whatever its status, and the latest one that finished well
-async function findLatest() {
+// The latest run, whatever its status, and the latest one that finished well and looked at the contracts
+// of the group
+async function findLatest(scope) {
   const [latest, latestDone] = await Promise.all([
     database.query(
       `SELECT ${PUBLIC_COLUMNS} FROM audit_runs ORDER BY created_at DESC LIMIT 1;`,
     ),
-    database.query(
-      `SELECT ${PUBLIC_COLUMNS} FROM audit_runs WHERE status = 'done' ORDER BY finished_at DESC LIMIT 1;`,
-    ),
+    database.query({
+      text: `
+        SELECT ${PUBLIC_COLUMNS} FROM audit_runs
+        WHERE status = 'done' AND (scope IS NULL OR scope = $1)
+        ORDER BY finished_at DESC
+        LIMIT 1;
+      `,
+      values: [scope],
+    }),
   ]);
   const first = (result) => (result.rows[0] ? serialize(result.rows[0]) : null);
 
@@ -261,7 +285,13 @@ async function findLatest() {
 // worker shuts down; whatever it saved until then stays.
 async function run(
   runId,
-  { signal, documents = null, vision = null, daytime = false } = {},
+  {
+    signal,
+    documents = null,
+    vision = null,
+    daytime = false,
+    nightly = false,
+  } = {},
 ) {
   const started = await database.query({
     text: "UPDATE audit_runs SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING scope;",
@@ -297,14 +327,18 @@ async function run(
     const candidates = (
       await database.query({
         text: CANDIDATES,
-        values: [reading.id, scope?.statuses ?? AUDITED_STATUSES],
+        values: [
+          reading.id,
+          scope?.statuses ?? AUDITED_STATUSES,
+          BROKER_STATUSES,
+        ],
       })
     ).rows;
-    const plan = planRun(
-      candidates,
+    const plan = planRun(candidates, {
       rules,
-      daytime ? readDaytimeLimit() : readLimit(),
-    );
+      nightly,
+      limit: daytime ? readDaytimeLimit() : readLimit(),
+    });
 
     await database.query({
       text: `
@@ -402,31 +436,84 @@ function countByCity(targets) {
   return counts;
 }
 
-// Which contracts this run reads. An approved contract with nothing to fix stays as it is; one with
-// findings is read again, in case it was fixed, and so are the ones not approved yet. A change of the
-// rules, or an approval after the audit, asks for a new look. The contracts on their way come first,
-// the never audited ahead: they are the ones that change from one day to the next, and the opinion of
-// the review bot is made of what the audit saw in them. Then the approved ones never audited, and the
-// approved ones with something to look at again. In each group, the ones looked at longest ago, and of
-// those the newest contract, which is the one the team can still fix; past the limit they wait for the
-// next run.
-function planRun(candidates, rules, limit) {
-  const onItsWay = (candidate) => !SETTLED_STATUSES.has(candidate.status);
-  // 0: on its way and never audited; 1: on its way; 2: approved and never audited; 3: approved
-  const turn = (candidate) =>
-    (onItsWay(candidate) ? 0 : 2) + Number(candidate.verdict !== null);
-  // A company's registration is read in every run: its rules are not in the version (infra/source.js),
-  // and companies are few
+function onItsWay({ status }) {
+  return !SETTLED_STATUSES.has(status);
+}
+
+// Whether the broker did something since the registration was last read: the contract is no longer with
+// them, or the last word in the chat is theirs
+function brokerActed({ audited_at, left_broker_at, last_message }) {
+  return (
+    audited_at !== null &&
+    (left_broker_at > audited_at ||
+      (last_message?.from === "broker" &&
+        new Date(last_message.at) > audited_at))
+  );
+}
+
+// Whether a run reads the registration of the contract. One never read, or read by other rules, always,
+// and so does one the broker did something about since. A complete registration stays as it is once the
+// contract is approved; one with something to fix is read again, in case it was fixed, and so are the
+// contracts on their way. The nightly run leaves these alone while the registration is complete and
+// nobody asks for anything in the chat; the others seldom change without the broker showing up, and each
+// one takes several requests, so it looks at them again after as many weeks as the nights a chat waits
+// (models/stillness.js). A company's registration is never settled: its rules are not in the version
+// (infra/source.js), and companies are few.
+function isDue(candidate, { rules, nightly, at }) {
+  if (
+    candidate.verdict === null ||
+    candidate.rules !== rules ||
+    brokerActed(candidate)
+  ) {
+    return true;
+  }
+
+  const complete = candidate.verdict === "clear" && !candidate.company;
+
+  if (!onItsWay(candidate)) {
+    return !complete;
+  }
+
+  if (!nightly || candidate.error !== null) {
+    return true;
+  }
+
+  if (complete && pendencyKind.lastAskedAt(candidate.pendency_items) === null) {
+    return false;
+  }
+
+  const { sent_at, moved_at, last_message } = candidate;
+  const since = stillness.latest(
+    sent_at,
+    moved_at,
+    last_message && new Date(last_message.at),
+  );
+
+  return stillness.isDue({
+    sourceCode: candidate.source_code,
+    seenAt: candidate.checked_at,
+    nights: stillness.nightsApart(since, at) * stillness.longest(),
+    at,
+  });
+}
+
+// Which contracts this run reads (isDue), up to its limit. The contracts on their way come first, the
+// never audited ahead and then the ones the broker did something about: they are the ones that change
+// from one day to the next, and the opinion of the review bot is made of what the audit saw in them.
+// Then the approved ones never audited, and the approved ones with something to look at again. In each
+// group, the ones looked at longest ago, and of those the newest contract, which is the one the team can
+// still fix; past the limit they wait for the next run.
+function planRun(candidates, { rules, limit, nightly = false }) {
+  const at = new Date();
+  const turn = (candidate) => {
+    const again = candidate.verdict !== null;
+
+    return onItsWay(candidate)
+      ? Number(again) + Number(again && !brokerActed(candidate))
+      : 3 + Number(again);
+  };
   const due = candidates
-    .filter(
-      (candidate) =>
-        candidate.verdict === null ||
-        candidate.rules !== rules ||
-        candidate.contract_status !== candidate.status ||
-        candidate.verdict !== "clear" ||
-        candidate.company ||
-        onItsWay(candidate),
-    )
+    .filter((candidate) => isDue(candidate, { rules, nightly, at }))
     .sort(
       (first, second) =>
         turn(first) - turn(second) ||
@@ -695,7 +782,7 @@ async function listLatest({
 
   const [reading, runs] = await Promise.all([
     findLatestReading(),
-    findLatest(),
+    findLatest(selectedScope.id),
   ]);
   // What is open in the chat of each contract, next to it and out of the answer
   const requestsOf = new Map();

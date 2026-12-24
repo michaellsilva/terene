@@ -87,19 +87,22 @@ await boss.work(
   { pollingIntervalSeconds },
   async ([job]) => {
     const signal = stopSignal(job);
+    // The nightly sweep is the one the audit comes after
+    const nightly = job.data.auditAfter === true;
     const connection = await signature.run(job.data.sweepId, {
       signal,
       onTheirWay: job.data.onTheirWay === true,
+      nightly,
     });
 
     if (signal.aborted) {
       return;
     }
 
-    // The nightly sweep: the audit of the registrations comes last, with the sweep over. The launch
-    // round's: the bot's opinion of the contracts on their way, with the chats and the signatures just
-    // read and the registrations as the latest audit left them.
-    if (job.data.auditAfter === true) {
+    // At night the audit of the registrations comes last, with the sweep over. In the launch round, the
+    // bot's opinion of the contracts on their way, with the chats and the signatures just read and the
+    // registrations as the latest audit left them.
+    if (nightly) {
       await audit.requestAfterSweep(connection);
     } else if (job.data.onTheirWay === true && connection) {
       await review.recordAll();
@@ -146,6 +149,7 @@ await boss.work(
       documents,
       vision,
       daytime: job.data.daytime === true,
+      nightly: job.data.nightly === true,
     });
 
     // With the registrations just read, the bot's opinion of each contract on its way is kept

@@ -707,7 +707,7 @@ describe("Worker process", () => {
         4: "unknown",
       });
 
-      // Once approved, the contract that was on its way gets one more look
+      // The contract on its way had nothing to fix, so it is not read again once approved
       source.state.peopleSearches.length = 0;
       await read([
         sourceContract(1),
@@ -718,17 +718,12 @@ describe("Worker process", () => {
 
       const third = await audit();
 
-      expect(third.target_count).toBe(2);
+      expect(third.target_count).toBe(1);
       expect(
         source.state.peopleSearches
           .filter(({ seller }) => seller !== "")
-          .map(({ name }) => name)
-          .sort(),
-      ).toEqual(["Cliente 3", "Cliente 4"]);
-
-      const fourth = await audit();
-
-      expect(fourth.target_count).toBe(1);
+          .map(({ name }) => name),
+      ).toEqual(["Cliente 4"]);
     });
 
     test("Audits only the group of contracts asked for", async () => {

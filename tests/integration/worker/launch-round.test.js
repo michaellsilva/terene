@@ -222,7 +222,7 @@ describe("Worker process", () => {
           launch_date: day(),
           name: "Cidade Beta",
           status: "done",
-          passes: 2,
+          passes: 1,
           contract_count: 3,
           chat_total: 2,
           chat_read: 2,
@@ -244,12 +244,12 @@ describe("Worker process", () => {
         { code: 203, city: "20", status: "pending", readingOf: ["20"] },
       ]);
 
-      // Only Cidade Beta was asked for: its list, the chats of its contracts with a pendência and its
-      // signatures
-      // (two pages of the list, two passes)
-      expect(source.state.listBodies.map((body) => body.city)).toEqual(
-        Array(4).fill("20"),
-      );
+      // Only Cidade Beta was asked for: the two pages of its list, the chats of its contracts with a
+      // pendência and its signatures
+      expect(source.state.listBodies.map((body) => body.city)).toEqual([
+        "20",
+        "20",
+      ]);
       expect(source.state.chatRequests).toEqual([202, 203]);
       expect(sweep).toMatchObject({
         status: "done",

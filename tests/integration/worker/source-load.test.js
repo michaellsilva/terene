@@ -449,6 +449,29 @@ describe("Worker process", () => {
       });
     });
 
+    test("Has the approved contracts to itself: the nightly audit reads only the ones on their way", async () => {
+      source.setContracts([pending(1), sourceContract(2), sourceContract(3)]);
+      source.setPeople([1, 2, 3].map((id) => sourcePerson(id)));
+
+      await orchestrator.sendNightlyJob();
+      await retry(async () => {
+        if ((await runs())[0]?.status !== "done") {
+          throw new Error("The nightly audit is not over yet");
+        }
+      }, orchestrator.waitingFor(60));
+
+      expect(await runs()).toEqual([
+        {
+          status: "done",
+          scope: "open",
+          target_count: 1,
+          audited_count: 1,
+          waiting_count: 0,
+        },
+      ]);
+      expect(await auditedContracts()).toEqual([1]);
+    });
+
     test("Skips its time while another run is on its way", async () => {
       await read([sourceContract(1)]);
       await database.query(

@@ -580,7 +580,7 @@ function Sweeps({ sweeps, names, now }) {
                 <th scope="col">Situação</th>
                 <th scope="col">Duração</th>
                 <th scope="col">Contratos</th>
-                <th scope="col">Resolvidos pela lista</th>
+                <th scope="col">Só pela lista</th>
                 <th scope="col">Pedidos lidos</th>
                 <th scope="col">Recusados</th>
               </tr>

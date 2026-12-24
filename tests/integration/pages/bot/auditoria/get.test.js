@@ -183,11 +183,14 @@ describe("GET /bot/auditoria", () => {
             },
           ],
         ]);
+        // The later run, of the contracts on their way alone, says nothing about the approved ones
         await database.query(`
           INSERT INTO audit_runs (
-            status, target_count, waiting_count, audited_count, created_at, started_at, finished_at
+            status, scope, target_count, waiting_count, audited_count, created_at, started_at, finished_at
           )
-          VALUES ('done', 4, 0, 4, '2026-12-05T06:00:00Z', '2026-12-05T06:00:00Z', '2026-12-05T06:10:00Z');
+          VALUES
+            ('done', NULL, 4, 0, 4, '2026-12-05T06:00:00Z', '2026-12-05T06:00:00Z', '2026-12-05T06:10:00Z'),
+            ('done', 'open', 1, 0, 1, '2026-12-05T07:00:00Z', '2026-12-05T07:00:00Z', '2026-12-05T07:10:00Z');
         `);
       });
 
