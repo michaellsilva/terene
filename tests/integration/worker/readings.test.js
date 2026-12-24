@@ -20,8 +20,11 @@ afterAll(async () => {
   await source.close();
 });
 
-beforeEach(() => {
+beforeEach(async () => {
   source.reset();
+  await database.query(
+    "TRUNCATE readings, contracts, contract_integrations, contract_status_changes, sheet_syncs, signature_sweeps, contract_signatures, contract_pendencies, contract_refreshes, contract_actions, audit_runs, contract_audits, contract_reviews, bot_reviews, review_feedback, source_usage, bot_attendances, bot_attendance_steps;",
+  );
 });
 
 async function read() {
@@ -40,7 +43,7 @@ async function savedContracts(codes) {
 describe("Worker process", () => {
   describe("Reading the contract list", () => {
     describe("With a list that does not change", () => {
-      test("Saves the contracts after two passes that match", async () => {
+      test("Saves the contracts after a pass that closes", async () => {
         source.setContracts([
           sourceContract(1),
           sourceContract(2, {
@@ -73,7 +76,7 @@ describe("Worker process", () => {
               launch_date: null,
               name: "Cidade Alfa",
               status: "done",
-              passes: 2,
+              passes: 1,
               contract_count: 5,
               chat_total: 2,
               chat_read: 2,
@@ -81,7 +84,7 @@ describe("Worker process", () => {
               unknown_statuses: [],
             },
           ],
-          passes: 2,
+          passes: 1,
           contract_count: 5,
           totals: [
             {
@@ -174,7 +177,7 @@ describe("Worker process", () => {
         expect(contracts[1].source_status).toBe(STATUS.approvedWithPending);
 
         expect(source.state.signIns).toBe(1);
-        expect(source.state.listBodies.slice(0, 3)).toEqual([
+        expect(source.state.listBodies).toEqual([
           { range: "year", city: "10", text: "", page: 1, size: 2 },
           { range: "year", city: "10", text: "", page: 2, size: 2 },
           { range: "year", city: "10", text: "", page: 3, size: 2 },
@@ -252,10 +255,19 @@ describe("Worker process", () => {
     });
 
     describe("With a list that changes while it is read", () => {
-      test("Keeps the newest status when one changes between passes", async () => {
+      test("Reads again to confirm that contracts are gone, and keeps the newest status", async () => {
+        source.setContracts([
+          sourceContract(11),
+          sourceContract(12),
+          sourceContract(13),
+        ]);
+        expect((await read()).passes).toBe(1);
+
+        // 13 leaves the list, and 11 changes status between the two passes
         source.setContracts([sourceContract(11), sourceContract(12)]);
+        const before = source.state.passes;
         source.state.onPage = ({ pass, page }) => {
-          if (pass === 2 && page === 1) {
+          if (pass === before + 2 && page === 1) {
             source.setContracts([
               sourceContract(11, { review: { status: STATUS.pending } }),
               sourceContract(12),
@@ -265,29 +277,42 @@ describe("Worker process", () => {
 
         const reading = await read();
 
-        expect(reading.status).toBe("done");
-        expect(reading.passes).toBe(2);
+        expect(reading).toMatchObject({
+          status: "done",
+          passes: 2,
+          contract_count: 2,
+        });
 
-        const [changed] = await savedContracts([11]);
-        expect(changed.status).toBe("pending");
+        const contracts = await savedContracts([11, 12, 13]);
+
+        expect(contracts.map((contract) => contract.status)).toEqual([
+          "pending",
+          "approved",
+          "approved",
+        ]);
+        expect(
+          contracts.map((contract) => contract.last_reading_id === reading.id),
+        ).toEqual([true, true, false]);
       });
 
-      test("Reads again when a contract comes in between passes", async () => {
-        source.setContracts([sourceContract(14), sourceContract(15)]);
+      test("Does not lose a contract that only one pass left out", async () => {
+        const contracts = [sourceContract(14), sourceContract(15)];
+        source.setContracts(contracts);
+        await read();
+
+        source.setContracts([sourceContract(14)]);
+        const before = source.state.passes;
         source.state.onPage = ({ pass, page }) => {
-          if (pass === 2 && page === 1) {
-            source.setContracts([
-              ...source.state.contracts,
-              sourceContract(16),
-            ]);
+          if (pass === before + 2 && page === 1) {
+            source.setContracts(contracts);
           }
         };
 
-        const reading = await read();
-
-        expect(reading.status).toBe("done");
-        expect(reading.passes).toBe(3);
-        expect(reading.contract_count).toBe(3);
+        expect(await read()).toMatchObject({
+          status: "done",
+          passes: 2,
+          contract_count: 2,
+        });
       });
 
       test("Discards a pass in which a contract moved to another page", async () => {
@@ -309,18 +334,22 @@ describe("Worker process", () => {
         const reading = await read();
 
         expect(reading.status).toBe("done");
-        expect(reading.passes).toBe(3);
+        expect(reading.passes).toBe(2);
         expect(reading.contract_count).toBe(4);
       });
 
-      test("Gives up after four passes that never list the same contracts", async () => {
-        source.setContracts([sourceContract(31), sourceContract(32)]);
+      test("Gives up after four passes that never close", async () => {
+        source.setContracts([
+          sourceContract(31),
+          sourceContract(32),
+          sourceContract(33),
+        ]);
         source.state.onPage = ({ pass, page }) => {
-          // A new contract comes in before every pass
-          if (page === 1) {
+          // A new contract on top in the middle of every pass
+          if (page === 2) {
             source.setContracts([
+              sourceContract(33 + pass),
               ...source.state.contracts,
-              sourceContract(32 + pass),
             ]);
           }
         };
@@ -342,7 +371,7 @@ describe("Worker process", () => {
         ]);
         expect(reading.totals).toBeNull();
         expect(reading.error).toBeNull();
-        expect(await savedContracts([31, 32, 33, 34, 35, 36])).toEqual([]);
+        expect(await savedContracts([31, 32, 33, 34, 35, 36, 37])).toEqual([]);
       });
     });
 
@@ -590,7 +619,7 @@ describe("Worker process", () => {
               launch_date: null,
               name: CITY.name,
               status: "done",
-              passes: 2,
+              passes: 1,
               contract_count: 2,
               // Each city counts its own chats, for the accounts that see some cities
               chat_total: 0,
@@ -604,7 +633,7 @@ describe("Worker process", () => {
               launch_date: null,
               name: "Cidade Beta",
               status: "done",
-              passes: 2,
+              passes: 1,
               contract_count: 2,
               chat_total: 1,
               chat_read: 1,
@@ -612,7 +641,7 @@ describe("Worker process", () => {
               unknown_statuses: [],
             },
           ],
-          passes: 4,
+          passes: 2,
           contract_count: 4,
           totals: [
             {
@@ -659,25 +688,26 @@ describe("Worker process", () => {
           ["201", "20", "Cidade Beta"],
           ["203", "20", "Cidade Beta"],
         ]);
-        // One city after the other, two passes each: one page of two contracts in Cidade Alfa, two pages
-        // in Cidade Beta, where the contract left out is read too
+        // One city after the other: one page of two contracts in Cidade Alfa, two pages in Cidade Beta,
+        // where the contract left out is read too
         expect(source.state.listBodies.map((body) => body.city)).toEqual([
-          ...Array(2).fill("10"),
-          ...Array(4).fill("20"),
+          "10",
+          "20",
+          "20",
         ]);
       });
 
       test("Saves nothing when one city does not close", async () => {
         source.setContracts([
           sourceContract(111),
-          sourceContract(211, { city: BETA }),
+          ...[211, 212, 213].map((id) => sourceContract(id, { city: BETA })),
         ]);
         source.state.onPage = ({ page, city }) => {
-          // A new contract comes into Cidade Beta before each of its passes
-          if (city === BETA.id && page === 1) {
+          // A new contract on top of Cidade Beta in the middle of each of its passes
+          if (city === BETA.id && page === 2) {
             source.setContracts([
+              sourceContract(213 + source.state.passes, { city: BETA }),
               ...source.state.contracts,
-              sourceContract(212 + source.state.passes, { city: BETA }),
             ]);
           }
         };
@@ -685,7 +715,7 @@ describe("Worker process", () => {
         const reading = await readWith("10,20");
 
         expect(reading.status).toBe("mismatched");
-        expect(reading.passes).toBe(6);
+        expect(reading.passes).toBe(5);
         expect(reading.cities).toEqual([
           {
             code: "10",
@@ -693,7 +723,7 @@ describe("Worker process", () => {
             launch_date: null,
             name: "Cidade Alfa",
             status: "done",
-            passes: 2,
+            passes: 1,
             contract_count: 1,
           },
           {

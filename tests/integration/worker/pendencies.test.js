@@ -514,7 +514,7 @@ describe("Worker process", () => {
       // What the chat of 1 showed stays
       expect((await pendencies())[1]).toMatchObject({ error: null });
 
-      // The nightly reading reads every chat again
+      // The nightly reading does not go by when the chat was last read
       source.state.chatRequests.length = 0;
       const before = new Date();
       await orchestrator.sendNightlyJob();

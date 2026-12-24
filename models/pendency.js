@@ -8,6 +8,7 @@ import {
 import cityCounters from "#models/city-counters.js";
 import contractStatus from "#models/contract-status.js";
 import reviewRules from "#models/review-rules.js";
+import stillness from "#models/stillness.js";
 
 // After a reading saves the contracts, it reads the chat of the ones with a pendência, one at a time,
 // and keeps what is still open in each. Two kinds of reviewer write there:
@@ -28,8 +29,8 @@ const STATUSES = contractStatus.list
 const NIGHTLY_STATUSES = [...new Set([...STATUSES, ...reviewRules.statuses])];
 // During the day (the launch rounds, a reading asked for on the screen) a chat read this long ago or
 // less is not read again while the contract keeps the status it had then: a reviewer's request comes
-// with a change of status, almost always. The nightly reading reads every chat. CHAT_KEPT_MINUTES
-// changes it, and 0 reads every chat in every reading.
+// with a change of status, almost always. CHAT_KEPT_MINUTES changes it, and 0 reads every chat in every
+// reading. The nightly reading goes by how long each contract has been still (nightsApart).
 const DEFAULT_CHAT_KEPT_MINUTES = 120;
 const CLOSED_REQUESTS = new Set(["resolved", "cancelled"]);
 const MAX_BACKOFF_MS = 30_000;
@@ -37,18 +38,15 @@ const MAX_FAILURES_IN_A_ROW = 8;
 // Short words of names that any sentence also has
 const NAME_CONNECTORS = new Set(["DAS", "DOS"]);
 
-// $4 is how many minutes a chat read with the same status since is kept, or null to read every chat
 const TARGETS = `
   SELECT contracts.id, contracts.source_code, contracts.client_name, contracts.city_code,
-    $4::int IS NOT NULL
-      AND contract_pendencies.read_at IS NOT NULL
-      AND contract_pendencies.error IS NULL
-      AND contract_pendencies.read_at >= now() - $4::int * interval '1 minute'
-      AND NOT EXISTS (
-        SELECT 1 FROM contract_status_changes
-        WHERE contract_status_changes.contract_id = contracts.id
-          AND contract_status_changes.seen_at >= contract_pendencies.read_at
-      ) AS kept
+    contracts.status, contracts.sent_at, ${stillness.movedAt()} AS moved_at,
+    contract_pendencies.last_message, contract_pendencies.read_at, contract_pendencies.error,
+    (
+      SELECT contract_reviews.verdict FROM contract_reviews
+      WHERE contract_reviews.contract_id = contracts.id
+      ORDER BY contract_reviews.created_at DESC LIMIT 1
+    ) AS opinion
   FROM contracts
   LEFT JOIN contract_pendencies ON contract_pendencies.contract_id = contracts.id
   WHERE contracts.last_reading_id = $1 AND contracts.status = ANY($2::text[])
@@ -95,38 +93,93 @@ function statusesOf({ onTheirWay = false } = {}) {
   return onTheirWay ? NIGHTLY_STATUSES : STATUSES;
 }
 
+// How many nights apart the nightly reading reads the chat of a contract. Where the screens show what the
+// chat says is open, by how long the contract has been still, its status and its chat; in the other
+// statuses a request comes with a change of status, so without one the longest is enough. at: the moment
+// of the reading; moved_at: the last change of status up to then.
+function nightsApart({ status, sent_at, moved_at, last_message }, at) {
+  if (!STATUSES.includes(status)) {
+    return stillness.longest();
+  }
+
+  const lastWritten = last_message ? new Date(last_message.at) : null;
+
+  return stillness.nightsApart(
+    stillness.latest(sent_at, moved_at, lastWritten),
+    at,
+  );
+}
+
+// Whether the contract changed status after its chat was read: whatever the chat said may be answered
+function movedSinceRead({ moved_at, read_at }) {
+  return moved_at !== null && read_at !== null && moved_at >= read_at;
+}
+
+// Whether what the chat said when it was last read still counts at the moment of a reading: the nightly
+// round had no reason to read it again yet
+function stands(contract, at) {
+  return stillness.stands(
+    contract.read_at,
+    movedSinceRead(contract) ? 1 : nightsApart(contract, at),
+    at,
+  );
+}
+
+// Whether a reading leaves the chat as it was last read
+function isKept(candidate, { nightly, at }) {
+  if (
+    candidate.read_at === null ||
+    candidate.error !== null ||
+    movedSinceRead(candidate)
+  ) {
+    return false;
+  }
+
+  if (!nightly) {
+    return at - candidate.read_at < chatKeptMinutes() * 60_000;
+  }
+
+  // The review bot says "Pode aprovar" because nothing is open in the chat: a request it missed there
+  // would cost the most, so that one is read every night
+  return (
+    candidate.opinion !== "approve" &&
+    !stillness.isDue({
+      sourceCode: candidate.source_code,
+      seenAt: candidate.read_at,
+      nights: nightsApart(candidate, at),
+      at,
+    })
+  );
+}
+
 // Run by the reading right after it saves the contracts, of the cities it read (cityCodes; null is all).
-// The nightly one reads every chat (everyChat); the others leave a chat read in the last
-// CHAT_KEPT_MINUTES with the status the contract still has, and take it out of the reading's total.
-// The signal stops it between two chats when the worker shuts down; whatever it saved until then stays.
+// The nightly one leaves the contracts that have been still for another night, the others leave a chat
+// read in the last CHAT_KEPT_MINUTES with the status the contract still has: both take them out of the
+// reading's total. The signal stops it between two chats when the worker shuts down; whatever it saved
+// until then stays.
 async function readChats(
   readingId,
   connection,
-  { signal, onTheirWay = false, cityCodes = null, everyChat = false } = {},
+  { signal, onTheirWay = false, cityCodes = null, nightly = false } = {},
 ) {
   let read = 0;
   let failed = 0;
   let kept;
-  const keptMinutes = chatKeptMinutes();
 
   try {
     const candidates = (
       await database.query({
         text: TARGETS,
-        values: [
-          readingId,
-          statusesOf({ onTheirWay }),
-          cityCodes,
-          everyChat ? null : keptMinutes,
-        ],
+        values: [readingId, statusesOf({ onTheirWay }), cityCodes],
       })
     ).rows;
-    const targets = candidates.filter((candidate) => !candidate.kept);
-    kept = candidates.length - targets.length;
-    await leaveOut(
-      readingId,
-      candidates.filter((candidate) => candidate.kept),
+    const at = new Date();
+    const { targets = [], left = [] } = Object.groupBy(
+      candidates,
+      (candidate) => (isKept(candidate, { nightly, at }) ? "left" : "targets"),
     );
+    kept = left.length;
+    await leaveOut(readingId, left);
     let failuresInARow = 0;
 
     for (const target of targets) {
@@ -190,9 +243,11 @@ async function readChats(
     await finish(readingId, null);
     console.log(
       `[worker] reading ${readingId}: ${read} chats read, ${failed} refused${
-        kept > 0
-          ? `, ${kept} left as read in the last ${keptMinutes} minutes with the same status`
-          : ""
+        kept === 0
+          ? ""
+          : nightly
+            ? `, ${kept} still contracts left for another night`
+            : `, ${kept} left as read in the last ${chatKeptMinutes()} minutes with the same status`
       }`,
     );
   } catch (error) {
@@ -404,6 +459,7 @@ const pendency = {
   // The statuses where the screens show what the chat says is open
   statuses: STATUSES,
   statusesOf,
+  stands,
   readChats,
   readContract,
   summarize,

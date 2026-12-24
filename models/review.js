@@ -4,8 +4,11 @@ import auditRules from "#models/audit-rules.js";
 import authorization from "#models/authorization.js";
 import contract from "#models/contract.js";
 import contractStatus from "#models/contract-status.js";
+import pendency from "#models/pendency.js";
 import readingPosition from "#models/reading-position.js";
 import reviewRules from "#models/review-rules.js";
+import signature from "#models/signature.js";
+import stillness from "#models/stillness.js";
 
 // The review bot's opinion of each contract still on its way (models/review-rules.js), from what the
 // app already keeps: what the audit found in the registration, what the chat says is open and where
@@ -20,23 +23,22 @@ const APPROVED_STATUSES = auditRules.scopes.find(
 const DEFAULT_VERDICT = reviewRules.defaultVerdict;
 const ALL_VERDICTS = reviewRules.allVerdicts;
 const RULES = String(reviewRules.version);
-// The chat and the signatures of every contract on its way are read once a night. What was read up to
-// this long before the latest reading still counts; older than that, a night was missed, and the bot
-// says it does not know instead of answering from what the contract was days ago.
-const FRESH_MS = 26 * 60 * 60 * 1000;
 
 const LATEST_READING =
   "SELECT id, finished_at, cities FROM readings WHERE status = 'done' ORDER BY finished_at DESC LIMIT 1;";
 
-// $1 is the reading, $2 the statuses, $3 the cities and $4 the contracts, each null for all of them
+// $1 is the reading, $2 the statuses, $3 the cities and $4 the contracts, each null for all of them.
+// moved_at is the last change of status up to the reading ($5): what changed after it is for the next one.
 const OPEN_CONTRACTS = `
   SELECT
     contracts.id, contracts.source_code, contracts.city_name, contracts.development,
     contracts.identifier, contracts.broker, contracts.reviewer, contracts.status, contracts.sent_at,
+    ${stillness.movedAt({ until: "$5::timestamptz" })} AS moved_at,
     contract_audits.verdict AS audit_verdict, contract_audits.findings, contract_audits.facts,
     contract_audits.audited_at,
     contract_signatures.state AS signature_state,
     contract_signatures.checked_at AS signature_checked_at,
+    contract_signatures.changed_at AS signature_changed_at,
     contract_pendencies.items AS pendency_items, contract_pendencies.last_message,
     contract_pendencies.read_at AS chat_read_at
   FROM contracts
@@ -126,7 +128,13 @@ async function listLatest({
     ? await Promise.all([
         database.query({
           text: OPEN_CONTRACTS,
-          values: [reading.id, OPEN_STATUSES, cities, null],
+          values: [
+            reading.id,
+            OPEN_STATUSES,
+            cities,
+            null,
+            reading.finished_at,
+          ],
         }),
         database.query({ text: HISTORY, values: [reading.id, cities] }),
       ])
@@ -191,7 +199,13 @@ async function ofContract(contractId) {
 
   const { rows } = await database.query({
     text: OPEN_CONTRACTS,
-    values: [reading.id, OPEN_STATUSES, null, [contractId]],
+    values: [
+      reading.id,
+      OPEN_STATUSES,
+      null,
+      [contractId],
+      reading.finished_at,
+    ],
   });
 
   if (rows.length === 0) {
@@ -231,7 +245,7 @@ async function record({ contractIds = null } = {}) {
 
   const { rows } = await database.query({
     text: OPEN_CONTRACTS,
-    values: [reading.id, OPEN_STATUSES, null, contractIds],
+    values: [reading.id, OPEN_STATUSES, null, contractIds, reading.finished_at],
   });
 
   if (rows.length === 0) {
@@ -262,18 +276,29 @@ function opinionOf(row, reading) {
       findings: row.findings ?? [],
       facts: row.facts,
     },
-    items: isFresh(row.chat_read_at, reading) ? row.pendency_items : null,
-    signature: isFresh(row.signature_checked_at, reading)
+    items: chatStands(row, reading) ? row.pendency_items : null,
+    signature: signature.stands(
+      {
+        ...row,
+        state: row.signature_state,
+        checked_at: row.signature_checked_at,
+        changed_at: row.signature_changed_at,
+      },
+      reading.finished_at,
+    )
       ? row.signature_state
       : null,
   });
 }
 
-// Read not long before the reading the opinions are of, or after it
-function isFresh(readAt, reading) {
-  return (
-    readAt !== null &&
-    readAt.getTime() >= reading.finished_at.getTime() - FRESH_MS
+// The nightly round reads the chat and the signatures of a contract every night while it moves, and less
+// often once it is still (models/stillness.js). What it had no reason to read again counts; read longer
+// ago than that, a night was missed, and the bot says it does not know instead of answering from what the
+// contract was days ago.
+function chatStands(row, reading) {
+  return pendency.stands(
+    { ...row, read_at: row.chat_read_at },
+    reading.finished_at,
   );
 }
 
@@ -291,7 +316,7 @@ function toContract(row, reading) {
     ...opinionOf(row, reading),
     audited_at: row.audited_at?.toISOString() ?? null,
     // Who wrote last in the chat, and when: after the broker, it is the reviewer's turn
-    last_message: isFresh(row.chat_read_at, reading) ? row.last_message : null,
+    last_message: chatStands(row, reading) ? row.last_message : null,
   };
 }
 

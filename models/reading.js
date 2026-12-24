@@ -14,10 +14,11 @@ import pendency from "#models/pendency.js";
 import signature from "#models/signature.js";
 
 // The list is read a page at a time while the team works on it. A contract that comes in or leaves
-// mid-pass shifts the pages, and a row is read twice or skipped. So the list of a city is valid only
-// when two complete passes in a row list the same contracts; statuses may change between them, and the
-// latest pass has the newest ones. The worker keeps reading a city until that happens or it reaches this
-// many passes, and the reading saves only when every city of SOURCE_CITIES got there.
+// mid-pass shifts the pages, and a row is read twice or skipped: the pass is not complete then, because
+// a contract came twice or the pages did not report the same total, and the worker reads the city again.
+// A complete pass is enough, unless it lists fewer contracts than the last reading had of the city: only
+// another pass with the same contracts tells they are really gone. The worker reads a city this many
+// times at most, and the reading saves only when every city of SOURCE_CITIES got there.
 const MAX_PASSES = 4;
 const RECENT_LIMIT = 20;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -150,8 +151,7 @@ async function collect(readingId, { signal, sweepAfter = false } = {}) {
       signal,
       onTheirWay,
       cityCodes: onlyCities,
-      // The nightly reading, of every city, reads every chat again
-      everyChat: nightly,
+      nightly,
     });
   }
 
@@ -171,9 +171,9 @@ async function collect(readingId, { signal, sweepAfter = false } = {}) {
 }
 
 // READING_CHATS says which readings read the chats. Left out or "on", every one. "night", only the
-// nightly reading, of every city, which reads every chat as it always did, outside business hours:
-// the readings of the day (asked for on the screen, the launch round's) count the contracts from the
-// list alone, and each contract keeps the pendência the night read. "off", or any other value, none,
+// nightly reading, of every city, outside business hours: the readings of the day (asked for on the
+// screen, the launch round's) count the contracts from the list alone, and each contract keeps the
+// pendência the night read. "off", or any other value, none,
 // the nightly one included. Whatever the value, the "Atualizar" of a row and the review bot read the
 // chat of their contract.
 function readsChats(connection, nightly) {
@@ -224,23 +224,22 @@ async function readAndSave(
       contract_count: null,
     }));
     const progress = { cities, passes: 0 };
+    const lastCounts = await findLastCounts();
     const contracts = [];
 
     for (const [index, city] of toRead.entries()) {
       cities[index].status = "reading";
       await saveProgress(readingId, progress);
 
-      const pass = await readUntilTwoPassesMatch(
-        readingId,
-        connection,
-        city,
-        (current) => {
+      const pass = await readUntilItCloses(readingId, connection, city, {
+        lastCount: lastCounts.get(city.code) ?? 0,
+        onPass: (current) => {
           cities[index].passes++;
           cities[index].name ??= current.cityName;
           progress.passes++;
           return saveProgress(readingId, progress);
         },
-      );
+      });
 
       if (!pass) {
         cities[index].status = "mismatched";
@@ -250,7 +249,7 @@ async function readAndSave(
           values: [readingId],
         });
         console.warn(
-          `[worker] reading ${readingId}: no two passes in a row of city ${city.code} matched after ${MAX_PASSES} passes`,
+          `[worker] reading ${readingId}: the list of city ${city.code} did not close after ${MAX_PASSES} passes`,
         );
         return null;
       }
@@ -280,7 +279,25 @@ async function saveProgress(readingId, { cities, passes }) {
   });
 }
 
-async function readUntilTwoPassesMatch(readingId, connection, city, onPass) {
+// How many contracts the last reading had of each city
+async function findLastCounts() {
+  const { rows } = await database.query(
+    "SELECT cities FROM readings WHERE status = 'done' AND cities IS NOT NULL ORDER BY finished_at DESC LIMIT 1;",
+  );
+
+  return new Map(
+    (rows[0]?.cities ?? []).map((city) => [city.code, city.contract_count]),
+  );
+}
+
+// The first complete pass over the list of the city that has at least lastCount contracts, or the second
+// of two complete ones in a row with the same contracts; null when no pass closes
+async function readUntilItCloses(
+  readingId,
+  connection,
+  city,
+  { lastCount, onPass },
+) {
   let previous = null;
 
   for (let passNumber = 1; passNumber <= MAX_PASSES; passNumber++) {
@@ -292,9 +309,9 @@ async function readUntilTwoPassesMatch(readingId, connection, city, onPass) {
     );
 
     if (
-      previous?.complete &&
       current.complete &&
-      sameContracts(previous, current)
+      (current.contracts.length >= lastCount ||
+        (previous?.complete && sameContracts(previous, current)))
     ) {
       return current;
     }

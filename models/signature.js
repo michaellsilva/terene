@@ -15,13 +15,15 @@ import contractStatus from "#models/contract-status.js";
 import integration from "#models/integration.js";
 import reviewRules from "#models/review-rules.js";
 import sourceLimit from "#models/source-limit.js";
+import stillness from "#models/stillness.js";
 
 // The team approves a contract only after the broker and the buyer signed it, so the sweep looks at the
 // approved ones, and at the ones with a pendência, which may go out for signing before it is solved
 // (the statuses "withSignature"). The list of signature requests says, for every contract at once, which request is the
 // latest and whether it finished; only the detail of an open request says who signed it, one request
 // at a time, so the sweep reads the details of the open requests that may still lack the broker or the
-// buyer. A signature never comes undone, so a request where both signed is not read again.
+// buyer. A signature never comes undone, so a request where both signed is not read again. The nightly
+// sweep leaves for another night the requests that have been still for days (nightsApart).
 const CHECKED_STATUSES = contractStatus.list
   .filter((status) => status.withSignature)
   .map((status) => status.id);
@@ -45,6 +47,14 @@ const DETAIL_STATES = new Set([
   "company_only",
 ]);
 
+// Where only the detail of the open request can tell if something changed
+const OPEN_STATES = new Set([
+  "missing_both",
+  "missing_broker",
+  "missing_buyer",
+  "unavailable",
+]);
+
 const PUBLIC_COLUMNS = `
   id, status, only_cities, reading_id, reading_finished_at, contract_count, listed_count, target_count,
   checked_count, failed_count, waiting_count, unknown_signers, cities, error, created_at, started_at,
@@ -56,21 +66,24 @@ const LATEST_READING =
 
 const APPROVED_CONTRACTS = `
   SELECT
-    contracts.id, contracts.source_code, contracts.city_code, contracts.broker,
+    contracts.id, contracts.source_code, contracts.city_code, contracts.broker, contracts.sent_at,
+    ${stillness.movedAt()} AS moved_at,
     contract_signatures.state, contract_signatures.request_code,
     contract_signatures.broker AS broker_side, contract_signatures.buyer AS buyer_side,
-    contract_signatures.company AS company_side, contract_signatures.checked_at
+    contract_signatures.company AS company_side, contract_signatures.checked_at,
+    contract_signatures.changed_at, contract_signatures.error
   FROM contracts
   LEFT JOIN contract_signatures ON contract_signatures.contract_id = contracts.id
   WHERE contracts.last_reading_id = $1 AND contracts.status = ANY($2::text[])
     AND ($3::text[] IS NULL OR contracts.city_code = ANY($3::text[]));
 `;
 
+// changed_at stays while the same request shows the same sides
 const SAVE_STATE = `
   INSERT INTO contract_signatures (
-    contract_id, state, request_code, broker, buyer, company, error, checked_at, sweep_id
+    contract_id, state, request_code, broker, buyer, company, error, checked_at, changed_at, sweep_id
   )
-  SELECT contract_id, state, request_code, broker, buyer, company, NULL, now(), $2::uuid
+  SELECT contract_id, state, request_code, broker, buyer, company, NULL, now(), now(), $2::uuid
   FROM jsonb_to_recordset($1::jsonb) AS saved (
     contract_id uuid,
     state text,
@@ -87,6 +100,15 @@ const SAVE_STATE = `
     company = EXCLUDED.company,
     error = NULL,
     checked_at = EXCLUDED.checked_at,
+    changed_at = CASE
+      WHEN (
+        contract_signatures.state, contract_signatures.request_code, contract_signatures.broker,
+        contract_signatures.buyer, contract_signatures.company
+      ) IS DISTINCT FROM (
+        EXCLUDED.state, EXCLUDED.request_code, EXCLUDED.broker, EXCLUDED.buyer, EXCLUDED.company
+      ) THEN EXCLUDED.changed_at
+      ELSE contract_signatures.changed_at
+    END,
     sweep_id = EXCLUDED.sweep_id
 `;
 
@@ -197,9 +219,39 @@ async function findLatest() {
   return { latest: first(latest), latestDone: first(latestDone) };
 }
 
-// Run by the worker for each sweep in the queue. The signal stops it between two requests when the
-// worker shuts down; whatever it saved until then stays.
-async function run(sweepId, { signal, onTheirWay = false } = {}) {
+// How many nights apart the nightly sweep reads the detail of an open request, by how long the contract
+// and its signatures have been still, or the external system has been refusing to show them. at: the
+// moment of the sweep; moved_at: the last change of status up to then.
+function nightsApart({ sent_at, moved_at, changed_at }, at) {
+  return stillness.nightsApart(
+    stillness.latest(sent_at, moved_at, changed_at),
+    at,
+  );
+}
+
+function movedSinceChecked({ moved_at, checked_at }) {
+  return moved_at !== null && checked_at !== null && moved_at >= checked_at;
+}
+
+// Whether the state last seen still counts at the moment of a reading. The list of requests confirms
+// every night the ones it can tell on its own; an open request waits for its night.
+function stands(contract, at) {
+  return stillness.stands(
+    contract.checked_at,
+    OPEN_STATES.has(contract.state) && !movedSinceChecked(contract)
+      ? nightsApart(contract, at)
+      : 1,
+    at,
+  );
+}
+
+// Run by the worker for each sweep in the queue. The nightly one leaves the still requests for another
+// night; one asked for on the screen, or by the launch round, reads every open request. The signal stops
+// it between two requests when the worker shuts down; whatever it saved until then stays.
+async function run(
+  sweepId,
+  { signal, onTheirWay = false, nightly = false } = {},
+) {
   const started = await database.query({
     text: "UPDATE signature_sweeps SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING id, only_cities;",
     values: [sweepId],
@@ -235,7 +287,7 @@ async function run(sweepId, { signal, onTheirWay = false } = {}) {
         ],
       })
     ).rows;
-    const plan = planSweep(contracts, listed.contracts);
+    const plan = planSweep(contracts, listed.contracts, { nightly });
 
     await database.query({
       text: `
@@ -260,7 +312,9 @@ async function run(sweepId, { signal, onTheirWay = false } = {}) {
     });
 
     console.log(
-      `[worker] signature sweep ${sweepId}: ${contracts.length} contracts to check, ${plan.listedCount} in the list of requests (${listed.complete ? "complete" : "incomplete"}), ${plan.settled.length} settled by the list, ${plan.targets.length} requests to read, ${listed.integrations.size} with the ERP integration`,
+      `[worker] signature sweep ${sweepId}: ${contracts.length} contracts to check, ${plan.listedCount} in the list of requests (${listed.complete ? "complete" : "incomplete"}), ${plan.settled.length} settled by the list, ${plan.targets.length} requests to read${
+        plan.left > 0 ? `, ${plan.left} still ones left for another night` : ""
+      }, ${listed.integrations.size} with the ERP integration`,
     );
 
     const outcome = await checkTargets({
@@ -371,13 +425,16 @@ async function checkContract(connection, contract) {
   await saveDetail(null, target, classify(signers, target.hasBroker));
 }
 
-// Settles from the list what it can tell on its own, and leaves the open requests to read. Counts the
-// contracts, the listed ones and the requests to read city by city too, for models/city-counters.js.
-function planSweep(contracts, listed) {
+// Settles from the list what it can tell on its own, and leaves the open requests to read, at night
+// without the still ones whose night is another. Counts the contracts, the listed ones and the requests
+// to read city by city too, for models/city-counters.js.
+function planSweep(contracts, listed, { nightly = false } = {}) {
+  const at = new Date();
   const settled = [];
   const targets = [];
   const cities = new Map();
   let listedCount = 0;
+  let left = 0;
 
   for (const contract of contracts) {
     const requests = listed.get(Number(contract.source_code));
@@ -419,6 +476,8 @@ function planSweep(contracts, listed) {
         buyer: contract.buyer_side,
         company: contract.company_side,
       });
+    } else if (nightly && sameRequest && isStill(contract, at)) {
+      left++;
     } else {
       city.target_count++;
       targets.push({
@@ -438,11 +497,28 @@ function planSweep(contracts, listed) {
   return {
     settled,
     targets,
+    left,
     listedCount,
     cities: [...cities.values()].sort((first, second) =>
       first.code.localeCompare(second.code, "en", { numeric: true }),
     ),
   };
+}
+
+// Whether the nightly sweep leaves the request it already saw for another night. One refused last time
+// that had been seen before is asked for again.
+function isStill(contract, at) {
+  return (
+    OPEN_STATES.has(contract.state) &&
+    (contract.error === null || contract.state === "unavailable") &&
+    !movedSinceChecked(contract) &&
+    !stillness.isDue({
+      sourceCode: contract.source_code,
+      seenAt: contract.checked_at,
+      nights: nightsApart(contract, at),
+      at,
+    })
+  );
 }
 
 // The latest request that was not cancelled: a new request has a higher code
@@ -633,8 +709,10 @@ async function saveRefusal(sweepId, target, message) {
       WHERE contract_id = $2 AND request_code = $3
     `
     : `
-      INSERT INTO contract_signatures (contract_id, state, request_code, error, checked_at, sweep_id)
-      VALUES ($2, 'unavailable', $3, $4, now(), $1)
+      INSERT INTO contract_signatures (
+        contract_id, state, request_code, error, checked_at, changed_at, sweep_id
+      )
+      VALUES ($2, 'unavailable', $3, $4, now(), now(), $1)
       ON CONFLICT (contract_id) DO UPDATE SET
         state = EXCLUDED.state,
         request_code = EXCLUDED.request_code,
@@ -643,6 +721,12 @@ async function saveRefusal(sweepId, target, message) {
         company = NULL,
         error = EXCLUDED.error,
         checked_at = EXCLUDED.checked_at,
+        changed_at = CASE
+          WHEN (contract_signatures.state, contract_signatures.request_code)
+            IS DISTINCT FROM (EXCLUDED.state, EXCLUDED.request_code)
+          THEN EXCLUDED.changed_at
+          ELSE contract_signatures.changed_at
+        END,
         sweep_id = EXCLUDED.sweep_id
     `;
 
@@ -729,6 +813,7 @@ function statusesOf({ onTheirWay = false } = {}) {
 const signature = {
   checkedStatuses: CHECKED_STATUSES,
   statusesOf,
+  stands,
   checkContract,
   request,
   findRecent,

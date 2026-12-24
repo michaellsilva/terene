@@ -130,9 +130,10 @@ describe("Worker process", () => {
         started_at: expect.stringMatching(ISO),
         finished_at: expect.stringMatching(ISO),
       });
-      // A search in the contract list and one in the list of signature requests, never the whole list
+      // A search in the contract list and one in the list of signature requests, never the whole list: the
+      // only pass is the one of the reading before
       expect(source.state.searches.toSorted()).toEqual(["1", "1"]);
-      expect(source.state.passes).toBe(2);
+      expect(source.state.passes).toBe(1);
       expect(source.state.chatRequests).toEqual([1]);
       expect(source.state.detailRequests).toEqual([101]);
 

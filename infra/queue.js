@@ -137,8 +137,13 @@ async function scheduleReviewQueueRound(boss) {
 
 // The daytime audit (models/audit.js), in Brasília's time: a few approved contracts at each time. It adds
 // to what the source system gets in business hours, so it only runs where DAYTIME_AUDIT_CRON says when.
+// "" where it is off: the nightly audit reads the approved contracts too then.
+function daytimeAuditCron() {
+  return (process.env.DAYTIME_AUDIT_CRON ?? "").trim();
+}
+
 async function scheduleDaytimeAudit(boss) {
-  const cron = (process.env.DAYTIME_AUDIT_CRON ?? "").trim();
+  const cron = daytimeAuditCron();
 
   if (cron === "") {
     await boss.unschedule("daytime-audit");
@@ -231,6 +236,7 @@ const queue = {
   scheduleNightly,
   scheduleLaunchRound,
   scheduleReviewQueueRound,
+  daytimeAuditCron,
   scheduleDaytimeAudit,
   scheduleBotPicks,
   send,
