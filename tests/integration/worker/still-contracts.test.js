@@ -72,14 +72,13 @@ function openRequests(ids, numberOf = (id) => 100 + id) {
   }
 }
 
-// What the worker does at 3:00: the list, the chats, the signatures, the registrations and, last, the
-// review bot's opinions. Gives what it asked the external system for.
+// What the worker does at 3:00: the list, the chats, the signatures and, last, the review bot's
+// opinions. Gives what it asked the external system for.
 async function nightlyRound() {
   const timesKept = () => worker.readOutput().split(KEPT).length - 1;
   const keptBefore = timesKept();
   source.state.chatRequests.length = 0;
   source.state.detailRequests.length = 0;
-  source.state.peopleSearches.length = 0;
 
   await orchestrator.sendNightlyJob();
   await retry(() => {
@@ -91,10 +90,6 @@ async function nightlyRound() {
   return {
     chats: source.state.chatRequests.toSorted(byNumber),
     details: source.state.detailRequests.toSorted(byNumber),
-    clients: source.state.peopleSearches
-      .filter(({ seller }) => seller !== "")
-      .map(({ name }) => Number(name.replace("Cliente ", "")))
-      .sort(byNumber),
   };
 }
 
@@ -267,6 +262,9 @@ describe("Worker process", () => {
         sourceProposal(8, [[108, REQUEST.done]]),
       ]);
       expect((await nightlyRound()).chats).toEqual([...SEVEN, 8]);
+      expect((await orchestrator.checkWithBot([8])).reviews[0].verdict).toBe(
+        "approve",
+      );
 
       await nightsLater(1);
       const second = await nightlyRound();
@@ -324,97 +322,24 @@ describe("Worker process", () => {
       expect(signed.changed_at).toEqual(signed.checked_at);
     });
 
-    test("Reads again only the registrations the broker did something about, and the rest on their week", async () => {
-      const blank = (id) => sourcePerson(id, { mother: "" });
-      const contracts = SEVEN.map((id) => sentDaysAgo(1, id));
-      const others = [
-        // With nothing to fix: on its way, and approved
-        sentDaysAgo(1, 8, STATUS.inReview),
-        sentDaysAgo(1, 9, STATUS.approved),
-      ];
-      source.setContracts([...contracts, ...others]);
-      source.setPeople([...SEVEN.map(blank), sourcePerson(8), sourcePerson(9)]);
-
-      expect((await nightlyRound()).clients).toEqual([...SEVEN, 8, 9]);
-
-      await nightsLater(1);
-      const second = await nightlyRound();
-      const [onItsNight] = second.clients;
-
-      expect(second.clients).toEqual([onItsNight]);
-
-      // One broker answers in the chat, another sends the contract back, and a third fixes the
-      // registration without a word
-      const [answered, sentBack, silent] = SEVEN.filter(
-        (id) => id !== onItsNight,
-      );
-      await nightsLater(1);
-      source.setChat(answered, [
-        chatText(701, daysAgo(0.1), { body: "Já corrigi" }),
-      ]);
-      source.setContracts([
-        ...contracts.map((contract) =>
-          contract.id === sentBack
-            ? { ...contract, review: { status: STATUS.awaiting } }
-            : contract,
-        ),
-        ...others,
-      ]);
-      const fixed = [answered, sentBack, silent];
-      source.setPeople([
-        ...SEVEN.map((id) =>
-          fixed.includes(id) ? sourcePerson(id) : blank(id),
-        ),
-        sourcePerson(8),
-        sourcePerson(9),
-      ]);
-
-      expect((await nightlyRound()).clients).toEqual(
-        [onItsNight, answered, sentBack].sort(byNumber),
-      );
-
-      const { rows } = await database.query({
-        text: `
-          SELECT contracts.source_code::int AS code, contract_audits.verdict FROM contract_audits
-          JOIN contracts ON contracts.id = contract_audits.contract_id
-          WHERE contracts.source_code = ANY($1::bigint[]);
-        `,
-        values: [fixed],
-      });
-      expect(
-        Object.fromEntries(rows.map(({ code, verdict }) => [code, verdict])),
-      ).toEqual({
-        [answered]: "clear",
-        [sentBack]: "clear",
-        [silent]: "findings",
-      });
-
-      // A run someone asks for reads every contract on its way
-      source.state.peopleSearches.length = 0;
-      const { id } = await orchestrator.requestAuditRun();
-
-      expect(await orchestrator.waitForAuditRun(id)).toMatchObject({
-        status: "done",
-        target_count: 8,
-      });
-    });
-
     test("The bot's opinion counts what a still contract showed nights ago, and not what an active one did", async () => {
-      source.setContracts([sentDaysAgo(40, 1), sentDaysAgo(1, 2)]);
-      openRequests([1, 2]);
-      source.setPeople([sourcePerson(1), sourcePerson(2)]);
+      const codes = [...SEVEN, 8];
+      source.setContracts([
+        ...SEVEN.map((id) => sentDaysAgo(40, id)),
+        sentDaysAgo(1, 8),
+      ]);
+      openRequests(codes);
+      source.setPeople(codes.map((id) => sourcePerson(id)));
       await nightlyRound();
+      await orchestrator.checkWithBot(codes);
       await nightsLater(5);
       await requestsAsOldAsTheContracts();
+      // The chat of the active one is not answered: what it said five nights ago is too old to count
+      source.failChat(8);
 
-      const timesKept = () => worker.readOutput().split(KEPT).length - 1;
-      const keptBefore = timesKept();
-      await orchestrator.requestAuditRun();
-      await retry(() => {
-        if (timesKept() === keptBefore) {
-          throw new Error("The opinions were not kept yet");
-        }
-      }, orchestrator.waitingFor(60));
+      const second = await nightlyRound();
+      expect(second.chats).toHaveLength(2);
+      expect(second.chats).toContain(8);
 
       const { rows } = await database.query(`
         SELECT DISTINCT ON (contracts.source_code)
@@ -423,17 +348,19 @@ describe("Worker process", () => {
         JOIN contracts ON contracts.id = contract_reviews.contract_id
         ORDER BY contracts.source_code, contract_reviews.created_at DESC;
       `);
+      const missingBuyer = { kind: "signature", state: "missing_buyer" };
 
       expect(rows).toEqual([
-        {
-          code: 1,
+        ...SEVEN.map((code) => ({
+          code,
           verdict: "signature",
-          reasons: [{ kind: "signature", state: "missing_buyer" }],
-        },
+          // Nobody read the registrations again since
+          reasons: [missingBuyer, { kind: "old_registration" }],
+        })),
         {
-          code: 2,
+          code: 8,
           verdict: "unknown",
-          reasons: [{ kind: "chat_unread" }, { kind: "signature_unchecked" }],
+          reasons: [{ kind: "chat_unread" }, missingBuyer],
         },
       ]);
     });

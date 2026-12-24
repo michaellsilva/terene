@@ -2,6 +2,7 @@ import Head from "next/head";
 import { useRouter } from "next/router";
 import { useEffect, useState } from "react";
 import BotHeader from "#components/bot-tabs.js";
+import ChipRow from "#components/chip-row.js";
 import ContractGroups from "#components/contract-groups.js";
 import { Bar, Card } from "#components/dashboard-card.js";
 import ForbiddenPage from "#components/forbidden-page.js";
@@ -23,6 +24,7 @@ import auditRules from "#models/audit-rules.js";
 import audit from "#models/audit.js";
 import authorization from "#models/authorization.js";
 import botReview from "#models/bot-review.js";
+import calendar from "#models/calendar.js";
 import contractSearch from "#models/contract-search.js";
 import board from "../../styles/bot-dashboard.module.css";
 import lists from "../../styles/list.module.css";
@@ -36,7 +38,8 @@ const QUEUE_HINT_MS = 15_000;
 // The "Auditoria dos aprovados" tab of the review bot's page (components/bot-tabs.js), the quality
 // control of the review: what the audit found in the registration of the client of each approved
 // contract (a required field in blank, the second address, the reference contacts, a document not
-// attached), where a finding means the review let something through, by finding and by attendant. The
+// attached), where a finding means the review let something through, by finding and by attendant. It
+// opens on the contracts approved today, the ones its button audits: no run starts by itself. The
 // findings of the contracts on their way are in the bot's opinion of each, in the "Parecer" tab.
 export const getServerSideProps = controller.guardPage(
   "read:audit",
@@ -55,6 +58,7 @@ async function loadProps({ query }, user) {
       ...place,
       scope: auditRules.defaultScope,
       verdict: single(query.resultado),
+      period: single(query.periodo),
     });
     const [list, overview] = await Promise.all([
       audits,
@@ -167,12 +171,8 @@ function AuditContent({ user, list, overview = null, databaseError }) {
     setRequestError(null);
 
     try {
-      // The run audits the group of this tab, the approved ones
-      const response = await fetch("/api/v1/audit-runs", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ scope: list.scope }),
-      });
+      // The run audits the contracts approved today, of every city
+      const response = await fetch("/api/v1/audit-runs", { method: "POST" });
       const body = await response.json();
 
       if (response.ok) {
@@ -212,7 +212,11 @@ function AuditContent({ user, list, overview = null, databaseError }) {
                 <PlacePickers
                   data={list}
                   hrefFor={(place) =>
-                    hrefFor({ ...place, verdict: list.verdict })
+                    hrefFor({
+                      ...place,
+                      verdict: list.verdict,
+                      period: list.period,
+                    })
                   }
                 />
                 <SearchBox
@@ -234,7 +238,7 @@ function AuditContent({ user, list, overview = null, databaseError }) {
                 onClick={startRun}
                 disabled={requesting || running}
               >
-                {running ? "Auditando…" : "Auditar cadastros"}
+                {running ? "Auditando…" : "Auditar aprovados do dia"}
               </button>
             )
           }
@@ -260,6 +264,10 @@ function AuditContent({ user, list, overview = null, databaseError }) {
           </Notice>
         )}
 
+        {!running && !failed && leftToday(list) && (
+          <Notice tone="warning">{describeLeft(list.latestDoneRun)}</Notice>
+        )}
+
         {list && seesNoCity && <NoCities />}
 
         {list && !seesNoCity && !list.latestReading && (
@@ -272,6 +280,7 @@ function AuditContent({ user, list, overview = null, databaseError }) {
 
         {list?.latestReading && !seesNoCity && (
           <>
+            <ChipRow label="Aprovados" items={periodsOf(list)} />
             <Cards label="Resultado" cards={cardsOf(list)} />
             {list.finding_counts.length > 0 && (
               <div className={board.halves}>
@@ -312,6 +321,23 @@ function RunProgress({ run, queueHint }) {
   );
 }
 
+// The contracts approved today, which the button audits, or every approved one with what was found then
+function periodsOf(list) {
+  return [
+    { key: "today", label: "Hoje", count: list.today.total },
+    { key: "all", label: "Todos", count: list.scope_counts.approved },
+  ].map((item) => ({
+    ...item,
+    href: hrefFor({
+      city: list.city,
+      development: list.development,
+      verdict: list.verdict,
+      period: item.key,
+    }),
+    current: list.period === item.key,
+  }));
+}
+
 // The verdicts, each card a link that filters the list, so a filtered page can be shared; the one chosen
 // is the filled one
 function cardsOf(list) {
@@ -335,7 +361,7 @@ function cardsOf(list) {
       key: auditRules.allVerdicts,
       label: "Todos",
       value: all,
-      note: scope.label.toLowerCase(),
+      note: `${scope.label.toLowerCase()}${list.period === "today" ? " hoje" : ""}`,
     },
   ].map((card) => ({
     ...card,
@@ -343,6 +369,7 @@ function cardsOf(list) {
       city: list.city,
       development: list.development,
       verdict: card.key,
+      period: list.period,
     }),
     current: list.verdict === card.key,
   }));
@@ -500,7 +527,9 @@ function ContractList({ list, search }) {
         <p className={lists.listEmpty}>
           {searching
             ? "Nenhum contrato da lista tem o que foi buscado."
-            : "Nenhum contrato neste filtro."}
+            : list.period === "today" && list.today.total === 0
+              ? "Nenhum contrato aprovado hoje. Em Contratos, o botão Atualizar fila traz as aprovações mais novas."
+              : "Nenhum contrato neste filtro."}
         </p>
       ) : (
         <ContractGroups
@@ -519,12 +548,8 @@ function ContractList({ list, search }) {
   );
 }
 
-// What the audit found in one contract, in words; the time of the look is in the tooltip
+// What the audit found in one contract, in words, and when it read the registration
 function AuditCell({ item }) {
-  const title = item.audited_at
-    ? `Auditado em ${formatMoment(item.audited_at)}`
-    : undefined;
-
   if (item.verdict === "unaudited") {
     return (
       <span className={lists.muted}>
@@ -533,48 +558,82 @@ function AuditCell({ item }) {
     );
   }
 
-  if (item.findings.length === 0) {
-    return (
-      <span className={lists.muted} title={title}>
-        {item.verdict === "clear"
-          ? auditRules.findVerdict("clear").label
-          : (auditRules.unknownReasons[item.facts?.person] ??
-            auditRules.findVerdict("unknown").label)}
-      </span>
-    );
-  }
-
   return (
-    <ul className={lists.pendencies} title={title}>
-      {item.findings.map((finding) => (
-        <li key={auditRules.keyOf(finding)}>{auditRules.describe(finding)}</li>
-      ))}
-    </ul>
+    <div>
+      {item.findings.length > 0 ? (
+        <ul className={lists.pendencies}>
+          {item.findings.map((finding) => (
+            <li key={auditRules.keyOf(finding)}>
+              {auditRules.describe(finding)}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <span className={lists.muted}>
+          {item.verdict === "clear"
+            ? auditRules.findVerdict("clear").label
+            : (auditRules.unknownReasons[item.facts?.person] ??
+              auditRules.findVerdict("unknown").label)}
+        </span>
+      )}
+      <div className={lists.muted}>
+        {`Cadastro lido em ${formatMoment(item.audited_at)}${isFromBefore(item) ? ", antes da aprovação" : ""}`}
+      </div>
+    </div>
   );
 }
 
-// "Cidade Alfa · 120 de 816 aprovados com achados · auditados em 08/12 às 04h10"
+// Where the time of the approval is known, the registration read before it: the broker may have changed
+// it since
+function isFromBefore(item) {
+  return item.approved_at !== null && !auditRules.readSinceApproval(item);
+}
+
+// "Cidade Alfa · 9 de 12 aprovados hoje já auditados · auditoria de 08/12 às 04h10"; of all the approved
+// ones, "120 de 816 aprovados com achados"
 function describe(list) {
   if (!list.latestReading) {
     return "Nenhuma leitura concluída ainda.";
   }
 
-  const scope = auditRules.scopes.find(({ id }) => id === list.scope);
+  const { today } = list;
 
   return [
     list.development ?? list.city ?? "Todas as cidades",
-    `${formatInteger(list.verdict_counts.findings)} de ${formatInteger(list.verdict_counts[auditRules.allVerdicts])} ${scope.label.toLowerCase()} com achados`,
+    list.period === "today"
+      ? `${formatInteger(today.audited)} de ${formatInteger(today.total)} aprovados hoje já auditados`
+      : `${formatInteger(list.verdict_counts.findings)} de ${formatInteger(list.verdict_counts[auditRules.allVerdicts])} aprovados com achados`,
     list.latestDoneRun
       ? `auditoria de ${formatMoment(list.latestDoneRun.finished_at)}`
       : "ainda sem auditoria concluída",
   ].join(" · ");
 }
 
-function hrefFor({ city = null, development = null, verdict = null }) {
+// Whether the last run was asked for today and left contracts of the day
+function leftToday(list) {
+  const run = list?.latestDoneRun;
+
+  return (
+    run?.waiting_count > 0 && calendar.dayOf(run.created_at) === list.today.day
+  );
+}
+
+// What the last run left, at its limit of contracts or at the day's limit of requests
+function describeLeft(run) {
+  return `A última auditoria leu ${formatInteger(run.audited_count)} e deixou ${countOf(run.waiting_count, "contrato", "contratos")} para depois, pelo limite de consultas ao sistema de origem. O botão continua de onde ela parou, com os aprovados do dia.`;
+}
+
+function hrefFor({
+  city = null,
+  development = null,
+  verdict = null,
+  period = null,
+}) {
   const query = new URLSearchParams(
     Object.entries({
       cidade: city,
       empreendimento: development,
+      periodo: period === "today" ? null : period,
       resultado: verdict === auditRules.defaultVerdict ? null : verdict,
     }).filter(([, value]) => value),
   ).toString();

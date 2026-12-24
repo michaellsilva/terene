@@ -87,24 +87,16 @@ await boss.work(
   { pollingIntervalSeconds },
   async ([job]) => {
     const signal = stopSignal(job);
-    // The nightly sweep is the one the audit comes after
-    const nightly = job.data.auditAfter === true;
+    const onTheirWay = job.data.onTheirWay === true;
     const connection = await signature.run(job.data.sweepId, {
       signal,
-      onTheirWay: job.data.onTheirWay === true,
-      nightly,
+      onTheirWay,
+      nightly: job.data.nightly === true,
     });
 
-    if (signal.aborted) {
-      return;
-    }
-
-    // At night the audit of the registrations comes last, with the sweep over. In the launch round, the
-    // bot's opinion of the contracts on their way, with the chats and the signatures just read and the
-    // registrations as the latest audit left them.
-    if (nightly) {
-      await audit.requestAfterSweep(connection);
-    } else if (job.data.onTheirWay === true && connection) {
+    // At night and in the launch round, the bot's opinion of the contracts on their way comes last, with
+    // the chats and the signatures just read and each registration as it was last read
+    if (onTheirWay && connection && !signal.aborted) {
       await review.recordAll();
     }
   },
@@ -142,20 +134,12 @@ await boss.work(
   queue.names.auditRuns,
   { pollingIntervalSeconds },
   async ([job]) => {
-    const signal = stopSignal(job);
     // Only the worker reads the attached documents: the reader stays out of the app's pages
     await audit.run(job.data.runId, {
-      signal,
+      signal: stopSignal(job),
       documents,
       vision,
-      daytime: job.data.daytime === true,
-      nightly: job.data.nightly === true,
     });
-
-    // With the registrations just read, the bot's opinion of each contract on its way is kept
-    if (!signal.aborted) {
-      await review.recordAll();
-    }
   },
 );
 
@@ -227,7 +211,7 @@ console.log(
 );
 
 // Once a night: a reading, the chats of the contracts with a pendência and of the ones on their way, a
-// signature sweep of the same contracts, then the audit of the registrations and the bot's opinions
+// signature sweep of the same contracts, then the bot's opinions
 await boss.work(
   queue.names.nightlyRefresh,
   { pollingIntervalSeconds },
@@ -315,36 +299,7 @@ console.log(
     : "[worker] review queue round off",
 );
 
-// During the day, only where DAYTIME_AUDIT_CRON says when: a few approved contracts audited each time
-await boss.work(
-  queue.names.daytimeAudit,
-  { pollingIntervalSeconds },
-  async () => {
-    if (paused) {
-      console.log("[worker] daytime audit skipped: the worker is stopped");
-      return;
-    }
-
-    try {
-      const { run, created } = await audit.requestDaytime();
-
-      console.log(
-        created
-          ? `[worker] daytime audit: run ${run.id}`
-          : "[worker] daytime audit skipped: an audit run is on its way",
-      );
-    } catch (error) {
-      console.error(`[worker] daytime audit failed: ${error.message}`);
-    }
-  },
-);
-
-const daytimeAudit = await queue.scheduleDaytimeAudit(boss);
-console.log(
-  daytimeAudit
-    ? `[worker] daytime audit at ${daytimeAudit}`
-    : "[worker] daytime audit off",
-);
+await queue.dropRetiredSchedules(boss);
 
 console.log("[worker] started");
 

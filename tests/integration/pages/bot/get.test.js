@@ -296,7 +296,7 @@ describe("GET /bot", () => {
         const text = textOf(html);
 
         expect(text).toContain(
-          "Painel Conferir 1 na fila Parecer 2 podem aprovar Auditoria dos aprovados 0 com achados",
+          "Painel Conferir 1 na fila Parecer 2 podem aprovar Auditoria dos aprovados 0 com achados hoje",
         );
         expect(html).toMatch(
           /<a (?=[^>]*aria-current="page")[^>]*href="\/bot">Painel</,

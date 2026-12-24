@@ -1,4 +1,3 @@
-import retry from "async-retry";
 import database from "#infra/database.js";
 import fakeDocuments from "#tests/fake-documents.js";
 import fakeSource from "#tests/fake-source.js";
@@ -47,37 +46,6 @@ async function read(contracts) {
   expect((await orchestrator.waitForReading(id)).status).toBe("done");
 }
 
-async function send(codes) {
-  const response = await fetch(
-    `${orchestrator.origin}/api/v1/bot-reviews`,
-    await orchestrator.asAdministrator({
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ source_codes: codes }),
-    }),
-  );
-  expect(response.status).toBe(201);
-}
-
-// The bot's queue once nothing waits in it
-async function checked() {
-  return retry(async () => {
-    const response = await fetch(
-      `${orchestrator.origin}/api/v1/bot-reviews`,
-      await orchestrator.asAdministrator(),
-    );
-    const body = await response.json();
-
-    if (
-      body.reviews.some(({ status }) => ["queued", "running"].includes(status))
-    ) {
-      throw new Error("The bot is still checking");
-    }
-
-    return body;
-  }, orchestrator.waitingFor(60));
-}
-
 const inReview = (id, overrides) =>
   sourceContract(id, { review: { status: STATUS.inReview }, ...overrides });
 const pending = (id, overrides) =>
@@ -95,8 +63,7 @@ describe("The review bot's queue", () => {
     ]);
     source.state.chatRequests.length = 0;
 
-    await send([1]);
-    const { reviews, summary } = await checked();
+    const { reviews, summary } = await orchestrator.checkWithBot([1]);
 
     expect(reviews).toEqual([
       expect.objectContaining({
@@ -135,8 +102,7 @@ describe("The review bot's queue", () => {
     source.setPeople([sourcePerson(1)]);
     source.setContracts([sourceContract(1)]);
 
-    await send([1]);
-    const { reviews } = await checked();
+    const { reviews } = await orchestrator.checkWithBot([1]);
 
     expect(reviews[0]).toMatchObject({
       status: "done",
@@ -151,8 +117,7 @@ describe("The review bot's queue", () => {
     await read([pending(1)]);
     source.setContracts([]);
 
-    await send([1]);
-    const { reviews } = await checked();
+    const { reviews } = await orchestrator.checkWithBot([1]);
 
     expect(reviews[0]).toMatchObject({
       status: "failed",
@@ -169,8 +134,7 @@ describe("The review bot's queue", () => {
     await read([1, 2, 3, 4, 5, 6].map((id) => pending(id)));
     source.setContracts([]);
 
-    await send([1, 2, 3, 4, 5, 6]);
-    const { reviews } = await checked();
+    const { reviews } = await orchestrator.checkWithBot([1, 2, 3, 4, 5, 6]);
     const messages = reviews.map(({ error }) => error.message);
 
     expect(reviews.map(({ status }) => status)).toEqual(
@@ -193,8 +157,7 @@ describe("The review bot's queue", () => {
     source.setPeople([1, 2, 3].map((id) => sourcePerson(id)));
     const signInsBefore = source.state.signIns;
 
-    await send([3, 1, 2]);
-    const { reviews } = await checked();
+    const { reviews } = await orchestrator.checkWithBot([3, 1, 2]);
 
     expect(reviews.map(({ status }) => status)).toEqual([
       "done",
@@ -219,8 +182,7 @@ describe("The review bot's queue", () => {
       });
       const signInsBefore = source.state.signIns;
 
-      await send([1, 2, 3]);
-      const { reviews } = await checked();
+      const { reviews } = await orchestrator.checkWithBot([1, 2, 3]);
 
       expect(reviews.map(({ status }) => status)).toEqual([
         "failed",
@@ -279,8 +241,7 @@ describe("The review bot's queue", () => {
         unreadable: false,
       });
 
-      await send([1]);
-      const { reviews, summary } = await checked();
+      const { reviews, summary } = await orchestrator.checkWithBot([1]);
 
       expect(reviews[0]).toMatchObject({ status: "done", error: null });
 

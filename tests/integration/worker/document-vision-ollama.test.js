@@ -4,7 +4,7 @@ import fakeSource from "#tests/fake-source.js";
 import fakeOllama from "#tests/fake-ollama.js";
 import orchestrator from "#tests/orchestrator.js";
 
-const { FILE, sourceContract, sourcePerson } = fakeSource;
+const { FILE, approvedToday, sourcePerson } = fakeSource;
 const { picture, pdf, scanned } = fakeDocuments;
 // What invented documents say, with the words tests/fake-source.profile.json recognizes each by
 const CARD = [
@@ -94,7 +94,7 @@ async function audited() {
 // One contract whose client attached an identity card, a paper under the same type and a birth
 // certificate: by the types, the proof of address is missing and the paper may be it
 async function readClientWith(paper) {
-  source.setContracts([sourceContract(1)]);
+  source.setContracts([approvedToday(1)]);
   const { id } = await orchestrator.requestReading();
   expect((await orchestrator.waitForReading(id)).status).toBe("done");
   source.setPeople([
@@ -219,7 +219,7 @@ describe("The audit of the registrations, with a model on this machine", () => {
 
   describe("A server that does not answer", () => {
     test("Is left alone after three files in a row, for the run to end", async () => {
-      source.setContracts([sourceContract(1)]);
+      source.setContracts([approvedToday(1)]);
       const { id } = await orchestrator.requestReading();
       expect((await orchestrator.waitForReading(id)).status).toBe("done");
       source.setPeople([

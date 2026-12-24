@@ -53,7 +53,7 @@ export default function BotHeader({
   );
 }
 
-// "2 na fila", "3 podem aprovar", "9 com achados", "1 espera o seu ok"
+// "2 na fila", "3 podem aprovar", "9 com achados hoje", "1 espera o seu ok"
 function noteOf(tab, overview, summary) {
   if (tab === "dashboard") {
     return null;
@@ -75,7 +75,7 @@ function noteOf(tab, overview, summary) {
       : `${formatInteger(overview.ready)} podem aprovar`;
   }
 
-  return `${formatInteger(overview.findings)} com achados`;
+  return `${formatInteger(overview.findings)} com achados hoje`;
 }
 
 // "Posição de 08/12 às 17h30 · rodada às 3h · Haiku 5.5, US$ 0,55 no mês": the line under the title. The

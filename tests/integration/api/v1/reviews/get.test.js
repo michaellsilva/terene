@@ -1,3 +1,4 @@
+import database from "#infra/database.js";
 import authorization from "#models/authorization.js";
 import orchestrator from "#tests/orchestrator.js";
 import seed from "#tests/seed.js";
@@ -438,7 +439,7 @@ describe("GET /api/v1/reviews", () => {
             sent_at: "2026-12-01T13:00:00.000Z",
             verdict: "approve",
             reasons: [],
-            audited_at: "2026-12-01T17:00:00.000Z",
+            audited_at: expect.any(String),
             last_message: null,
           },
           {
@@ -454,7 +455,7 @@ describe("GET /api/v1/reviews", () => {
             sent_at: "2026-12-01T13:00:00.000Z",
             verdict: "approve",
             reasons: [],
-            audited_at: "2026-12-01T17:00:00.000Z",
+            audited_at: expect.any(String),
             last_message: null,
           },
           {
@@ -470,7 +471,7 @@ describe("GET /api/v1/reviews", () => {
             sent_at: "2026-12-01T13:00:00.000Z",
             verdict: "approve",
             reasons: [],
-            audited_at: "2026-12-01T17:00:00.000Z",
+            audited_at: expect.any(String),
             last_message: null,
           },
         ],
@@ -640,6 +641,54 @@ describe("GET /api/v1/reviews", () => {
         shadow: null,
         contracts: [],
       });
+    });
+  });
+
+  describe("With the registration read some days ago", () => {
+    async function readHoursAgo(code, hours) {
+      await database.query({
+        text: `
+          UPDATE contract_audits SET audited_at = now() - $2 * interval '1 hour'
+          FROM contracts
+          WHERE contracts.id = contract_audits.contract_id AND contracts.source_code = $1;
+        `,
+        values: [code, hours],
+      });
+    }
+
+    test("Never says a contract may be approved more than two days after it", async () => {
+      await readHoursAgo(1, 49);
+      await readHoursAgo(5, 47);
+      await readHoursAgo(2, 49);
+      await readHoursAgo(4, 49);
+
+      const { contracts } = await (await get("?verdict=all")).json();
+      const opinionOf = (code) => {
+        const { verdict, reasons } = contracts.find(
+          (contract) => contract.source_code === code,
+        );
+        return [verdict, reasons];
+      };
+
+      expect(opinionOf(1)).toEqual(["recheck", [{ kind: "old_registration" }]]);
+      expect(opinionOf(5)).toEqual(["approve", []]);
+      // The signature still decides, and the registration has to be read again too
+      expect(opinionOf(2)).toEqual([
+        "signature",
+        [
+          { kind: "signature", state: "missing_buyer" },
+          { kind: "old_registration" },
+        ],
+      ]);
+      // With something else to do first, its age says nothing more
+      expect(opinionOf(4)).toEqual([
+        "pendency",
+        [
+          { kind: "finding", finding: NO_SECOND_ADDRESS },
+          { kind: "request", subject: "address_proof" },
+          { kind: "look", finding: MAYBE_NO_ADDRESS_PROOF },
+        ],
+      ]);
     });
   });
 

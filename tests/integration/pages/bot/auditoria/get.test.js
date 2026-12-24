@@ -9,6 +9,8 @@ beforeAll(async () => {
   await orchestrator.runPendingMigrations();
 });
 
+const READ_AT = "2026-12-01T17:00:00Z";
+
 async function getPage(path, options) {
   const response = await fetch(
     `${orchestrator.origin}${path}`,
@@ -64,7 +66,7 @@ describe("GET /bot/auditoria", () => {
       expect(html).toContain(
         "Sua conta não tem permissão para ver esta tela. Peça a um administrador.",
       );
-      expect(html).not.toContain("Auditar cadastros");
+      expect(html).not.toContain("Auditar aprovados do dia");
     });
   });
 
@@ -75,7 +77,7 @@ describe("GET /bot/auditoria", () => {
       expect(text).toContain("Bot de conferência");
       expect(text).toContain("Conferir Parecer Auditoria dos aprovados");
       expect(text).toContain("Nenhuma leitura concluída ainda.");
-      expect(text).not.toContain("Auditar cadastros");
+      expect(text).not.toContain("Auditar aprovados do dia");
     });
 
     describe("With audited contracts", () => {
@@ -95,6 +97,7 @@ describe("GET /bot/auditoria", () => {
             null,
             {
               verdict: "findings",
+              at: READ_AT,
               findings: [
                 {
                   kind: "blank_field",
@@ -127,7 +130,7 @@ describe("GET /bot/auditoria", () => {
             "approved",
             null,
             null,
-            { verdict: "clear" },
+            { verdict: "clear", at: READ_AT },
           ],
           [
             3,
@@ -138,7 +141,11 @@ describe("GET /bot/auditoria", () => {
             "approved",
             null,
             null,
-            { verdict: "unknown", facts: { person: "not_found" } },
+            {
+              verdict: "unknown",
+              facts: { person: "not_found" },
+              at: READ_AT,
+            },
           ],
           [
             4,
@@ -179,6 +186,7 @@ describe("GET /bot/auditoria", () => {
             },
             {
               verdict: "findings",
+              at: READ_AT,
               findings: [{ kind: "spouse_missing" }],
             },
           ],
@@ -195,12 +203,12 @@ describe("GET /bot/auditoria", () => {
       });
 
       test("Shows the approved contracts with findings, what is missing and who reviewed them", async () => {
-        const html = await getPage("/bot/auditoria");
+        const html = await getPage("/bot/auditoria?periodo=all");
         const text = textOf(html);
 
         // The tabs of the bot's page, this one open
         expect(text).toContain(
-          "Conferir 0 na fila Parecer 0 podem aprovar Auditoria dos aprovados 1 com achados",
+          "Conferir 0 na fila Parecer 0 podem aprovar Auditoria dos aprovados 0 com achados hoje",
         );
         expect(html).toMatch(
           /<a (?=[^>]*aria-current="page")[^>]*href="\/bot\/auditoria">Auditoria dos aprovados</,
@@ -210,14 +218,18 @@ describe("GET /bot/auditoria", () => {
         expect(text).toContain(
           "Todas as cidades · 1 de 4 aprovados com achados · auditoria de 05/12 às 03h10",
         );
-        expect(text).toContain("Auditar cadastros");
+        expect(text).toContain("Auditar aprovados do dia");
         // The cards, each a link that filters the list; the one chosen is filled with the orange of the
         // findings made darker, so its white text keeps a contrast of 4.5:1
         expect(html).toContain('<nav aria-label="Resultado">');
         expect(html).toMatch(
-          /<a (?=[^>]*aria-current="page")(?=[^>]*background-color:#a56610)[^>]*href="\/bot\/auditoria"[^>]*>/,
+          /<a (?=[^>]*aria-current="page")(?=[^>]*background-color:#a56610)[^>]*href="\/bot\/auditoria\?periodo=all"[^>]*>/,
         );
-        expect(html).toContain('href="/bot/auditoria?resultado=clear"');
+        expect(html).toContain(
+          'href="/bot/auditoria?periodo=all&amp;resultado=clear"',
+        );
+        // The period, next to the ones approved today
+        expect(text).toContain("Aprovados Hoje 0 Todos 4");
         expect(text).toContain("Todos 4 aprovados");
         expect(text).toContain("Com achados 1 33,3% dos 3 auditados");
         expect(text).toContain("Sem achados 1 33,3% dos 3 auditados");
@@ -240,7 +252,7 @@ describe("GET /bot/auditoria", () => {
           "Com achados 1 contrato Código Identificador Corretor Atendente Auditoria Residencial Alfa 1 contrato",
         );
         expect(text).toContain(
-          "QD 01 LT 02 Corretor Um Atendente Ana Nome da mãe em branco Endereço secundário em branco 1 contato de referência (mínimo 2) Falta anexar: certidão de nascimento Conferir nos anexos: documento de identidade",
+          "QD 01 LT 02 Corretor Um Atendente Ana Nome da mãe em branco Endereço secundário em branco 1 contato de referência (mínimo 2) Falta anexar: certidão de nascimento Conferir nos anexos: documento de identidade Cadastro lido em 01/12 às 14h00",
         );
         expect(text).not.toContain("QD 01 LT 01");
         // No approved contract here has its chat read: nothing to set next to the reviewers
@@ -249,7 +261,9 @@ describe("GET /bot/auditoria", () => {
       });
 
       test("Shows why the audit could not tell", async () => {
-        const text = textOf(await getPage("/bot/auditoria?resultado=unknown"));
+        const text = textOf(
+          await getPage("/bot/auditoria?periodo=all&resultado=unknown"),
+        );
 
         expect(text).toContain(
           "QD 02 LT 01 Corretor Dois Atendente Bia Cliente não encontrado no cadastro pelo nome do contrato",
@@ -259,7 +273,7 @@ describe("GET /bot/auditoria", () => {
       test("Leaves out the contracts still on their way, which are in the Parecer tab", async () => {
         // The group of the old address is no longer a filter
         const text = textOf(
-          await getPage("/bot/auditoria?grupo=open&resultado=all"),
+          await getPage("/bot/auditoria?periodo=all&grupo=open&resultado=all"),
         );
 
         expect(text).toContain("1 de 4 aprovados com achados");
@@ -298,13 +312,77 @@ describe("GET /bot/auditoria", () => {
         expect(text).toContain("auditoria de 05/12 às 03h10");
       });
 
+      test("Opens on the contracts approved today, and says when there are none", async () => {
+        const text = textOf(await getPage("/bot/auditoria"));
+
+        expect(text).toContain(
+          "Todas as cidades · 0 de 0 aprovados hoje já auditados · auditoria de 05/12 às 03h10",
+        );
+        expect(text).toContain("Auditar aprovados do dia");
+        expect(text).toContain(
+          "Nenhum contrato aprovado hoje. Em Contratos, o botão Atualizar fila traz as aprovações mais novas.",
+        );
+        expect(text).not.toContain("QD 01 LT 02");
+      });
+
+      test("Shows the contracts approved today, and tells a registration read before the approval", async () => {
+        await database.query(
+          "UPDATE contracts SET status_since = now() WHERE source_code IN (1, 2, 4);",
+        );
+        await database.query(`
+          UPDATE contract_audits SET audited_at = now() + interval '1 second'
+          FROM contracts
+          WHERE contracts.id = contract_audits.contract_id AND contracts.source_code = 2;
+        `);
+
+        const html = await getPage("/bot/auditoria?resultado=all");
+        const text = textOf(html);
+
+        expect(text).toContain("Auditoria dos aprovados 1 com achados hoje");
+        expect(text).toContain("1 de 3 aprovados hoje já auditados");
+        expect(text).toContain("Aprovados Hoje 3 Todos 4");
+        expect(text).toContain("Todos 3 aprovados hoje");
+        expect(text).toContain(
+          "Cadastro lido em 01/12 às 14h00, antes da aprovação",
+        );
+        expect(text).toMatch(
+          /QD 01 LT 01 Corretor Um Atendente Ana Sem achados Cadastro lido em \d\d\/\d\d às \d\dh\d\d 1 QD 01 LT 02/,
+        );
+        expect(text).not.toContain("QD 02 LT 01");
+        expect(html).toContain(
+          'href="/bot/auditoria?periodo=all&amp;resultado=all"',
+        );
+      });
+
+      test("Says how many contracts of the day the last audit left, while it is still the day", async () => {
+        await database.query("DELETE FROM audit_runs WHERE status = 'failed';");
+        await database.query(`
+          INSERT INTO audit_runs (
+            status, scope, target_count, waiting_count, audited_count, created_at, started_at, finished_at
+          )
+          VALUES ('done', 'approved', 80, 12, 80, now(), now(), now());
+        `);
+        const left =
+          "A última auditoria leu 80 e deixou 12 contratos para depois, pelo limite de consultas ao sistema de origem.";
+
+        expect(textOf(await getPage("/bot/auditoria"))).toContain(left);
+
+        await database.query(
+          "UPDATE audit_runs SET created_at = created_at - interval '1 day' WHERE target_count = 80;",
+        );
+
+        expect(textOf(await getPage("/bot/auditoria"))).not.toContain(left);
+      });
+
       // Last, since it moves a contract to the approved ones
       test("Sets the audit next to what the reviewers ask for in the chat of the approved ones", async () => {
         await database.query(
           "UPDATE contracts SET status = 'approved_with_pending' WHERE source_code = 5;",
         );
 
-        const text = textOf(await getPage("/bot/auditoria?resultado=all"));
+        const text = textOf(
+          await getPage("/bot/auditoria?periodo=all&resultado=all"),
+        );
 
         expect(text).toContain(
           "QD 03 LT 01 Corretor Dois Atendente Bia Cônjuge não vinculado ao cadastro",
@@ -326,7 +404,7 @@ describe("GET /bot/auditoria", () => {
       const html = await getPage("/bot/auditoria", { headers: { cookie } });
 
       expect(html).toContain("Sua conta ainda não vê nenhuma cidade.");
-      expect(html).not.toContain("Auditar cadastros");
+      expect(html).not.toContain("Auditar aprovados do dia");
       expect(html).not.toContain("Residencial Alfa");
     });
   });

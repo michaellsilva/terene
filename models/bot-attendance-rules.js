@@ -1,4 +1,5 @@
 import contractActionRules from "#models/contract-action-rules.js";
+import reviewRules from "#models/review-rules.js";
 
 // The review bot attending a contract by itself (models/bot-attendance.js): the steps of a review, in
 // the order they come, which one is next and what a person may decide at each point. No database: the
@@ -294,8 +295,11 @@ function next(facts) {
       : { hold: "review" };
   }
 
+  // The signatures may take days: a registration checked too long ago is checked again before the approval
   if (contractActionRules.isSigned(signature)) {
-    return { step: "approve" };
+    return {
+      step: reviewRules.isOld(review.finished_at) ? "review" : "approve",
+    };
   }
 
   if (signature === "not_sent") {

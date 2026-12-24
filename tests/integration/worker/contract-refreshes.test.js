@@ -343,7 +343,7 @@ describe("Worker process", () => {
       ]);
     });
 
-    test("Reads the list and the chats, sweeps the signatures, then audits the registrations", async () => {
+    test("Reads the list and the chats, sweeps the signatures, and leaves the registrations to who asks for them", async () => {
       source.setContracts([pending(1), sourceContract(2)]);
       source.setPeople([sourcePerson(1), sourcePerson(2, { mother: "" })]);
       source.setProposals([
@@ -398,29 +398,16 @@ describe("Worker process", () => {
       expect((await listed("pending"))[1].signature.state).toBe("company_only");
       expect((await listed("approved"))[2].signature.state).toBe("signed");
 
-      const run = await retry(async () => {
-        const response = await fetch(
-          `${orchestrator.origin}/api/v1/audit-runs`,
-          await orchestrator.asAdministrator(),
-        );
-        const [latest] = await response.json();
-
-        if (!latest) {
-          throw new Error("No audit run yet");
+      // The round ends keeping the review bot's opinions
+      await retry(() => {
+        if (!worker.readOutput().includes("[worker] review opinions:")) {
+          throw new Error("The nightly round is not over yet");
         }
+      }, orchestrator.waitingFor(30));
 
-        return orchestrator.waitForAuditRun(latest.id);
-      }, orchestrator.waitingFor(10));
-
-      expect(run).toMatchObject({
-        status: "done",
-        reading_id: reading.id,
-        audited_count: 2,
-        error: null,
-      });
-      expect(Date.parse(run.created_at)).toBeGreaterThanOrEqual(
-        Date.parse(sweep.finished_at),
-      );
+      const runs = await database.query("SELECT id FROM audit_runs;");
+      expect(runs.rows).toEqual([]);
+      expect(source.state.peopleSearches).toEqual([]);
     });
 
     test("Is turned off by an empty NIGHTLY_REFRESH_CRON", async () => {

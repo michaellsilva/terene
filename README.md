@@ -107,7 +107,7 @@ Na página, "Ler agora" põe uma leitura na fila. O worker entra com a conta do 
 
 ### Leitura da madrugada
 
-Durante o dia, as leituras são pedidas na tela. Às 3h (horário de Brasília) o próprio worker pede uma leitura e, quando ela termina (lista e chats), uma varredura das assinaturas e, depois dela, a auditoria dos cadastros, que termina guardando o parecer do bot. Se o perfil tiver `registration`, a leitura e a varredura das 3h olham também o chat e as assinaturas de todos os contratos em andamento ("Em conferência", "Aguardando conferência" e os outros que ainda não foram aprovados), que o parecer do bot usa; durante o dia, uma leitura ou verificação pedida na tela lê o mesmo de sempre. Para isso o worker precisa estar ligado nessa hora. `NIGHTLY_REFRESH_CRON` muda o horário, em formato cron (padrão: `0 3 * * *`), e vazio desliga.
+Durante o dia, as leituras são pedidas na tela. Às 3h (horário de Brasília) o próprio worker pede uma leitura e, quando ela termina (lista e chats), uma varredura das assinaturas, que termina guardando o parecer do bot. Nenhum cadastro é lido de madrugada: a [auditoria](#auditoria-dos-cadastros) só roda quando alguém pede. Se o perfil tiver `registration`, a leitura e a varredura das 3h olham também o chat e as assinaturas de todos os contratos em andamento ("Em conferência", "Aguardando conferência" e os outros que ainda não foram aprovados), que o parecer do bot usa; durante o dia, uma leitura ou verificação pedida na tela lê o mesmo de sempre. Para isso o worker precisa estar ligado nessa hora. `NIGHTLY_REFRESH_CRON` muda o horário, em formato cron (padrão: `0 3 * * *`), e vazio desliga.
 
 A lista de contratos e a de pedidos de assinatura são lidas inteiras toda noite. O chat e o detalhe da assinatura, um pedido por contrato, não: quanto mais tempo um contrato está parado (sem mudar de status, sem mensagem no chat e sem assinatura nova), menor a chance de uma noite trazer algo novo dele.
 
@@ -121,7 +121,6 @@ A lista de contratos e a de pedidos de assinatura são lidas inteiras toda noite
 - Cada contrato tem a sua noite, pelo código, para todas as rodadas pesarem o mesmo. Uma noite perdida (o computador desligado) faz o contrato ser lido na seguinte.
 - O que é novo é lido sempre: o contrato nunca lido, o que mudou de status depois da última vez, o recusado, o pedido de assinatura que tomou o lugar de outro. E a novidade põe o contrato de volta em toda noite.
 - "Em conferência", "Aguardando conferência" e os outros status em que a tela não mostra a pendência têm o chat lido quando mudam de status ou uma vez por semana: o pedido de um conferente vem com a mudança de status. O contrato que o bot diz que pode ser aprovado é a exceção: o chat dele é lido toda noite, porque um pedido perdido ali é o erro que mais custa.
-- O cadastro é lido de novo quando o corretor fez algo depois da última auditoria: o contrato saiu de "Com pendência" ou a última mensagem do chat é dele. Sem isso, um cadastro com algo a corrigir espera tantas semanas quantas são as noites da tabela, e um sem nada a corrigir nem pedido aberto no chat não é lido de novo.
 
 `STILL_CONTRACT_NIGHTS` muda a espera mais longa (7 noites, uma semana), e 1 lê tudo toda noite. O valor tem de ser o mesmo no worker e no app: o app usa a mesma conta para dizer se o que foi lido dias atrás ainda vale no parecer do bot. O que se pede na tela não segue essa conta: "Verificar assinaturas" lê todos os pedidos abertos, e o "Atualizar", o menu e o bot leem o contrato deles na hora.
 
@@ -134,13 +133,7 @@ Os dois pedidos que mais pesam têm um limite por dia (horário de Brasília), c
 - **Detalhe de um pedido de assinatura**: 300 por dia. É o pedido mais demorado, porque o sistema de origem consulta o serviço de assinatura na hora. `SIGNATURE_DETAIL_DAILY_LIMIT` muda o limite.
 - **Consultas de cadastro** (a busca da pessoa, o cadastro e a lista de anexos): 400 por dia. `REGISTRATION_DAILY_LIMIT` muda o limite.
 
-As varreduras e as rodadas da auditoria usam no máximo 80% de cada limite (240 e 320). Os pedidos que ficam de fora são os primeiros da rodada seguinte, e o resto do dia fica para um contrato de cada vez: o "Atualizar", o menu e o bot. Passado o limite, o contrato fica com o que foi lido por último, com o aviso ao lado. Vazio, cada variável tira o limite. A tela de status mostra quanto de cada limite já foi usado no dia.
-
-### Auditoria de dia
-
-A auditoria de dia lê os cadastros dos aprovados, poucos de cada vez, e com ela ligada a da madrugada lê só os dos contratos em andamento. A cada horário de `DAYTIME_AUDIT_CRON`, em formato cron (horário de Brasília), uma rodada de 10 contratos (`DAYTIME_AUDIT_CONTRACTS`), os nunca auditados na frente e, depois, os com algo a corrigir, os vistos há mais tempo primeiro. Com `0 8-18 * * *` são 10 por hora, das 8h às 18h. Sem a variável, ou com ela vazia, fica desligada, porque ela pesa no sistema de origem em horário comercial.
-
-As consultas dela têm um limite só delas, 200 por dia (`DAYTIME_REGISTRATION_DAILY_LIMIT`; vazio tira o limite), contado à parte: não tiram nada da madrugada, do menu nem do bot, e se somam ao limite de cadastro (400 e 200, 600 no total). As rodadas do dia param quando ele acaba. Com outra rodada da auditoria em andamento, ou com o worker parado, aquele horário é pulado.
+As varreduras e as rodadas da auditoria usam no máximo 80% de cada limite (240 e 320). Os que ficam de fora são os primeiros da rodada seguinte (na auditoria, só até a meia-noite: ela lê os aprovados do dia), e o resto do dia fica para um contrato de cada vez: o "Atualizar", o menu e o bot. Passado o limite, o contrato fica com o que foi lido por último, com o aviso ao lado. Vazio, cada variável tira o limite. A tela de status mostra quanto de cada limite já foi usado no dia.
 
 ### Rodada do lançamento
 
@@ -277,7 +270,7 @@ Cada tela tem dois botões:
 
 A barra do topo tem, para administradores, o link do bot de conferência (`/bot`), que tem quatro abas: "Painel", "Conferir" (`/bot/conferir`), "Parecer" (`/bot/parecer`) e "Auditoria dos aprovados" (`/bot/auditoria`). O Terene lê o cadastro do cliente de cada contrato e diz o que falta nele. A aba da auditoria mostra só os aprovados: é o controle de qualidade da conferência, porque um achado num aprovado é algo que passou. Os achados dos contratos em andamento aparecem no parecer de cada um, na aba "Parecer".
 
-"Auditar cadastros" põe na fila uma rodada dos aprovados; a rodada da madrugada audita também os em andamento. Para cada contrato da última leitura, um de cada vez e com a pausa de `SOURCE_PAUSE_MS`, o worker:
+"Auditar aprovados do dia" põe na fila uma rodada dos contratos aprovados hoje (dia de Brasília), de todas as cidades. A auditoria só roda por esse botão: nenhuma é automática. Para cada contrato, um de cada vez e com a pausa de `SOURCE_PAUSE_MS`, o worker:
 
 1. Procura a pessoa pelo nome do cliente, exatamente como está no contrato, entre os clientes do vendedor do contrato; se não achar, entre os de todos. O contrato não traz o código do cliente. Sem ninguém com o nome ou com duas pessoas com o mesmo nome, o resultado é "Não deu para dizer", com o motivo.
 2. Lê o cadastro e a lista de anexos da pessoa e, quando ela é casada ou tem união estável, os do cônjuge vinculado. Quando o cliente é uma empresa, lê os do representante legal vinculado.
@@ -292,9 +285,14 @@ Os achados:
 
 O que o cadastro tem de ter fica no perfil do sistema de origem, em `registration` (veja `tests/fake-source.profile.json`): os campos obrigatórios, os do casal e os do cônjuge, o endereço secundário, o mínimo de contatos e os documentos de cada estado civil e, em `registration.detail.company`, as regras de empresa. Mudar essa seção faz a auditoria recomeçar, menos as regras de empresa: o cadastro de uma empresa é lido de novo a cada rodada, e mudá-las não refaz o de ninguém mais. Sem ela, a rodada para logo, com o aviso de que o perfil não tem as consultas do cadastro.
 
-A rodada pedida pelo botão audita o grupo que está na tela: os aprovados ou os em andamento. A [de dia](#auditoria-de-dia) audita só os aprovados, e a da madrugada, os dois ou, com a de dia ligada, só os em andamento.
+A rodada lê só os contratos aprovados no dia em que foi pedida e que ainda estão aprovados (Aprovado ou Aprovado com pendência). A hora da aprovação é desde quando o contrato está no status, como o sistema de origem diz (`contractList.fields.statusSince` no perfil); sem ela, vale a hora em que o Terene viu o contrato mudar para aprovado. As aprovações chegam com as leituras e com o "Atualizar fila", que também roda de hora em hora: um contrato aprovado depois da última fica para a próxima vez que alguém clicar no botão.
 
-Cada rodada lê no máximo `AUDIT_RUN_LIMIT` contratos (padrão: 500), e para antes, na parte da auditoria no limite do dia de consultas de cadastro (veja [Ritmo e limites do dia](#ritmo-e-limites-do-dia)); os outros ficam para a seguinte. Vêm primeiro os em andamento, que mudam de um dia para o outro e são os do parecer do bot: os nunca auditados na frente (deles, os mais novos) e, em seguida, os que o corretor mexeu depois da última auditoria. Depois os aprovados nunca auditados e, por fim, os aprovados que tinham algo a corrigir. Um aprovado sem achados não é lido de novo, a menos que o cliente seja uma empresa ou que o corretor tenha mexido no contrato depois da auditoria; os com achados, os que não deu para dizer e os que ainda estão em andamento são lidos a cada rodada, porque o cadastro pode ter sido corrigido. A da madrugada deixa para depois os em andamento [em que o corretor não mexeu](#leitura-da-madrugada). Se o sistema de origem recusar um cadastro, fica o que a auditoria viu antes, com o aviso ao lado; com 8 recusas seguidas a rodada para. A leitura da madrugada pede a auditoria depois da verificação das assinaturas.
+- Clicar de novo no mesmo dia lê os que faltam, os aprovados depois da rodada anterior e os que tinham algo a corrigir ou não deram para dizer, porque o cadastro pode ter sido corrigido. Um cadastro lido depois da aprovação e sem achados não é lido de novo, a menos que as regras tenham mudado ou que o cliente seja uma empresa.
+- O cadastro lido antes da aprovação, pelo bot, não entra na conta dos já auditados do dia: o que ele achou aparece na lista, com "antes da aprovação" ao lado da hora, e a rodada o lê de novo.
+- Cada rodada lê no máximo `AUDIT_RUN_LIMIT` contratos (padrão: 500), e para antes, na parte da auditoria no limite do dia de consultas de cadastro (veja [Ritmo e limites do dia](#ritmo-e-limites-do-dia)): com cerca de 4 consultas por contrato, são uns 80 contratos por dia. A tela diz quantos ficaram de fora. O que não foi lido até a meia-noite não entra mais em rodada nenhuma.
+- Se o sistema de origem recusar um cadastro, fica o que a auditoria viu antes, com o aviso ao lado; com 8 recusas seguidas a rodada para.
+
+O cadastro de um contrato em andamento só é lido quando alguém manda o contrato para o bot, em "Conferir" ou abrindo o menu de ações ([Bot de conferência](#bot-de-conferência)).
 
 ### Leitura dos anexos
 
@@ -361,19 +359,19 @@ Nos contratos com o chat lido ("Com pendência" e "Aprovado com pendência"), a 
 
 Entram só os contratos em que o cliente foi achado no cadastro.
 
-A tela mostra os contratos por resultado (com achados, sem achados, não deu para dizer, ainda não auditado), o que mais falta e, por atendente, quantos dos contratos auditados têm achados. As rotas são `POST` e `GET /api/v1/audit-runs`, `GET /api/v1/audit-runs/<id>` e `GET /api/v1/audits` (`city`, `development`, `scope` e `verdict`).
+A tela abre nos aprovados de hoje, com quantos deles já foram auditados; "Todos" mostra todos os aprovados, com o que as auditorias antigas acharam. Ela mostra os contratos por resultado (com achados, sem achados, não deu para dizer, ainda não auditado), quando cada cadastro foi lido, o que mais falta e, por atendente, quantos dos contratos auditados têm achados. As rotas são `POST` e `GET /api/v1/audit-runs`, `GET /api/v1/audit-runs/<id>` e `GET /api/v1/audits` (`city`, `development`, `scope`, `period`, que é `today` ou `all`, e `verdict`).
 
 ## Parecer do bot
 
 A aba "Parecer" da página do bot (`/bot/parecer`) mostra o que o bot de conferência diz de cada contrato que ainda não foi aprovado, olhando o que um conferente olha. Ele junta o que o Terene já guarda, sem ler nada de novo do sistema de origem: os achados da auditoria do cadastro, o que o chat diz que está aberto e as assinaturas. O bot só diz: não aprova contrato e não escreve no sistema de origem.
 
-| Parecer             | Quando                                                                                                                    |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Pode aprovar        | Nada a corrigir no cadastro, nenhum pedido aberto no chat e corretor e comprador assinaram                                |
-| Só falta assinatura | O mesmo, menos a assinatura: falta, o pedido não foi enviado ou ninguém verificou ainda                                   |
-| Conferir de novo    | Há pedido aberto no chat, mas a auditoria não acha mais o que ele pedia, ou entrou anexo novo depois dele                 |
-| Tem pendência       | A auditoria tem certeza de um achado, ou há pedido aberto que ela não tem como dar por atendido                           |
-| Não sei             | O cadastro não foi auditado, o cliente não foi achado, um documento ficou em "Conferir nos anexos" ou o chat não foi lido |
+| Parecer             | Quando                                                                                                                                                                |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pode aprovar        | Nada a corrigir no cadastro, lido há no máximo 2 dias, nenhum pedido aberto no chat e corretor e comprador assinaram                                                  |
+| Só falta assinatura | O mesmo, menos a assinatura: falta, o pedido não foi enviado ou ninguém verificou ainda                                                                               |
+| Conferir de novo    | Há pedido aberto no chat, mas a auditoria não acha mais o que ele pedia, ou entrou anexo novo depois dele; ou só falta ler de novo o cadastro, lido há mais de 2 dias |
+| Tem pendência       | A auditoria tem certeza de um achado, ou há pedido aberto que ela não tem como dar por atendido                                                                       |
+| Não sei             | O cadastro não foi auditado, o cliente não foi achado, um documento ficou em "Conferir nos anexos" ou o chat não foi lido                                             |
 
 Como o bot decide (`models/review-rules.js`):
 
@@ -381,9 +379,10 @@ Como o bot decide (`models/review-rules.js`):
 - Um pedido do chat conta pelo assunto (`models/pendency-subject.js`), nunca pelo texto. Parece atendido quando o assunto é um dos que a auditoria vê (endereço secundário, contatos de referência, cônjuge, um documento que faltava) e ela não aponta mais nada nele. Pedido sobre documento vencido, ilegível ou diferente do cadastro (ou sobre um contrato social sem a última alteração consolidada) continua aberto, porque só lendo o documento dá para saber, a menos que um anexo tenha chegado depois dele (veja abaixo). Pedido de assinatura fica por conta das assinaturas. Pedido sobre os poderes do sócio no contrato social não conta: poucos contratos sociais dizem isso com todas as letras.
 - Anexo novo depois do pedido: nos contratos com pedido aberto no chat, a auditoria pergunta ao servidor dos arquivos só os cabeçalhos de cada anexo do cliente e do cônjuge, sem baixar nada, e guarda quantos foram enviados depois do pedido mais recente, nunca a data de nenhum. Com pelo menos um, os pedidos sobre documento feitos até ali passam a "Conferir de novo". Precisa de `registration.attachments.file.lastModified` no perfil; sem ele, esses pedidos continuam abertos.
 - O chat e as assinaturas contam em todos os status. Em "Com pendência" o chat é lido a cada leitura; nos outros status em andamento, o chat e as assinaturas são lidos na rodada das 3h e, nas cidades em lançamento, a cada rodada do lançamento. O que foi lido vale até a noite em que a rodada leria o contrato de novo ([conforme o tempo parado](#leitura-da-madrugada)): um dia para o que mudou há pouco, uma semana para o parado há semanas. Passada essa noite (o computador desligado, ou um contrato que acabou de entrar num status que só a rodada da noite lê), o motivo é "Chat ainda não lido" ou "Assinatura ainda não verificada", e o parecer não chega a "Pode aprovar".
+- O cadastro vale por 2 dias. Cada linha diz quando ele foi lido, e um contrato que poderia ser aprovado com um cadastro lido há mais tempo que isso fica em "Conferir de novo", com o motivo "Cadastro lido há mais de 2 dias": o corretor pode ter mexido nele. Em "Só falta assinatura" o motivo aparece ao lado, e nos outros pareceres há algo a resolver antes. "Conferir agora" lê o cadastro de novo.
 - Quando o último a escrever no chat foi o corretor, a linha diz quando: é a vez do conferente.
 
-O parecer está em sombra: só administradores veem. Toda vez que uma rodada da auditoria termina, o worker guarda o parecer de cada contrato em andamento (`contract_reviews`), e só grava uma linha nova quando ele muda. Com isso a tela põe o bot ao lado do que os conferentes fizeram depois, em "Parecer e conferentes":
+O parecer está em sombra: só administradores veem. Quando a varredura das assinaturas da madrugada ou de uma rodada do lançamento termina, e quando o bot confere um contrato, o worker guarda o parecer (`contract_reviews`), e só grava uma linha nova quando ele muda. Com isso a tela põe o bot ao lado do que os conferentes fizeram depois, em "Parecer e conferentes":
 
 - **Aprovados depois**: contratos aprovados desde então, pelo último parecer que o bot tinha de cada um.
 - **Com pendência depois**: contratos de que o bot tinha aquele parecer e em que, mais tarde, um conferente pediu algo que não estava no chat naquela hora. Em "Pode aprovar", é o erro que mais custa. O que o próprio bot passou a ver depois (uma auditoria que rodou, um chat que ele não tinha lido) não conta.
@@ -424,7 +423,7 @@ A aba "Atendimento" da página do bot (`/bot/atendimento`) mostra os contratos q
 5. Com o parecer "Tem pendência", **pedir a correção ao corretor** no chat, com o que falta, e esperar. Quando chega uma notificação do contrato e o corretor fica `BOT_REPLY_QUIET_MINUTES` (5) sem mandar mais nada, o bot confere de novo; se falta o mesmo, continua esperando sem repetir o pedido. Quem já pediu a correção por conta própria usa o "Já pedi": a mensagem do bot não vai, e ele espera a resposta do mesmo jeito (com uma notificação do contrato já recebida, confere de novo na hora). Pulado o pedido, o bot para e espera a pessoa, como com "Não sei" ou "Conferir de novo".
 6. Com o parecer "Pode aprovar" ou "Só falta assinatura", **enviar para assinatura**, se o contrato ainda não foi, e **avisar no chat**.
 7. **Esperar as assinaturas** do corretor e do comprador. Passados `BOT_SIGNATURE_WAIT_MINUTES` (10) do envio, a aba avisa que o prazo acabou, e o bot continua atento por `BOT_LATE_LISTEN_MINUTES` (4320, três dias).
-8. **Aprovar**, com as duas assinaturas e o parecer "Pode aprovar" lido de novo na hora, e **avisar no chat**.
+8. **Aprovar**, com as duas assinaturas e o parecer "Pode aprovar" lido de novo na hora (se as assinaturas demoraram mais de 2 dias, o bot confere o contrato de novo antes), e **avisar no chat**.
 9. **Mandar o boleto da corretagem**: o bot lê no ERP a primeira parcela da corretagem e mostra número, valor e vencimento; com o ok, gera o boleto, e com outro ok manda o PDF no chat. Uma parcela que já tem boleto não ganha outro, e uma que mudou desde que foi mostrada não é cobrada. O PDF fica só na memória.
 
 O bot não fica lendo os contratos que esperam: lê a central de notificações da conta do robô, uma consulta para todos, e só lê um contrato quando chega uma notificação dele, quando o prazo acaba ou a cada `BOT_SIGNATURE_LOOK_MINUTES` (60; 0 desliga) sem notificação. A central é lida a cada `BOT_BELL_SECONDS` (300, cinco minutos), três vezes menos quando todos esperam há mais de uma hora, e nunca sem contrato esperando. As duas leituras só acontecem das 7h às 20h de Brasília (`BOT_WATCH_HOURS`, `7-20`); o que chegar à noite é visto de manhã.
@@ -445,7 +444,7 @@ A barra do topo tem o link da tela de status (`/status`), que se atualiza sozinh
 - **Leitura automática**: o horário que o worker agendou (`NIGHTLY_REFRESH_CRON`), ou "Desligada".
 - **Rodada do lançamento**: os horários da rodada (`LAUNCH_ROUND_CRON`), ou "Desligada". As leituras e verificações da rodada mostram, embaixo da hora, a cidade que leram.
 - **Fila de conferência**: os horários em que o worker atualiza sozinho a fila (`REVIEW_QUEUE_CRON`), ou "Desligada".
-- **Assinaturas hoje** e **Cadastros hoje**: quanto do limite do dia de cada um desses pedidos já foi usado ("240 de 300"), com a parte das varreduras e da auditoria. O ponto vermelho diz que o limite acabou. **Auditoria de dia** é o mesmo para as consultas dela, desde a primeira vez que ela roda.
+- **Assinaturas hoje** e **Cadastros hoje**: quanto do limite do dia de cada um desses pedidos já foi usado ("240 de 300"), com a parte das varreduras e da auditoria. O ponto vermelho diz que o limite acabou.
 - **Banco de dados**: as conexões abertas; a versão, só para administradores.
 - **Botão de pânico**, só para administradores (`update:worker`): "Parar o worker" (com um segundo clique, "Parar agora") para na hora tudo o que o Terene pede ao sistema de origem. O worker olha o botão a cada 2 segundos; o que estiver rodando (leitura, chats, assinaturas, auditoria, bot, ações) para antes do próximo pedido e termina com falha, guardando o que já leu; as rodadas agendadas são puladas; o que for pedido depois termina com falha, dizendo que o worker está parado. Enquanto isso, a tela mostra a todos quem parou e quando, e o card do worker diz "Parado". "Ligar o worker" volta ao normal a partir do próximo trabalho, e o bot retoma os contratos que esperavam. O worker continua ligado e dando sinal; para desligá-lo de vez na máquina dele, `systemctl --user stop terene-worker`.
 - **Leituras** e **Verificações de assinatura**: as 10 últimas de cada, com a situação (na fila, lendo, concluída ou falhou, com o erro), a duração e os números. Das leituras, os contratos e os chats lidos; das verificações, os contratos, quantos a lista de pedidos resolveu, quantos pedidos foram lidos (e quantos ficaram para amanhã, no limite do dia) e quantos o sistema de origem recusou.
