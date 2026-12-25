@@ -4,9 +4,16 @@ import { createCanvas } from "@napi-rs/canvas";
 // with text of its own, a PDF made of scanned pages. No real document is ever used in a test.
 
 // A picture with the lines written on it. quarterTurns lays it on its side, like a photo taken with
-// the phone turned.
-function picture(lines, { format = "image/png", quarterTurns = 0 } = {}) {
+// the phone turned, and scratched is a word with a scratch over it, which is read as something else.
+function picture(
+  lines,
+  { format = "image/png", quarterTurns = 0, scratched = null } = {},
+) {
   const upright = write(lines, 1000, 120 + lines.length * 60);
+
+  if (scratched !== null) {
+    scratch(upright, lines, scratched);
+  }
 
   if (quarterTurns === 0) {
     return upright.toBuffer(format);
@@ -36,7 +43,14 @@ function scanned(lines) {
   };
 }
 
-// A PDF: each page is either lines of text, which become the PDF's own text, or a scanned() picture.
+// A page of a PDF with a form of its own text and a picture that fills it in, as an app makes a digital
+// card
+function filledIn(form, lines) {
+  return { ...scanned(["", "", "", "", "", "", ...lines]), form };
+}
+
+// A PDF: each page is either lines of text, which become the PDF's own text, or a scanned() picture, or
+// a filledIn() form.
 // size is the page's, in points: an A4 sheet unless told otherwise.
 function pdf(pages, { size: [sheetWidth, sheetHeight] = [595, 842] } = {}) {
   const objects = [];
@@ -52,23 +66,23 @@ function pdf(pages, { size: [sheetWidth, sheetHeight] = [595, 842] } = {}) {
     let resources;
     let stream;
 
+    const written = (lines) =>
+      `BT /F1 14 Tf 50 ${sheetHeight - 62} Td 18 TL ${lines
+        .map((line) => `(${line.replace(/[()\\]/g, "\\$&")}) Tj T*`)
+        .join(" ")} ET`;
+
     if (Array.isArray(page)) {
       resources = `<< /Font << /F1 ${font} 0 R >> >>`;
-      stream = Buffer.from(
-        `BT /F1 14 Tf 50 ${sheetHeight - 62} Td 18 TL ${page
-          .map((line) => `(${line.replace(/[()\\]/g, "\\$&")}) Tj T*`)
-          .join(" ")} ET`,
-        "latin1",
-      );
+      stream = Buffer.from(written(page), "latin1");
     } else {
       const height = Math.round((sheetWidth * page.height) / page.width);
       const image = add({
         dictionary: `<< /Type /XObject /Subtype /Image /Width ${page.width} /Height ${page.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${page.jpeg.length} >>`,
         stream: page.jpeg,
       });
-      resources = `<< /XObject << /Im1 ${image} 0 R >> >>`;
+      resources = `<< /Font << /F1 ${font} 0 R >> /XObject << /Im1 ${image} 0 R >> >>`;
       stream = Buffer.from(
-        `q ${sheetWidth} 0 0 ${height} 0 ${sheetHeight - height} cm /Im1 Do Q`,
+        `q ${sheetWidth} 0 0 ${height} 0 ${sheetHeight - height} cm /Im1 Do Q ${written(page.form ?? [])}`,
         "latin1",
       );
     }
@@ -141,6 +155,21 @@ function write(lines, width, height) {
   return canvas;
 }
 
-const fakeDocuments = { picture, scanned, pdf };
+// A scratch from one end of a word to the other
+function scratch(canvas, lines, word) {
+  const index = lines.findIndex((line) => line.includes(word));
+  const context = canvas.getContext("2d");
+  const start = lines[index].indexOf(word);
+  const left = 60 + context.measureText(lines[index].slice(0, start)).width;
+  const { width } = context.measureText(word);
+  const middle = 100 + index * 60 - 11;
+  context.lineWidth = 5;
+  context.beginPath();
+  context.moveTo(left - 4, middle + 9);
+  context.lineTo(left + width + 4, middle - 9);
+  context.stroke();
+}
+
+const fakeDocuments = { picture, scanned, filledIn, pdf };
 
 export default fakeDocuments;

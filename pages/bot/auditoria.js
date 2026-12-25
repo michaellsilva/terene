@@ -576,6 +576,11 @@ function AuditCell({ item }) {
               auditRules.findVerdict("unknown").label)}
         </span>
       )}
+      {auditRules.notesOf(item.facts).map((note) => (
+        <div key={note} className={lists.muted}>
+          {note}
+        </div>
+      ))}
       <div className={lists.muted}>
         {`Cadastro lido em ${formatMoment(item.audited_at)}${isFromBefore(item) ? ", antes da aprovação" : ""}`}
       </div>

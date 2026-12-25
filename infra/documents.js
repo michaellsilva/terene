@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
-import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { getDocument, OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { createScheduler, createWorker, OEM } from "tesseract.js";
 
 // Reads the text of a document a client attached, a picture or a PDF, page by page, to tell which
@@ -22,8 +22,9 @@ const ORIENTATION_HOME = join(
   dirname(require.resolve("@tesseract.js-data/osd/package.json")),
   "4.0.0",
 );
-// A file with more pages than this is read in part, and says so
+// A file with more pages than this is read in part, and says so: its first pages, and its last ones
 const MAX_PAGES = 6;
+const LAST_PAGES = 2;
 // 170 dots per inch: enough for the print of a certificate or of a bill
 const PDF_SCALE = 170 / 72;
 // A photo larger than this on a side is made smaller before it is read
@@ -35,6 +36,16 @@ const ENOUGH_LETTERS = 300;
 // A page read with less confidence than this, or with fewer letters, may be lying on its side
 const LOW_CONFIDENCE = 60;
 const FEW_LETTERS = 120;
+// A word read in a picture with less confidence than this may be another word: what is told apart by a
+// letter or a digit (infra/document-fields.js) does not count on it
+const SURE_WORD = 85;
+// Stands for each of those words in the "sure" text of a page
+const UNSURE = "\uFFFD";
+const PICTURES = new Set([
+  OPS.paintImageXObject,
+  OPS.paintImageXObjectRepeat,
+  OPS.paintInlineImageXObject,
+]);
 // How sure the way up of a page has to be for the page not to be read the other ways
 const SURE_WAY_UP = 2;
 const FILE_TIMEOUT_MS = 90_000;
@@ -97,11 +108,24 @@ async function pageImages(bytes, maxSide) {
   }
 }
 
-// A reader for one run. read(bytes, { recognized }) gives { pages, complete, pageCount } or null when
-// the file is not a picture or a PDF, or cannot be read. pages has the text of each page read,
-// pageCount is how many the file has, and complete is false when it has more than were read.
+// The pages read of a file with this many: every one, or the first and the last ones of a long file
+function pagesToRead(pageCount) {
+  const count = Math.min(pageCount, MAX_PAGES);
+
+  return Array.from({ length: count }, (_, index) =>
+    pageCount > MAX_PAGES && index >= count - LAST_PAGES
+      ? pageCount - count + index + 1
+      : index + 1,
+  );
+}
+
+// A reader for one run. read(bytes, { recognized, lacks }) gives { pages, complete, pageCount } or null
+// when the file is not a picture or a PDF, or cannot be read. pages has { number, text, sure } of each
+// page read: its text, and the same text with UNSURE in the place of each word that may have been read
+// wrong. pageCount is how many the file has, and complete is false when it has more than were read.
 // recognized(text), when given, says the text already tells what the page is: a page that reads badly
-// is not turned and read again then.
+// is not turned and read again then. lacks(text), when given, says the text a PDF page has of its own
+// does not have what is looked for: the pictures of the page are read too then.
 function open() {
   let pool = null;
 
@@ -112,7 +136,13 @@ function open() {
     }
 
     pool ??= startPool();
-    const { data } = await (await pool)[kind].addJob(job, image);
+    const { data } = await (
+      await pool
+    )[kind].addJob(
+      job,
+      image,
+      ...(job === "recognize" ? [{}, { text: true, blocks: true }] : []),
+    );
 
     return data;
   }
@@ -133,14 +163,20 @@ function open() {
   }
 
   async function recognize(task, picture) {
-    const { text, confidence } = await work(task, "text", "recognize", picture);
+    const { text, confidence, blocks } = await work(
+      task,
+      "text",
+      "recognize",
+      picture,
+    );
 
-    return { text, confidence };
+    return { text, sure: sureTextOf(blocks), confidence };
   }
 
   // The text of a picture, read the way up its letters point to. One that reads badly and tells
-  // nothing, when its way up was a guess, is read the three other ways at once, and the best reading
-  // stays.
+  // nothing is read the other ways at once, and the best reading stays: the three others when its way
+  // up was a guess, and only upside down when it was not, as a card written in capitals alone is taken
+  // for one the other way up. Gives { text, sure }.
   async function readPicture(task, canvas) {
     const asItIs = canvas.toBuffer("image/png");
     const wayUp = await wayUpOf(task, asItIs);
@@ -151,16 +187,17 @@ function open() {
         : turn(canvas, wayUp.quarterTurns).toBuffer("image/png"),
     );
 
-    if (wayUp.sure || task.recognized?.(first.text) || reads(first)) {
-      return first.text;
+    if (task.recognized?.(first.text) || reads(first)) {
+      return first;
     }
 
     const others = await Promise.all(
-      [0, 1, 2, 3]
-        .filter((quarterTurns) => quarterTurns !== wayUp.quarterTurns)
-        .map((quarterTurns) =>
-          recognize(task, turn(canvas, quarterTurns).toBuffer("image/png")),
+      (wayUp.sure ? [2] : [1, 2, 3]).map((more) =>
+        recognize(
+          task,
+          turn(canvas, (wayUp.quarterTurns + more) % 4).toBuffer("image/png"),
         ),
+      ),
     );
 
     return (
@@ -168,7 +205,7 @@ function open() {
       [first, ...others].reduce((best, read) =>
         score(read) > score(best) ? read : best,
       )
-    ).text;
+    );
   }
 
   async function readImage(task, bytes) {
@@ -185,8 +222,10 @@ function open() {
     );
     canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
 
+    const { text, sure } = await readPicture(task, canvas);
+
     return {
-      pages: [await readPicture(task, canvas)],
+      pages: [{ number: 1, text, sure }],
       complete: true,
       pageCount: 1,
     };
@@ -200,17 +239,16 @@ function open() {
       const pages = [];
 
       // One page at a time is drawn, and the pictures of the pages are read together
-      for (
-        let number = 1;
-        number <= Math.min(pdf.numPages, MAX_PAGES);
-        number++
-      ) {
+      for (const number of pagesToRead(pdf.numPages)) {
         const page = await pdf.getPage(number);
         const content = await page.getTextContent();
         const own = content.items.map((item) => item.str ?? "").join(" ");
 
-        if (letters(own) >= ENOUGH_LETTERS || task.recognized?.(own)) {
-          pages.push(own);
+        if (
+          (letters(own) >= ENOUGH_LETTERS || task.recognized?.(own)) &&
+          !(task.lacks?.(own) && (await hasPictures(page)))
+        ) {
+          pages.push({ number, text: own, sure: own });
           continue;
         }
 
@@ -220,9 +258,11 @@ function open() {
 
         const canvas = await drawPage(page, MAX_SIDE);
 
-        const reading = readPicture(task, canvas).then(
-          (read) => `${own}\n${read}`,
-        );
+        const reading = readPicture(task, canvas).then(({ text, sure }) => ({
+          number,
+          text: `${own}\n${text}`,
+          sure: `${own}\n${sure}`,
+        }));
         // A page that fails while the next one is drawn is told below, with all of them
         reading.catch(() => {});
         pages.push(reading);
@@ -238,14 +278,14 @@ function open() {
     }
   }
 
-  async function read(bytes, { recognized } = {}) {
+  async function read(bytes, { recognized, lacks } = {}) {
     const kind = kindOf(bytes);
 
     if (kind === null) {
       return null;
     }
 
-    const task = { recognized, givenUp: false };
+    const task = { recognized, lacks, givenUp: false };
     let timer;
 
     try {
@@ -364,6 +404,29 @@ function turn(canvas, quarterTurns) {
   context.rotate((quarterTurns * Math.PI) / 2);
   context.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
   return turned;
+}
+
+// Whether a page of a PDF has a picture on it: an app's digital card has the form as text and what is
+// filled in as a picture
+async function hasPictures(page) {
+  const { fnArray } = await page.getOperatorList();
+
+  return fnArray.some((operation) => PICTURES.has(operation));
+}
+
+// The text of a picture, line by line, without the words that may have been read wrong
+function sureTextOf(blocks) {
+  return (blocks ?? [])
+    .flatMap(({ paragraphs }) => paragraphs)
+    .flatMap(({ lines }) => lines)
+    .map(({ words }) =>
+      words
+        .map(({ text, confidence }) =>
+          confidence >= SURE_WORD ? text : UNSURE,
+        )
+        .join(" "),
+    )
+    .join("\n");
 }
 
 function letters(text) {

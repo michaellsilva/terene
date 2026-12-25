@@ -119,9 +119,13 @@ function evaluate(registration) {
     registration.secondAddress !== null &&
     registration.secondAddress !== "complete"
   ) {
+    const lacks = registration.secondAddressLacks ?? [];
+
     findings.push({
       kind: "second_address",
       state: registration.secondAddress,
+      // The fields in blank of an incomplete one, where the profile names them
+      ...(lacks.length > 0 && { lacks }),
     });
   }
 
@@ -138,6 +142,22 @@ function evaluate(registration) {
 
   for (const { id, label, kinds, certain } of registration.missingAttachments) {
     findings.push({ kind: "missing_attachment", id, label, kinds, certain });
+  }
+
+  // What a document says in another way. A photo is read by a machine, letter by letter, so it is
+  // something for a person to look at, never a certain finding.
+  const compared = mergeCompared(registration.compared ?? []);
+
+  for (const { id, label, of, state } of compared) {
+    if (state === "differs") {
+      findings.push({
+        kind: "different_field",
+        id,
+        label,
+        ...(of && { of }),
+        certain: false,
+      });
+    }
   }
 
   Object.assign(facts, {
@@ -163,6 +183,17 @@ function evaluate(registration) {
     }
   }
 
+  // How each field set against the documents came out, in a word: never its value
+  if (compared.length > 0) {
+    facts.compared = compared;
+  }
+
+  // The attachments sent under the type of another document. People pick any type for any document, so
+  // it is said next to the audit and is not a finding.
+  if (registration.misfiled?.length > 0) {
+    facts.misfiled = registration.misfiled;
+  }
+
   // Only when a reviewer's request was open: how many attachments were sent after the latest one
   if (registration.sentSince) {
     facts.sent_since = registration.sentSince;
@@ -181,6 +212,27 @@ function evaluate(registration) {
     findings,
     facts,
   };
+}
+
+// A company may have two representatives: one line for each field, with what most asks to be looked at
+const COMPARED_STATES = ["differs", "unread", "matches"];
+
+function mergeCompared(compared) {
+  const fields = new Map();
+
+  for (const { id, label, of, state } of compared) {
+    const key = `${of ?? ""}:${id}`;
+    const previous = fields.get(key);
+
+    if (
+      !previous ||
+      COMPARED_STATES.indexOf(state) < COMPARED_STATES.indexOf(previous.state)
+    ) {
+      fields.set(key, { id, label, ...(of && { of }), state });
+    }
+  }
+
+  return [...fields.values()];
 }
 
 function isCertain(finding) {
@@ -259,7 +311,7 @@ function keyOf(finding) {
     return `second_address:${finding.state}`;
   }
 
-  return finding.id ? `${finding.kind}:${finding.id}` : finding.kind;
+  return [finding.kind, finding.of, finding.id].filter(Boolean).join(":");
 }
 
 // The finding in the words of the screen
@@ -276,27 +328,86 @@ function describe(finding) {
     case "representative_missing":
       return "Representante legal não vinculado ao cadastro";
     case "second_address":
-      return {
-        blank: "Endereço secundário em branco",
-        partial: "Endereço secundário incompleto",
-        same: "Endereço secundário igual ao principal",
-      }[finding.state];
+      return finding.lacks
+        ? `${describeKind(finding)}: falta ${listOf(finding.lacks.map(lowerFirst))}`
+        : describeKind(finding);
     case "reference_contacts":
       return describeReferences(finding);
     case "missing_attachment":
       return finding.certain === false
         ? `Conferir nos anexos: ${lowerFirst(finding.label)}`
         : `Falta anexar: ${lowerFirst(finding.label)}`;
+    case "different_field":
+      return `Parece diferente no documento: ${nameOf(finding)}`;
     default:
       return "Achado desconhecido";
   }
 }
 
-// The words to count a finding by: the number of contacts each client has is left out
+// The words to count a finding by: the number of contacts each client has is left out, and so is what
+// lacks in each one's second address
 function describeKind(finding) {
-  return finding.kind === "reference_contacts"
-    ? `Menos de ${finding.minimum} contatos de referência`
-    : describe(finding);
+  switch (finding.kind) {
+    case "reference_contacts":
+      return `Menos de ${finding.minimum} contatos de referência`;
+    case "second_address":
+      return {
+        blank: "Endereço secundário em branco",
+        partial: "Endereço secundário incompleto",
+        same: "Endereço secundário igual ao principal",
+      }[finding.state];
+    default:
+      return describe(finding);
+  }
+}
+
+// A field of the client, or of the company's representative
+function nameOf({ label, of }) {
+  return of === "representative"
+    ? `${lowerFirst(label)} do representante`
+    : lowerFirst(label);
+}
+
+// The types an attachment is sent under, and what the documents read turned out to be
+const PAPERS = {
+  identity: "documento de identidade",
+  tax_id: "CPF",
+  address_proof: "comprovante de endereço",
+  birth_certificate: "certidão de nascimento",
+  marriage_certificate: "certidão de casamento",
+  annotation: "averbação",
+  spouse_identity: "documento do cônjuge",
+  company: "documento da empresa",
+};
+
+// What the reading of the documents tells besides the findings, one sentence each: the fields they bear
+// out, the ones nobody could tell and the attachments under the wrong type. Empty where no document was
+// read.
+function notesOf(facts) {
+  const namesOf = (state) =>
+    (facts?.compared ?? [])
+      .filter((field) => field.state === state)
+      .map(nameOf);
+  const matches = namesOf("matches");
+  const unread = namesOf("unread");
+
+  return [
+    ...(matches.length > 0
+      ? [`Confere com os documentos: ${listOf(matches)}`]
+      : []),
+    ...(unread.length > 0
+      ? [`Não deu para ler nos documentos: ${listOf(unread)}`]
+      : []),
+    ...(facts?.misfiled ?? []).map(
+      ({ filed_as: filedAs, holds }) =>
+        `Anexo com o tipo trocado: ${listOf(holds.map((kind) => PAPERS[kind]))}, guardado como ${PAPERS[filedAs]}`,
+    ),
+  ];
+}
+
+// "nome, RG e nascimento"
+function listOf(items) {
+  return new Intl.ListFormat("pt-BR", { type: "conjunction" }).format(items);
 }
 
 function describeReferences({ count, minimum }) {
@@ -345,6 +456,7 @@ const auditRules = {
   keyOf,
   describe,
   describeKind,
+  notesOf,
 };
 
 export default auditRules;
