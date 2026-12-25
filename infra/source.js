@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import * as cheerio from "cheerio";
 import { z } from "zod";
+import documentFields from "#infra/document-fields.js";
 import { ServiceError, SourceError, SourceLimitError } from "#infra/errors.js";
 
 // Read-only client for the external system that holds the contracts. This repository is public, so the
@@ -99,6 +100,15 @@ const ATTACHMENT_KINDS = [
   "company",
   "other",
 ];
+// A field compared with what the attached documents say (infra/document-fields.js): where it is in the
+// registration, what it is and the kinds of page that show it
+const comparedField = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  field: z.string().min(1),
+  type: z.enum(documentFields.types),
+  kinds: z.array(z.enum(ATTACHMENT_KINDS)).min(1),
+});
 // A registration has a handful of linked people; more than this is not a couple's, nor a company's
 // representatives
 const MAX_LINKED = 2;
@@ -313,7 +323,8 @@ const profileSchema = z.object({
   // name ("{name}") among the clients of the contract's seller ("{seller}"), then among everyone's, and
   // read by the document the search gives ("{document}"), which never leaves this file. Of the
   // registration only marks leave: which required field is blank, how many reference contacts there are,
-  // which document is not attached. No value of any field leaves.
+  // which document is not attached, which field a document does not bear out. No value of any field
+  // leaves.
   registration: z
     .object({
       search: z.object({
@@ -332,7 +343,9 @@ const profileSchema = z.object({
         // company, what cannot be blank in it, the kinds of the linked people (linked) who represent
         // it, whose own registration is read like a spouse's, and what it has to have attached, like
         // attachments.required. "inRepresentative" are the kinds that also count when they are in a
-        // representative's own registration. None of a person's rules applies to a company.
+        // representative's own registration. "compare" are the company's own fields to set against the
+        // documents; its representatives' are the ones of detail.compare. None of a person's rules
+        // applies to a company.
         company: z
           .object({
             field: fieldPath,
@@ -351,6 +364,7 @@ const profileSchema = z.object({
                 }),
               )
               .min(1),
+            compare: z.array(comparedField).optional(),
           })
           .optional(),
         required: z.array(markedField).min(1),
@@ -366,10 +380,17 @@ const profileSchema = z.object({
           })
           .optional(),
         // The second address: blank, incomplete, or a copy of the first when every pair of sameAs
-        // (second, first) has the same value
+        // (second, first) has the same value. A field with a label is named when it is what lacks.
         secondAddress: z
           .object({
-            fields: z.array(fieldPath).min(1),
+            fields: z
+              .array(
+                z.union([
+                  fieldPath,
+                  z.object({ label: z.string().min(1), field: fieldPath }),
+                ]),
+              )
+              .min(1),
             sameAs: z.array(z.tuple([fieldPath, fieldPath])).default([]),
           })
           .optional(),
@@ -394,6 +415,10 @@ const profileSchema = z.object({
             spouseRequired: z.array(markedField).default([]),
           })
           .optional(),
+        // What of a person's registration is set against the attached documents. With it the
+        // attachments of every client are read, and not only of who has a document missing, until
+        // every field is found in one of them.
+        compare: z.array(comparedField).optional(),
       }),
       attachments: z.object({
         path: z.string().startsWith("/"),
@@ -404,8 +429,8 @@ const profileSchema = z.object({
         // The system's attachment type to the app's kind; a type left out is "other"
         kinds: z.record(z.string(), z.enum(ATTACHMENT_KINDS)),
         // Where the file of an attachment is, to read the documents when a required one is not
-        // there by its type. A file is read from the system's own host or from one of "hosts", and
-        // from nowhere else. Its address never leaves this file.
+        // there by its type or a field is compared with them. A file is read from the system's own
+        // host or from one of "hosts", and from nowhere else. Its address never leaves this file.
         file: z
           .object({
             url: fieldPath,
@@ -2103,59 +2128,104 @@ async function connect() {
     return { at: since.toISOString(), files, undated };
   }
 
-  // What is still missing of a person's documents once the attachments are read, one file at a time
-  // and only until every missing document is found: settleMissing tells it. The text read stays here:
-  // only the kinds of document recognized leave. With a looker (infra/vision.js), a file with a page no
-  // word recognizes, or with more pages than the reader reads, is shown to a model, which answers with
-  // kinds too.
-  async function readDocuments(addresses, missing, reader, vision, signal) {
+  // What the attachments tell once they are read, one file at a time and only while there is something to
+  // look for: a required document not there by its type (missing, told by settleMissing) or a field of
+  // the registration no document showed yet (comparison). The client's own files come first; the ones of
+  // the people linked to it are read for what may be in them. The text read stays here: only the kinds
+  // of document recognized and a word for each field compared leave. With a looker (infra/vision.js), a
+  // file of the client with a page no word recognizes, or with more pages than the reader reads, is
+  // shown to a model, which answers with kinds too.
+  async function readDocuments({
+    holder,
+    linked,
+    missing,
+    comparison,
+    reader,
+    vision,
+    signal,
+  }) {
     const { recognize } = registrationSettings().attachments;
-    // One per file read: { kinds, settled, seen }, or null for a file that could not be read. kinds
-    // are the documents recognized in its pages (a file may hold more than one); settled says every
-    // page of it was read and recognized; seen, that the model looked at it.
-    const files = [];
-    const settle = (complete) =>
-      settleMissing(missing, { files, complete }, recognize, vision?.kinds);
+    const files = [holder, ...linked].flatMap((person, index) =>
+      person.addresses.map((address, position) => ({
+        address,
+        filedAs: person.kinds[position],
+        linked: index > 0,
+        // Past the first ones of each person a file is never read, and stays unsettled
+        skipped: position >= MAX_FILES_READ,
+        // Null until it is tried, then whether it could be read
+        read: null,
+        // The documents recognized in its pages: a file may hold more than one
+        kinds: [],
+        // Whether what the file holds is told, so that nothing missing can be in it
+        settled: false,
+        seen: false,
+        suggested: [],
+      })),
+    );
+    // The pages read, to set the registration against
+    const pages = [];
+    const settle = () =>
+      settleMissing(missing, files, recognize, vision?.kinds);
+    const isMissing = (inLinked) =>
+      settle().missingAttachments.some(
+        (rule) => !inLinked || rule.inLinked.length > 0,
+      );
+    const unshown = () =>
+      comparison.compare(pages).filter(({ state }) => state !== "matches");
 
-    for (const address of addresses.slice(0, MAX_FILES_READ)) {
+    for (const file of files) {
       signal?.throwIfAborted();
 
-      const bytes = address === null ? null : await fetchFile(address, signal);
+      if (
+        file.skipped ||
+        !(
+          isMissing(file.linked) ||
+          unshown().some(({ inLinked }) => inLinked || !file.linked)
+        )
+      ) {
+        continue;
+      }
+
+      const bytes =
+        file.address === null ? null : await fetchFile(file.address, signal);
       const document =
         bytes &&
         (await reader.read(bytes, {
           recognized: (text) => recognizePage(text, recognize) !== null,
+          // The form of an app's card is text, and what fills it in is a picture
+          lacks: (text) => {
+            const page = pageOf({ text, sure: text }, file, recognize);
+
+            return comparison
+              .compare([page])
+              .some(
+                ({ state, kinds }) =>
+                  state !== "matches" && kinds.includes(page.kind),
+              );
+          },
         }));
 
+      file.read = Boolean(document);
+
       if (!document) {
-        files.push(null);
         continue;
       }
 
-      const kinds = document.pages.map((page) =>
-        recognizePage(page, recognize),
-      );
+      const read = document.pages.map((page) => pageOf(page, file, recognize));
 
-      const file = {
-        kinds: [...new Set(kinds.filter(Boolean))],
-        settled: document.complete && kinds.every(Boolean),
-        seen: false,
-      };
-
-      files.push(file);
-
-      if (settle(false).missingAttachments.length === 0) {
-        break;
-      }
+      pages.push(...read);
+      file.kinds = kindsOf(read);
+      file.settled = isSettled(document, read);
 
       // The words left a page untold, and what is missing may be in it: the model looks at the file.
       // Only when it can name something still missing: with nothing but a document it does not tell
       // (whose identity card it is), its answer would change nothing, and the file stays here.
       const seen =
         vision &&
+        !file.linked &&
         document.pageCount <= vision.maxPages &&
         !file.settled &&
-        settle(false).missingAttachments.some(({ kinds }) =>
+        settle().missingAttachments.some(({ kinds }) =>
           kinds.some((kind) => vision.says.includes(kind)),
         )
           ? await vision.look(bytes, { signal })
@@ -2168,24 +2238,24 @@ async function connect() {
         file.kinds = [...new Set([...file.kinds, ...seen.kinds])];
         file.settled = seen.settled;
         file.seen = true;
-
-        if (settle(false).missingAttachments.length === 0) {
-          break;
-        }
       }
     }
 
-    // With files left unread, what is missing may be in one of them
-    const marks = settle(
-      files.length === addresses.length && addresses.length <= MAX_FILES_READ,
-    );
-    const suggested = new Set(files.flatMap((file) => file?.suggested ?? []));
+    const { missingAttachments } = settle();
+    const suggested = new Set(files.flatMap((file) => file.suggested));
 
     return {
-      ...marks,
-      documentsSuggested: marks.missingAttachments
+      missingAttachments,
+      documentsRead: files.filter(({ read }) => read === true).length,
+      documentsUnread: files.filter(({ read }) => read === false).length,
+      documentsSeen: files.filter(({ seen }) => seen).length,
+      documentsSuggested: missingAttachments
         .filter(({ kinds }) => kinds.some((kind) => suggested.has(kind)))
         .map(({ id }) => id),
+      misfiled: misfiledAmong(files),
+      compared: comparison
+        .compare(pages)
+        .map(({ id, label, of, state }) => ({ id, label, of, state })),
     };
   }
 
@@ -2240,23 +2310,29 @@ async function connect() {
 
     const marks = registrationMarks(settings, holder, linked, company);
 
-    // A required document that is not there by its type may be there under another type, or inside
-    // a file with more than one document: with a reader, the person's attachments are read to tell
+    const comparison = comparisonOf(settings, holder, linked, company);
+
+    // A required document that is not there by its type may be there under another type, inside a file
+    // with more than one document or in the registration of somebody linked to the client: with a
+    // reader, the attachments are read to tell. So they are when the profile has fields to compare with
+    // what the documents say.
     if (
       reader &&
       settings.attachments.file &&
       settings.attachments.recognize.length > 0 &&
-      marks.missingAttachments?.length > 0
+      (marks.missingAttachments.length > 0 || comparison.compare([]).length > 0)
     ) {
       Object.assign(
         marks,
-        await readDocuments(
-          holder.addresses,
-          marks.missingAttachments,
+        await readDocuments({
+          holder,
+          linked,
+          missing: marks.missingAttachments,
+          comparison,
           reader,
           vision,
           signal,
-        ),
+        }),
       );
     }
 
@@ -3165,6 +3241,7 @@ function registrationMarks({ detail, attachments }, holder, linked, company) {
     spouse: null,
     representative: null,
     secondAddress: null,
+    secondAddressLacks: [],
     phones: null,
     referenceContacts: null,
     minimumReferences: null,
@@ -3194,14 +3271,15 @@ function registrationMarks({ detail, attachments }, holder, linked, company) {
 
   if (detail.secondAddress) {
     const { fields, sameAs } = detail.secondAddress;
-    const filled = fields.filter(
-      (field) => !isBlank(requireField(record, field)),
-    ).length;
+    const blank = fields.filter((entry) =>
+      isBlank(requireField(record, entry.field ?? entry)),
+    );
 
-    if (filled === 0) {
+    if (blank.length === fields.length) {
       marks.secondAddress = "blank";
-    } else if (filled < fields.length) {
+    } else if (blank.length > 0) {
       marks.secondAddress = "partial";
+      marks.secondAddressLacks = blank.flatMap(({ label }) => label ?? []);
     } else {
       marks.secondAddress =
         sameAs.length > 0 &&
@@ -3259,14 +3337,127 @@ function registrationMarks({ detail, attachments }, holder, linked, company) {
         !attached.includes(rule) &&
         !linkedKinds.some((kind) => rule.inLinked.includes(kind)),
     )
-    .map(({ id, label, anyOf }) => ({
+    .map(({ id, label, anyOf, inLinked }) => ({
       id,
       label,
       kinds: anyOf,
-      certain: !spare,
+      inLinked,
+      // It may be under the wrong type in the other registration too
+      certain: !spare && !(inLinked.length > 0 && linkedKinds.length > 0),
     }));
 
   return marks;
+}
+
+// What of the registration is set against the documents: compare(pages) gives one
+// { id, label, of, kinds, inLinked, state } for each field filled in, with nothing read for a start.
+// Of a company, its own fields and its representatives' ("of"), and the documents of both may be in
+// either registration (inLinked); of a person, the client's fields and files alone.
+function comparisonOf({ detail }, holder, linked, company) {
+  const fieldsOf = ({ record }, fields = []) =>
+    fields.map((field) => ({
+      ...field,
+      value: requireField(record, field.field),
+    }));
+  const subjects = company
+    ? [
+        { fields: fieldsOf(holder, detail.company.compare), of: null },
+        ...linked.map((person) => ({
+          fields: fieldsOf(person, detail.compare),
+          of: "representative",
+        })),
+      ]
+    : [{ fields: fieldsOf(holder, detail.compare), of: null }];
+  const everyone = [
+    ...subjects.map(({ fields }) => fields),
+    ...(company
+      ? []
+      : linked.map((person) => fieldsOf(person, detail.compare))),
+  ];
+  const valuesOf = (types, except) =>
+    everyone
+      .filter((fields) => fields !== except)
+      .flat()
+      .filter(({ type, value }) => types.includes(type) && !isBlank(value))
+      .map(({ value }) => value);
+
+  return {
+    compare: (pages) =>
+      subjects.flatMap(({ fields, of }) =>
+        documentFields
+          .compare(fields, pages, {
+            names: valuesOf(["name", "parent"], fields),
+            numbers: valuesOf(["number", "taxpayer"], fields),
+          })
+          .map((result) => ({
+            ...result,
+            of,
+            kinds: fields.find(({ id }) => id === result.id).kinds,
+            inLinked: company,
+          })),
+      ),
+  };
+}
+
+// A page as the comparison takes it: its kind by its words or, when they do not tell, by the type the
+// file was sent under
+function pageOf({ number, text, sure }, { filedAs }, recognize) {
+  const kind = recognizePage(text, recognize);
+
+  return { number, text, sure, kind: kind ?? filedAs, known: kind !== null };
+}
+
+function kindsOf(pages) {
+  return [
+    ...new Set(pages.filter(({ known }) => known).map(({ kind }) => kind)),
+  ];
+}
+
+// Whether the pages read tell everything a file holds. Of a file read whole, every page is recognized.
+// Of a long one, read at its two ends, both ends are of the same document, and so is what is between
+// them: twenty pages of articles of association are not a proof of address.
+function isSettled({ complete, pageCount }, pages) {
+  if (complete) {
+    return pages.every(({ known }) => known);
+  }
+
+  const known = pages.filter((page) => page.known);
+
+  return (
+    kindsOf(pages).length === 1 &&
+    known.some(({ number }) => number <= pageCount / 2) &&
+    known.some(({ number }) => number > pageCount / 2)
+  );
+}
+
+// The attachments sent under the type of a document they do not hold, each pair of types once:
+// { filed_as, holds }. Only of a file told to its last page, or the document may be in the page nobody
+// recognized. A person's own papers count as one ("CPF" for an identity card), and so do a
+// marriage certificate and what is annotated on it.
+const SAME_PAPERS = new Map([
+  ["tax_id", "identity"],
+  ["spouse_identity", "identity"],
+  ["annotation", "marriage_certificate"],
+]);
+
+function misfiledAmong(files) {
+  const papersOf = (kind) => SAME_PAPERS.get(kind) ?? kind;
+  const misfiled = files
+    .filter(
+      ({ filedAs, kinds, settled }) =>
+        settled &&
+        filedAs !== "other" &&
+        kinds.some((kind) => kind !== "other") &&
+        !kinds.map(papersOf).includes(papersOf(filedAs)),
+    )
+    .map(({ filedAs, kinds }) => ({
+      filed_as: filedAs,
+      holds: kinds.filter((kind) => kind !== "other").sort(),
+    }));
+
+  return [
+    ...new Map(misfiled.map((file) => [JSON.stringify(file), file])).values(),
+  ];
 }
 
 // How the attached documents are read is left out: it changes only what is said of a registration with
@@ -3292,39 +3483,35 @@ function registrationVersionOf(registration) {
     .slice(0, 8);
 }
 
-// What is still missing once attachments were read: files has one { kinds, settled } per file read, or
-// null for a file that could not be read, and complete says every file of the person is among them. A
-// document found in a file, whatever the type of the file, is not missing. One not found is certainly
-// missing when it already was by the types, or when every file was read and recognized as something
-// else; with a file unread or not recognized, it may be there. A rule about a kind no word recognizes
-// and the model does not tell (whose document it is, for one) stays as the types left it.
-function settleMissing(
-  missing,
-  { files, complete },
-  recognize,
-  seenKinds = [],
-) {
+// What is still missing once attachments were read: files has { kinds, settled, linked } of every
+// attachment, the ones not read among them. A document found in a file, whatever the type of the file, is
+// not missing. One not found is certainly missing when it already was by the types, or when every file it
+// may be in was read and recognized as something else; with a file unread or not recognized, it may be
+// there. A document that counts in the registration of somebody linked to the client (inLinked) may be in
+// the files of both. A rule about a kind no word recognizes and the model does not tell (whose document
+// it is, for one) stays as the types left it.
+function settleMissing(missing, files, recognize, seenKinds = []) {
   const recognizable = new Set([
     ...recognize.map(({ kind }) => kind),
     ...seenKinds,
   ]);
-  const found = new Set(files.flatMap((file) => file?.kinds ?? []));
-  const everythingSettled =
-    complete && files.every((file) => file?.settled === true);
+  const holds = (rule, file) =>
+    file.kinds.some((kind) =>
+      (file.linked ? rule.inLinked : rule.kinds).includes(kind),
+    );
 
   return {
     missingAttachments: missing
-      .filter(({ kinds }) => !kinds.some((kind) => found.has(kind)))
+      .filter((rule) => !files.some((file) => holds(rule, file)))
       .map((rule) => ({
         ...rule,
         certain:
           rule.certain ||
-          (everythingSettled &&
-            rule.kinds.every((kind) => recognizable.has(kind))),
+          (rule.kinds.every((kind) => recognizable.has(kind)) &&
+            files
+              .filter((file) => !file.linked || rule.inLinked.length > 0)
+              .every(({ settled }) => settled)),
       })),
-    documentsRead: files.filter(Boolean).length,
-    documentsUnread: files.filter((file) => file === null).length,
-    documentsSeen: files.filter((file) => file?.seen).length,
   };
 }
 

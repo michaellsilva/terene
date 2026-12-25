@@ -104,7 +104,11 @@ describe("GET /bot/auditoria", () => {
                   id: "mother_name",
                   label: "Nome da mãe",
                 },
-                { kind: "second_address", state: "blank" },
+                {
+                  kind: "second_address",
+                  state: "partial",
+                  lacks: ["Bairro", "CEP"],
+                },
                 { kind: "reference_contacts", count: 1, minimum: 2 },
                 {
                   kind: "missing_attachment",
@@ -116,6 +120,13 @@ describe("GET /bot/auditoria", () => {
                   kind: "missing_attachment",
                   id: "identity",
                   label: "Documento de identidade",
+                  certain: false,
+                },
+                {
+                  kind: "different_field",
+                  id: "name",
+                  label: "Nome",
+                  of: "representative",
                   certain: false,
                 },
               ],
@@ -130,7 +141,19 @@ describe("GET /bot/auditoria", () => {
             "approved",
             null,
             null,
-            { verdict: "clear", at: READ_AT },
+            {
+              verdict: "clear",
+              facts: {
+                person: "found",
+                compared: [
+                  { id: "name", label: "Nome", state: "matches" },
+                  { id: "birth_date", label: "Nascimento", state: "matches" },
+                  { id: "identity_number", label: "RG", state: "unread" },
+                ],
+                misfiled: [{ filed_as: "identity", holds: ["address_proof"] }],
+              },
+              at: READ_AT,
+            },
           ],
           [
             3,
@@ -239,6 +262,10 @@ describe("GET /bot/auditoria", () => {
           "Falta anexar: certidão de nascimento Documento não anexado 1",
         );
         expect(text).toContain("Nome da mãe em branco Cadastro incompleto 1");
+        // Counted by the finding alone, whatever each address lacks
+        expect(text).toContain(
+          "Endereço secundário incompleto Cadastro incompleto 1",
+        );
         expect(text).not.toContain(
           "Conferir nos anexos: documento de identidade Documento",
         );
@@ -252,12 +279,22 @@ describe("GET /bot/auditoria", () => {
           "Com achados 1 contrato Código Identificador Corretor Atendente Auditoria Residencial Alfa 1 contrato",
         );
         expect(text).toContain(
-          "QD 01 LT 02 Corretor Um Atendente Ana Nome da mãe em branco Endereço secundário em branco 1 contato de referência (mínimo 2) Falta anexar: certidão de nascimento Conferir nos anexos: documento de identidade Cadastro lido em 01/12 às 14h00",
+          "QD 01 LT 02 Corretor Um Atendente Ana Nome da mãe em branco Endereço secundário incompleto: falta bairro e CEP 1 contato de referência (mínimo 2) Falta anexar: certidão de nascimento Conferir nos anexos: documento de identidade Parece diferente no documento: nome do representante Cadastro lido em 01/12 às 14h00",
         );
         expect(text).not.toContain("QD 01 LT 01");
         // No approved contract here has its chat read: nothing to set next to the reviewers
         expect(text).not.toContain("Auditoria e conferentes");
         expect(html).not.toContain("Cliente Secreto");
+      });
+
+      test("Shows what the reading of the documents told besides the findings", async () => {
+        const text = textOf(
+          await getPage("/bot/auditoria?periodo=all&resultado=clear"),
+        );
+
+        expect(text).toContain(
+          "QD 01 LT 01 Corretor Um Atendente Ana Sem achados Confere com os documentos: nome e nascimento Não deu para ler nos documentos: RG Anexo com o tipo trocado: comprovante de endereço, guardado como documento de identidade Cadastro lido em 01/12 às 14h00",
+        );
       });
 
       test("Shows why the audit could not tell", async () => {
@@ -346,7 +383,7 @@ describe("GET /bot/auditoria", () => {
           "Cadastro lido em 01/12 às 14h00, antes da aprovação",
         );
         expect(text).toMatch(
-          /QD 01 LT 01 Corretor Um Atendente Ana Sem achados Cadastro lido em \d\d\/\d\d às \d\dh\d\d 1 QD 01 LT 02/,
+          /QD 01 LT 01 Corretor Um Atendente Ana Sem achados Confere com os documentos: .* documento de identidade Cadastro lido em \d\d\/\d\d às \d\dh\d\d 1 QD 01 LT 02/,
         );
         expect(text).not.toContain("QD 02 LT 01");
         expect(html).toContain(
