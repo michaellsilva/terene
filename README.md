@@ -275,15 +275,17 @@ A barra do topo tem, para administradores, o link do bot de conferência (`/bot`
 1. Procura a pessoa pelo nome do cliente, exatamente como está no contrato, entre os clientes do vendedor do contrato; se não achar, entre os de todos. O contrato não traz o código do cliente. Sem ninguém com o nome ou com duas pessoas com o mesmo nome, o resultado é "Não deu para dizer", com o motivo.
 2. Lê o cadastro e a lista de anexos da pessoa e, quando ela é casada ou tem união estável, os do cônjuge vinculado. Quando o cliente é uma empresa, lê os do representante legal vinculado.
 
-Do cadastro só saem marcas, nunca um valor: qual campo obrigatório está em branco, se o endereço secundário está em branco, pela metade ou igual ao principal, quantos contatos de referência há, se o e-mail tem formato de e-mail, quais documentos não estão anexados. CPF, RG, telefone, endereço e o endereço dos arquivos não são guardados nem escritos em log.
+Do cadastro só saem marcas, nunca um valor: qual campo obrigatório está em branco, se o endereço secundário está em branco, pela metade (e o que falta nele) ou igual ao principal, quantos contatos de referência há, se o e-mail tem formato de e-mail, quais documentos não estão anexados e, de cada campo comparado com os documentos, só se confere, se parece diferente ou se não deu para ler. CPF, RG, telefone, endereço e o endereço dos arquivos não são guardados nem escritos em log.
 
 Os achados:
 
 - **Cadastro incompleto**: campo obrigatório em branco; regime de bens (ou outro campo do casal) em branco; cônjuge não vinculado ou com campo em branco no cadastro dele; endereço secundário em branco, incompleto ou igual ao principal; menos contatos de referência que o mínimo. Contam como contato de referência os telefones do tipo de referência e, dos outros, todos menos um, que é o do próprio cliente.
 - **Empresa (pessoa jurídica)**: o cadastro de uma empresa segue regras próprias, e nenhuma das de pessoa física (estado civil, certidões, nome da mãe...). Contam os campos obrigatórios da empresa, o representante legal vinculado, o endereço secundário, os contatos de referência, o formato do e-mail e os documentos da empresa: contrato social, documento de identidade do representante (também vale quando está no cadastro do próprio representante) e comprovante de endereço. Que o contrato social dê ao sócio poderes para comprar em nome da empresa não é conferido: poucos contratos sociais dizem isso com todas as letras.
-- **Documento não anexado**: pelo tipo que cada anexo recebeu. Como as pessoas escolhem qualquer tipo para qualquer documento, a falta só é certa quando não sobra anexo: cada um é o documento de outra regra. Sobrando um (o segundo de um tipo, ou um de um tipo que nenhuma regra pede), o achado vira "Conferir nos anexos" e, sozinho, deixa o contrato em "Não deu para dizer". O documento do cônjuge também vale quando está no cadastro do próprio cônjuge. Quando o perfil diz como reconhecer cada documento, o worker lê os anexos para tirar a dúvida (veja "Leitura dos anexos").
+- **Documento não anexado**: pelo tipo que cada anexo recebeu. Como as pessoas escolhem qualquer tipo para qualquer documento, a falta só é certa quando não sobra anexo: cada um é o documento de outra regra. Sobrando um (o segundo de um tipo, ou um de um tipo que nenhuma regra pede), o achado vira "Conferir nos anexos" e, sozinho, deixa o contrato em "Não deu para dizer". O documento do cônjuge também vale quando está no cadastro do próprio cônjuge, e o de uma empresa quando está no do representante, onde o perfil diz (`inSpouse`, `inRepresentative`). Quando o perfil diz como reconhecer cada documento, o worker lê os anexos para tirar a dúvida (veja "Leitura dos anexos").
 
-O que o cadastro tem de ter fica no perfil do sistema de origem, em `registration` (veja `tests/fake-source.profile.json`): os campos obrigatórios, os do casal e os do cônjuge, o endereço secundário, o mínimo de contatos e os documentos de cada estado civil e, em `registration.detail.company`, as regras de empresa. Mudar essa seção faz a auditoria recomeçar, menos as regras de empresa: o cadastro de uma empresa é lido de novo a cada rodada, e mudá-las não refaz o de ninguém mais. Sem ela, a rodada para logo, com o aviso de que o perfil não tem as consultas do cadastro.
+- **Diferente no documento**: um campo do cadastro que um documento da própria pessoa mostra de outro jeito (veja "Comparar o cadastro com os documentos"). Nunca é certo: aparece como "Parece diferente no documento" e, sozinho, deixa o contrato em "Não deu para dizer", para uma pessoa olhar.
+
+O que o cadastro tem de ter fica no perfil do sistema de origem, em `registration` (veja `tests/fake-source.profile.json`): os campos obrigatórios, os do casal e os do cônjuge, o endereço secundário, o mínimo de contatos e os documentos de cada estado civil e, em `registration.detail.company`, as regras de empresa. Um campo do endereço secundário com `label` (`{ "label": "CEP", "field": "..." }`) é dito pelo nome quando é o que falta. Mudar essa seção faz a auditoria recomeçar, menos as regras de empresa: o cadastro de uma empresa é lido de novo a cada rodada, e mudá-las não refaz o de ninguém mais. Sem ela, a rodada para logo, com o aviso de que o perfil não tem as consultas do cadastro.
 
 A rodada lê só os contratos aprovados no dia em que foi pedida e que ainda estão aprovados (Aprovado ou Aprovado com pendência). A hora da aprovação é desde quando o contrato está no status, como o sistema de origem diz (`contractList.fields.statusSince` no perfil); sem ela, vale a hora em que o Terene viu o contrato mudar para aprovado. As aprovações chegam com as leituras e com o "Atualizar fila", que também roda de hora em hora: um contrato aprovado depois da última fica para a próxima vez que alguém clicar no botão.
 
@@ -296,9 +298,9 @@ O cadastro de um contrato em andamento só é lido quando alguém manda o contra
 
 ### Leitura dos anexos
 
-Um documento que falta pelo tipo dos anexos muitas vezes está lá: anexado com outro tipo, ou dentro de um arquivo com vários documentos. Para dizer, o worker lê os anexos da pessoa, um arquivo de cada vez, e para assim que acha tudo o que faltava. Só os contratos com documento faltando são lidos, e só no worker: as páginas do app não carregam o leitor.
+Um documento que falta pelo tipo dos anexos muitas vezes está lá: anexado com outro tipo, ou dentro de um arquivo com vários documentos. Para dizer, o worker lê os anexos da pessoa, um arquivo de cada vez, e para assim que acha tudo o que faltava. Só os contratos com documento faltando são lidos (todos, quando o perfil tem campos a comparar), e só no worker: as páginas do app não carregam o leitor. O que pode estar no cadastro do cônjuge ou do representante é procurado também nos anexos dele, depois dos do cliente.
 
-A leitura acontece na máquina do worker e na memória: o arquivo não é gravado em disco nem mandado para outro serviço. Foto (JPEG, PNG) e PDF são lidos; de um PDF, o texto do próprio arquivo e, nas páginas escaneadas, o da imagem (`infra/documents.js`: `pdfjs-dist` desenha a página, `tesseract.js` lê, com o modelo de português que vem no pacote, e acerta o lado de uma foto tirada com o celular deitado). O texto lido não sai do conector: dele fica só qual documento cada página é.
+A leitura acontece na máquina do worker e na memória: o arquivo não é gravado em disco nem mandado para outro serviço. Foto (JPEG, PNG) e PDF são lidos; de um PDF, o texto do próprio arquivo e, nas páginas escaneadas, o da imagem (`infra/documents.js`: `pdfjs-dist` desenha a página, `tesseract.js` lê, com o modelo de português que vem no pacote, e acerta o lado de uma foto tirada com o celular deitado). De um PDF com mais de 6 páginas são lidas as 4 primeiras e as 2 últimas. O texto lido não sai do conector: dele fica só qual documento cada página é.
 
 No perfil, em `registration.attachments`:
 
@@ -309,14 +311,35 @@ O que muda no achado:
 
 - O documento foi reconhecido num anexo, qualquer que seja o tipo dele: não falta.
 - Todos os anexos foram lidos por inteiro, cada página é outro documento, e o que falta não apareceu: "Falta anexar", com certeza.
-- Um arquivo não pôde ser lido (outro formato, mais de 15 MB, fora dos servidores do perfil, mais de 90 segundos), tem mais de 6 páginas, uma página não foi reconhecida ou a pessoa tem mais de 12 anexos: continua "Conferir nos anexos".
+- Um arquivo não pôde ser lido (outro formato, mais de 15 MB, fora dos servidores do perfil, mais de 90 segundos), uma página não foi reconhecida ou a pessoa tem mais de 12 anexos: continua "Conferir nos anexos".
+- Um arquivo com mais de 6 páginas conta como lido quando o começo e o fim são do mesmo documento: um contrato social de 20 páginas não esconde um comprovante de endereço. Com pontas diferentes, ou uma que não foi reconhecida, continua "Conferir nos anexos".
 - De quem é um documento de identidade, a leitura não diz: o documento do cônjuge continua como os tipos deixaram.
 
-Com o modelo com visão ligado, o arquivo com uma página não reconhecida, ou com mais de 6 páginas, ainda passa por ele antes de ficar em "Conferir nos anexos": veja abaixo.
+Com o modelo com visão ligado, o arquivo com uma página não reconhecida, ou o de mais de 6 páginas que as pontas não resolveram, ainda passa por ele antes de ficar em "Conferir nos anexos": veja abaixo. Os anexos do cônjuge e do representante só são lidos na máquina: o modelo não os vê.
 
-A leitura só responde se o documento está nos anexos. Se ele está vencido, ilegível ou diferente do cadastro, continua com os conferentes. Sem `file` ou sem `recognize` no perfil, nada é lido e a auditoria fica só com os tipos. Mudar essas duas partes do perfil não faz a auditoria recomeçar: os contratos com documento faltando já voltam a ser lidos.
+Um anexo guardado com o tipo de outro documento aparece ao lado do contrato ("Anexo com o tipo trocado: comprovante de endereço, guardado como documento de identidade"), sem ser um achado, porque é comum. Só é dito dos arquivos lidos.
 
-Durante a leitura o worker usa perto de 1 GB de memória e, por contrato com documento faltando, de alguns segundos a um minuto.
+Se um documento está vencido ou ilegível, a leitura não diz: continua com os conferentes. Sem `file` ou sem `recognize` no perfil, nada é lido e a auditoria fica só com os tipos. Mudar essas duas partes do perfil não faz a auditoria recomeçar: os contratos com documento faltando já voltam a ser lidos.
+
+Durante a leitura o worker usa perto de 1 GB de memória e, por contrato lido, de alguns segundos a um minuto.
+
+### Comparar o cadastro com os documentos
+
+Com `registration.detail.compare` no perfil, a auditoria põe campos do cadastro ao lado do que os documentos dizem (`infra/document-fields.js`). Cada campo tem `id`, `label`, `field`, `type` e `kinds`, os documentos em que ele aparece:
+
+| `type`     | O que é                      | "Parece diferente" quando o documento mostra                   |
+| ---------- | ---------------------------- | -------------------------------------------------------------- |
+| `name`     | Nome da pessoa ou da empresa | O mesmo nome com uma palavra escrita de outro jeito            |
+| `parent`   | Nome da mãe ou do pai        | O mesmo, a não ser que seja o nome de outra pessoa do cadastro |
+| `number`   | RG, CNPJ                     | O número com um dígito trocado                                 |
+| `taxpayer` | CPF                          | Outro CPF válido, que não é de ninguém do cadastro             |
+| `date`     | Nascimento                   | A data com um dígito trocado, ou com o dia no lugar do mês     |
+| `email`    | E-mail                       | O e-mail com até dois caracteres diferentes                    |
+
+- A resposta de cada campo é uma só palavra: confere, parece diferente ou não deu para ler. Nenhum valor sai do conector. Um campo em branco não é comparado: já é um achado.
+- A leitura local serve mais para confirmar do que para acusar: não achar um valor numa foto não diz nada, e fica como "Não deu para ler". Para "parece diferente", as palavras precisam ter sido lidas com certeza, numa página que o perfil reconhece e, nos números e nas datas, num documento que mostra o nome da pessoa.
+- De uma empresa, `registration.detail.company.compare` tem os campos dela, e os de `detail.compare` valem para o representante. Os documentos dos dois são procurados nos dois cadastros. Os dados do cônjuge não são comparados.
+- Com a comparação ligada, a auditoria lê os anexos de todos os contratos, até achar todos os campos, e demora mais: uns 5 segundos de pausa e o tempo da leitura por arquivo. Mudar `detail.compare` faz a auditoria recomeçar.
 
 ### Modelo com visão
 
