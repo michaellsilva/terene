@@ -303,6 +303,242 @@ function distance(first, second) {
   return rows[first.length][second.length];
 }
 
+// Whether two texts are the same person's name: the same words in the same order, whatever the accents,
+// the capitals and the particles. One word alone is not a name.
+function sameName(first, second) {
+  const words = nameWords(first);
+
+  return (
+    words.length >= 2 &&
+    !words.includes(UNSURE) &&
+    words.join(" ") === nameWords(second).join(" ")
+  );
+}
+
+// Whether two names may be one person's, one of them misspelt or changed by a marriage: the same first
+// name, give or take a letter or two in a long one, and at least one other word in common
+function resemblesName(first, second) {
+  const [one, ...rest] = nameWords(first);
+  const [other, ...others] = nameWords(second);
+
+  if (one === undefined || other === undefined || one === UNSURE) {
+    return false;
+  }
+
+  const shorter = Math.min(one.length, other.length);
+  const slips = shorter >= LONG_FIRST_NAME ? 2 : shorter >= 4 ? 1 : 0;
+
+  return (
+    distance(one, other) <= slips &&
+    rest.some((word) => word !== UNSURE && others.includes(word))
+  );
+}
+
+// Whether two texts are the same number, by their digits: a CPF with or without its dots
+function sameNumber(first, second) {
+  return digitsOf(first) !== "" && digitsOf(first) === digitsOf(second);
+}
+
+// Whether a document prints, in the place of what a registration has in a field, something else, and not
+// the same thing written another way. what: one of the fills; kept: the registration's value, as it
+// came; printed: the document's, as filledValue gives it. The same thing: a number with the same digits,
+// whatever the dots and the zeros in front; the issuer of a card with the same words, or with some of
+// them ("SSP" is "SSP/AL"); a date on the same day; a name with the same words, whatever the accents and
+// the particles. A document that prints only the beginning of what the registration has (a long name
+// cut where the card ends, a number without its last digit) does not say the rest is wrong. A date
+// the registration keeps in a way nobody here reads is left alone. Of the person's own name, "printed"
+// is the one namesNow tells, and fewer words are another name (who divorces often goes back to a
+// shorter one): only a last word cut in the middle is the card ending.
+function printsAnother(what, kept, printed) {
+  switch (what) {
+    case "identity_number": {
+      const has = withoutZeros(digitsOf(kept));
+      const shows = withoutZeros(digitsOf(printed));
+
+      return shows !== "" && !has.startsWith(shows);
+    }
+    case "identity_issuer": {
+      const has = issuerWords(kept);
+      const shows = issuerWords(printed);
+
+      return (
+        shows.length > 0 &&
+        has.join("") !== shows.join("") &&
+        !has.every((word) => shows.includes(word)) &&
+        !shows.every((word) => has.includes(word))
+      );
+    }
+    case "birth_date": {
+      const has = dateOf(kept);
+      const shows = dateOf(printed);
+
+      return has !== null && shows !== null && has !== shows;
+    }
+    case "name": {
+      const has = nameWords(kept);
+      const shows = nameWords(printed);
+      const last = shows.length - 1;
+      const cut =
+        last < has.length &&
+        shows.slice(0, last).every((word, index) => word === has[index]) &&
+        has[last] !== shows[last] &&
+        has[last].startsWith(shows[last]);
+
+      return shows.length >= 2 && has.join(" ") !== shows.join(" ") && !cut;
+    }
+    case "mother_name":
+    case "father_name": {
+      const has = nameWords(kept).join(" ");
+      const shows = nameWords(printed);
+
+      return shows.length >= 2 && !has.startsWith(shows.join(" "));
+    }
+    default:
+      return false;
+  }
+}
+
+// "SSP/AL" is "SSP" and "AL"
+function issuerWords(text) {
+  return plainOf(text).match(/[A-Z0-9]+/g) ?? [];
+}
+
+// What was read of a document, as a value fit for a field of a registration, or null when it does not
+// look like one: a model that reads a photo may give a word of the form in the place of the value. what:
+// "identity_number", "identity_issuer", "birth_date" (YYYY-MM-DD, of somebody of at least 16) or a
+// name, the person's own ("name") or a parent's ("mother_name", "father_name").
+const FILLED = {
+  name: nameOf,
+  identity_number: (text) =>
+    /^[\dA-Z][\dA-Z ./-]{3,19}$/i.test(text) && digitsOf(text).length >= 4
+      ? text.toUpperCase()
+      : null,
+  identity_issuer: (text) =>
+    /^[A-Z][A-Z ./-]{1,19}$/i.test(text) ? text.toUpperCase() : null,
+  birth_date: (text, today) => {
+    const [, year, month, day] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text) ?? [];
+    const date = isoOf(year, month, day);
+
+    return date !== null &&
+      date >= "1900-01-01" &&
+      date <= isoOf(today.getFullYear() - MIN_AGE, 12, 31)
+      ? date
+      : null;
+  },
+  mother_name: nameOf,
+  father_name: nameOf,
+};
+const MIN_AGE = 16;
+const MAX_NAME = 100;
+// A first name with this many letters is still the same with two of them wrong
+const LONG_FIRST_NAME = 6;
+// The fills that are the name of a parent
+const PARENTS = ["mother_name", "father_name"];
+
+// A name with a word of one letter was abbreviated where it is printed: it is not the whole of it
+function nameOf(text) {
+  const words = nameWords(text);
+
+  return /^[\p{L}' -]+$/u.test(text) &&
+    text.length <= MAX_NAME &&
+    words.length >= 2 &&
+    words.every((word) => word.length >= 2)
+    ? text.toUpperCase()
+    : null;
+}
+
+function filledValue(what, text, today = new Date()) {
+  const clean = textOf(text).replace(/\s+/g, " ").trim();
+
+  return clean === "" ? null : (FILLED[what]?.(clean, today) ?? null);
+}
+
+// The name a person's documents give them today, as [{ value, from }], "from" the kind of the document:
+// one when the documents tell, none when they do not, more than one when they disagree. A marriage may
+// change a name, and a document from before it prints the old one. So of who is married only the
+// marriage certificate tells: the name it says the person uses since. The same of who is widowed, who
+// keeps the name of the marriage. Of who is divorced the most recent identity document does, which
+// takes every one of them to say when it was issued, unless they all print the same name. The same of
+// who is separated, and of who lives in a stable union, which seldom changes a name but may come after
+// a marriage that did. Of who is single every document does. Without a status nothing is told.
+// documents: what the model read of the person, each with kind, name, married_name and issued_on;
+// status: the marital status in the app's words.
+function namesNow(documents, status, today = new Date()) {
+  const told = (kind, read) =>
+    documents
+      .filter((document) => document.kind === kind)
+      .map((document) => ({
+        value: filledValue("name", document[read]),
+        from: kind,
+        issued: issuedOn(document.issued_on, today),
+      }))
+      .filter(({ value }) => value !== null);
+
+  switch (status) {
+    case "married":
+    case "widowed":
+      return distinctNames(told("marriage_certificate", "married_name"));
+    case "divorced":
+    case "separated":
+    case "stable_union": {
+      const cards = told("identity", "name");
+
+      if (distinctNames(cards).length <= 1) {
+        return distinctNames(cards);
+      }
+
+      if (cards.some(({ issued }) => issued === null)) {
+        return [];
+      }
+
+      const latest = cards
+        .map(({ issued }) => issued)
+        .sort()
+        .at(-1);
+
+      return distinctNames(cards.filter(({ issued }) => issued === latest));
+    }
+    case "single":
+      return distinctNames([
+        ...told("identity", "name"),
+        ...told("birth_certificate", "name"),
+      ]);
+    default:
+      return [];
+  }
+}
+
+// One of each name, whatever the accents and the particles, without the date
+function distinctNames(names) {
+  const seen = new Set();
+
+  return names.flatMap(({ value, from }) => {
+    const key = nameWords(value).join(" ");
+
+    if (seen.has(key)) {
+      return [];
+    }
+
+    seen.add(key);
+
+    return { value, from };
+  });
+}
+
+// The day a document says it was issued, as the model gives it ("2024-01-30"), or null when that is not
+// a day up to today
+function issuedOn(text, today) {
+  const [, year, month, day] =
+    /^(\d{4})-(\d{2})-(\d{2})$/.exec(textOf(text).trim()) ?? [];
+  const date = isoOf(year, month, day);
+
+  return date !== null &&
+    date >= "1900-01-01" &&
+    date <= today.toISOString().slice(0, 10)
+    ? date
+    : null;
+}
+
 // In capitals and without accents
 function plainOf(text) {
   return textOf(text)
@@ -327,6 +563,18 @@ function valueOf({ value }) {
   return value;
 }
 
-const documentFields = { types: TYPES, states: STATES, compare };
+const documentFields = {
+  types: TYPES,
+  states: STATES,
+  fills: Object.keys(FILLED),
+  compare,
+  sameName,
+  resemblesName,
+  sameNumber,
+  filledValue,
+  printsAnother,
+  namesNow,
+  parents: PARENTS,
+};
 
 export default documentFields;

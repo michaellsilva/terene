@@ -45,6 +45,23 @@ const STEPS = [
     auto: true,
   },
   {
+    id: "fill",
+    label: "Corrigir o cadastro pelos documentos anexados",
+    running: "Corrigindo o cadastro…",
+    button: "Corrigir",
+    write: "registration",
+    skippable: true,
+  },
+  {
+    id: "notify_filled",
+    label: "Avisar no chat o que foi corrigido",
+    running: "Escrevendo no chat…",
+    button: "Escrever no chat",
+    write: "chatMessage",
+    skippable: true,
+    message: true,
+  },
+  {
     id: "ask_fix",
     label: "Pedir a correção ao corretor",
     running: "Escrevendo no chat…",
@@ -152,6 +169,16 @@ const HOLDS = [
     id: "review_failed",
     label: "A conferência não terminou",
     note: "Peça para conferir de novo, devolva o contrato para a fila ou pare o bot.",
+  },
+  {
+    id: "fill_failed",
+    label: "A correção do cadastro não terminou como esperado",
+    note: "Confira o cadastro do cliente no sistema de origem. Depois, peça para conferir de novo, devolva o contrato para a fila ou pare o bot.",
+  },
+  {
+    id: "fill_undone",
+    label: "O bot já gravou um campo que continua diferente do documento",
+    note: "O bot não grava o mesmo campo duas vezes. Confira o cadastro do cliente no sistema de origem. Depois, peça para conferir de novo, devolva o contrato para a fila ou pare o bot.",
   },
   {
     id: "signature_unread",
@@ -291,7 +318,7 @@ function next(facts) {
 
   if (!isClean(verdict)) {
     return verdict === "pendency"
-      ? afterPendency(steps, review)
+      ? (afterFillable(steps, review) ?? afterPendency(steps, review))
       : { hold: "review" };
   }
 
@@ -318,6 +345,51 @@ function next(facts) {
   return latest("wait_signatures")?.status === "late"
     ? { hold: "signature_late" }
     : { step: "wait_signatures" };
+}
+
+// A field that a document attached shows, in blank or filled in another way, is not for the broker: the
+// bot writes it, says so in the chat and checks the contract again, and only what is left then is asked
+// for. Null when there is nothing of the kind, the person left the writing out, or nothing could be
+// written. A writing that failed before it wrote is offered again; one that failed after is for a
+// person to look at, never written twice. Neither is a field the bot already wrote and the check
+// still points at: somebody changed it back, or the document is not read the same way every time.
+function afterFillable(steps, review) {
+  const since = (step) => step && steps.indexOf(step) > steps.indexOf(review);
+  const fill = steps.findLast((step) => step.kind === "fill");
+
+  if (!since(fill)) {
+    const fillable = review.result?.fillable ?? [];
+    const written = steps
+      .filter((step) => step.kind === "fill")
+      .flatMap((step) => step.result?.filled ?? []);
+
+    if (fillable.length === 0) {
+      return null;
+    }
+
+    return fillable.some((field) =>
+      written.some(
+        (done) =>
+          done.id === field.id && (done.of ?? null) === (field.of ?? null),
+      ),
+    )
+      ? { hold: "fill_undone" }
+      : { step: "fill" };
+  }
+
+  if (fill.status === "failed") {
+    return fill.result?.written ? { hold: "fill_failed" } : { step: "fill" };
+  }
+
+  if (fill.status !== "done" || (fill.result?.filled ?? []).length === 0) {
+    return null;
+  }
+
+  const notice = steps.findLast((step) => step.kind === "notify_filled");
+
+  return since(notice) && isSettled(notice.status)
+    ? { step: "review" }
+    : { step: "notify_filled" };
 }
 
 // Something for the broker to fix: the bot asks for it once and waits for the answer. Checked again with
@@ -457,7 +529,13 @@ function options(facts) {
     }
 
     if (
-      ["review", "review_failed", "signature_unread"].includes(hold) ||
+      [
+        "review",
+        "review_failed",
+        "signature_unread",
+        "fill_failed",
+        "fill_undone",
+      ].includes(hold) ||
       step?.kind === "wait_broker"
     ) {
       allowed.push("review");

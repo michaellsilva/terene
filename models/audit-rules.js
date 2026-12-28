@@ -86,16 +86,26 @@ function evaluate(registration) {
     facts.company = true;
   }
 
+  // The kind of document attached that shows what a field in blank lacks, when a model read it there
+  const shownIn = (id, of) => {
+    const shown = (registration.fillable ?? []).find(
+      (field) => field.id === id && field.of === of && !field.corrects,
+    );
+
+    return shown && { document: shown.from };
+  };
   const findings = [
     ...registration.blank.map(({ id, label }) => ({
       kind: "blank_field",
       id,
       label,
+      ...shownIn(id, null),
     })),
     ...registration.coupleBlank.map(({ id, label }) => ({
       kind: "blank_field",
       id,
       label,
+      ...shownIn(id, null),
     })),
   ];
 
@@ -108,7 +118,12 @@ function evaluate(registration) {
   }
 
   for (const { id, label } of registration.spouse?.blank ?? []) {
-    findings.push({ kind: "blank_spouse_field", id, label });
+    findings.push({
+      kind: "blank_spouse_field",
+      id,
+      label,
+      ...shownIn(id, "spouse"),
+    });
   }
 
   if (registration.representative && !registration.representative.linked) {
@@ -144,12 +159,34 @@ function evaluate(registration) {
     findings.push({ kind: "missing_attachment", id, label, kinds, certain });
   }
 
-  // What a document says in another way. A photo is read by a machine, letter by letter, so it is
-  // something for a person to look at, never a certain finding.
+  // A field filled in that a document of the person prints another way, as a model that looks at the
+  // document read it twice: the registration is the one to correct
+  const corrected = (registration.fillable ?? []).filter(
+    ({ corrects }) => corrects,
+  );
+
+  for (const { id, label, of, from } of corrected) {
+    findings.push({
+      kind: "different_field",
+      id,
+      label,
+      ...(of && { of }),
+      document: from,
+    });
+  }
+
+  // What a document says in another way, by its text alone. A photo is read by a machine, letter by
+  // letter, so it is something for a person to look at, never a certain finding. Said once: not where
+  // the model already told the same field.
   const compared = mergeCompared(registration.compared ?? []);
 
   for (const { id, label, of, state } of compared) {
-    if (state === "differs") {
+    if (
+      state === "differs" &&
+      !corrected.some(
+        (field) => field.id === id && (field.of ?? null) === (of ?? null),
+      )
+    ) {
       findings.push({
         kind: "different_field",
         id,
@@ -181,6 +218,11 @@ function evaluate(registration) {
     if (registration.documentsSuggested?.length > 0) {
       facts.documents_suggested = registration.documentsSuggested;
     }
+  }
+
+  // The attachments a model read to tell which field in blank a document shows
+  if (registration.documentsFilled > 0) {
+    facts.documents_filled = registration.documentsFilled;
   }
 
   // How each field set against the documents came out, in a word: never its value
@@ -264,6 +306,8 @@ function subjectOf(finding) {
     case "spouse_missing":
     case "blank_spouse_field":
       return "spouse";
+    case "different_field":
+      return finding.document && finding.of === "spouse" ? "spouse" : null;
     case "missing_attachment":
       return (
         (finding.kinds ?? [])
@@ -318,9 +362,9 @@ function keyOf(finding) {
 function describe(finding) {
   switch (finding.kind) {
     case "blank_field":
-      return `${finding.label} em branco`;
+      return `${finding.label} em branco${shownOf(finding)}`;
     case "blank_spouse_field":
-      return `Cônjuge: ${lowerFirst(finding.label)} em branco`;
+      return `Cônjuge: ${lowerFirst(finding.label)} em branco${shownOf(finding)}`;
     case "invalid_email":
       return "E-mail fora do formato";
     case "spouse_missing":
@@ -338,7 +382,13 @@ function describe(finding) {
         ? `Conferir nos anexos: ${lowerFirst(finding.label)}`
         : `Falta anexar: ${lowerFirst(finding.label)}`;
     case "different_field":
-      return `Parece diferente no documento: ${nameOf(finding)}`;
+      if (!finding.document) {
+        return `Parece diferente no documento: ${nameOf(finding)}`;
+      }
+
+      return finding.of === "spouse"
+        ? `Cônjuge: ${lowerFirst(finding.label)} diferente do documento anexado`
+        : `${finding.label} diferente do documento anexado`;
     default:
       return "Achado desconhecido";
   }
@@ -419,6 +469,11 @@ function describeReferences({ count, minimum }) {
 }
 
 // "Nome da mãe" in the middle of a sentence; "CEP" and "E-mail" stay as they are
+// A field in blank that a document attached shows: said next to it, for who is going to fill it in
+function shownOf(finding) {
+  return finding.document ? " (está no documento anexado)" : "";
+}
+
 function lowerFirst(label) {
   return /^\p{Lu}\p{Ll}/u.test(label)
     ? label[0].toLowerCase() + label.slice(1)

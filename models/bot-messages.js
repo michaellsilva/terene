@@ -48,11 +48,15 @@ const TEXTS = {
 // "2027-01-10") fill it in.
 function write(
   kind,
-  { seed, broker, unit, reasons, bill = false, due = null },
+  { seed, broker, unit, reasons, bill = false, due = null, filled = [] },
   moment = new Date(),
 ) {
   if (kind === "ask_fix") {
     return askFix(reasons);
+  }
+
+  if (kind === "notify_filled") {
+    return tellFilled(filled);
   }
 
   const texts = TEXTS[kind];
@@ -93,6 +97,91 @@ function askFix(reasons) {
   return [opening, ...lines, closing].join("\n");
 }
 
+// The fields that a document attached shows, from the reasons of an opinion: { id, label, of, document,
+// corrects }, with "of" null for the client and "spouse" for the spouse, "document" the kind of the
+// document and "corrects" true for a field filled in that the document prints another way (the others
+// are in blank). They are for the bot to write, not for the broker.
+function fillableOf(reasons) {
+  return reviewRules
+    .decisive({ verdict: "pendency", reasons: reasons ?? [] })
+    .filter(({ finding }) => finding?.document)
+    .map(({ finding }) => ({
+      id: finding.id,
+      label: finding.label,
+      of:
+        finding.kind === "blank_spouse_field" ? "spouse" : (finding.of ?? null),
+      document: finding.document,
+      ...(finding.kind === "different_field" && { corrects: true }),
+    }));
+}
+
+// Fields by whose they are, in words: [{ who: "cônjuge", list: "RG e nome da mãe" }]
+function fieldWords(fields) {
+  return [
+    [null, "cliente"],
+    ["spouse", "cônjuge"],
+  ]
+    .map(([of, who]) => ({
+      who,
+      labels: [
+        ...new Set(
+          (fields ?? [])
+            .filter((field) => (field.of ?? null) === of)
+            .map(({ label }) => lowerFirst(label)),
+        ),
+      ],
+    }))
+    .filter(({ labels }) => labels.length > 0)
+    .map(({ who, labels }) => ({
+      who,
+      list: new Intl.ListFormat("pt-BR", {
+        style: "long",
+        type: "conjunction",
+      }).format(labels),
+    }));
+}
+
+// "Corrigi no cadastro do cônjuge, pelo documento anexado: RG e nome da mãe.", or a list when it is of
+// two people, or when some fields were in blank and others were wrong
+function tellFilled(fields) {
+  const closing = "Qualquer divergência, me avisa aqui.";
+  const done = [
+    { said: "Preenchi", corrects: false },
+    { said: "Corrigi", corrects: true },
+  ]
+    .map(({ said, corrects }) => ({
+      said,
+      words: fieldWords(
+        (fields ?? []).filter((field) => Boolean(field.corrects) === corrects),
+      ),
+    }))
+    .filter(({ words }) => words.length > 0);
+
+  if (done.length === 1 && done[0].words.length === 1) {
+    const [{ said, words }] = done;
+
+    return `${said} no cadastro do ${words[0].who}, pelo documento anexado: ${words[0].list}. ${closing}`;
+  }
+
+  if (done.length === 1) {
+    return [
+      `${done[0].said} no cadastro, pelos documentos anexados:`,
+      ...done[0].words.map(({ who, list }) => `- ${who}: ${list}`),
+      closing,
+    ].join("\n");
+  }
+
+  return [
+    "Ajustei o cadastro pelos documentos anexados:",
+    ...done.flatMap(({ said, words }) =>
+      words.map(
+        ({ who, list }) => `- ${said.toLowerCase()} do ${who}: ${list}`,
+      ),
+    ),
+    closing,
+  ].join("\n");
+}
+
 // What the broker has to fix, from the reasons of an opinion: the ones that decided it, each once
 function fixesOf(reasons) {
   return [
@@ -116,6 +205,9 @@ function fixOf(reason) {
       return `preencher ${lowerFirst(finding.label)}`;
     case "blank_spouse_field":
       return `preencher ${lowerFirst(finding.label)} do cônjuge`;
+    // Only the one a model read in the document comes here: the other is not for the broker
+    case "different_field":
+      return `corrigir ${lowerFirst(finding.label)}${finding.of === "spouse" ? " do cônjuge" : ""}, que está diferente do documento anexado`;
     case "invalid_email":
       return "corrigir o e-mail do cliente";
     case "spouse_missing":
@@ -181,6 +273,8 @@ function lowerFirst(label) {
 const botMessages = {
   write,
   fixesOf,
+  fillableOf,
+  fieldWords,
   greetNow,
 };
 

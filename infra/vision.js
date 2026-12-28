@@ -15,6 +15,12 @@ import documents from "#infra/documents.js";
 // only that answer is kept, next to the SHA-256 of the file (the document_kinds table). Nothing of
 // the file or of the answer is logged. Only the worker loads this file.
 //
+// The model also reads what a personal document prints about its person (read): the name, the name a
+// marriage gave them, the numbers, the birth date, the parents and when the document was issued, for
+// infra/source.js to tell which field of a registration an attached document shows. That answer is
+// personal data: it goes back to who asked and nowhere else. It is not kept in the database, so the
+// same file is read again each time, and it is never logged.
+//
 // With DOCUMENT_VISION_PROVIDER "ollama" the model is one served by Ollama on this machine, so no
 // file leaves it. A small model is wrong more often, so its answers are only in shadow: they are kept
 // and reported apart, and change no finding of the audit.
@@ -70,6 +76,79 @@ List every kind that appears in the file, once each. Set "unreadable" to true wh
 
 Do not transcribe or describe anything written in the file: answer with the kinds only.`;
 const QUESTION = "Which documents does this file show?";
+// What the model reads of a person in a document that may go into a field of their registration, each
+// one a text that is empty when it is not there
+const READS = [
+  "name",
+  "identity_number",
+  "identity_issuer",
+  "birth_date",
+  "mother_name",
+  "father_name",
+];
+// What it reads to tell whose the document is, which name is the person's now and which of two
+// documents is the most recent
+const READ_TEXTS = [...READS, "married_name", "taxpayer_number", "issued_on"];
+const READ_KINDS = [
+  "identity",
+  "birth_certificate",
+  "marriage_certificate",
+  "other",
+];
+const READ_INSTRUCTIONS = `You are shown one file that a home buyer attached to a registration in Brazil: a photo or a PDF. It may show one or more personal documents: identity cards (RG, CIN), driver's licenses (CNH), work booklets, professional council cards, passports, birth certificates, marriage certificates.
+
+Give one entry for each person a document is about, with what that document prints about them:
+
+- kind: identity (an identity card, a driver's license, a work booklet, a passport or a professional council card), birth_certificate, marriage_certificate, or other.
+- name: the person's full name. On a marriage certificate, the name the person had before the marriage.
+- married_name: only on a marriage certificate, the full name the person uses since the marriage, when the certificate says it ("nome que cada um dos cônjuges passou a utilizar", "passou a assinar", "passou a chamar-se"): the new name, or the same name when the certificate says the person kept it. Empty on any other document, and when the certificate does not say it.
+- taxpayer_number: the person's CPF, digits only.
+- issued_on: the date the document was issued ("data de emissão", "data de expedição"; on a certificate, the date it was made out), as YYYY-MM-DD. Never a date of birth, of marriage or of validity.
+- identity_number: the number of the person's identity card (RG, "registro geral"; on a driver's license, the number in "doc. identidade"), without the issuing body. Never the CPF, and never the registration number of a driver's license.
+- identity_issuer: the body and the state that issued that identity card, as printed (for example "SSP/AL").
+- birth_date: the person's date of birth, as YYYY-MM-DD.
+- mother_name and father_name: the full names of the person's parents ("filiação").
+
+A marriage certificate is about two people: give one entry for each spouse. The two sides of the same card are one entry.
+
+Give a value only when you read every character of it with certainty. Use an empty text for anything that is not printed, or is cut, blurred, covered or uncertain in any character: a wrong value is worse than none. Never guess, correct or complete a value, and give nothing that is not printed in the file.`;
+const READ_QUESTION = "What does this file print about each person?";
+const READ_FORMAT = {
+  type: "json_schema",
+  schema: {
+    type: "object",
+    properties: {
+      people: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            kind: { type: "string", enum: READ_KINDS },
+            ...Object.fromEntries(
+              READ_TEXTS.map((read) => [read, { type: "string" }]),
+            ),
+          },
+          required: ["kind", ...READ_TEXTS],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ["people"],
+    additionalProperties: false,
+  },
+};
+const readSchema = z.object({
+  people: z.array(
+    z.object({
+      kind: z.enum(READ_KINDS),
+      ...Object.fromEntries(READ_TEXTS.map((read) => [read, z.string()])),
+    }),
+  ),
+});
+// More people than this in one file is not a personal document, and neither is a PDF with more pages
+// than this: it is not sent to be read
+const MAX_PEOPLE = 6;
+const READ_MAX_PAGES = 6;
 // A small local model calls a card or a bill that prints the number a taxpayer card
 const OLLAMA_NOTE =
   "A taxpayer number printed on another document, such as an identity card or a bill, is not tax_id.";
@@ -157,25 +236,8 @@ function open() {
   };
   const trouble = countTrouble();
 
-  async function look(bytes, { signal } = {}) {
-    const format = formatOf(bytes);
-
-    if (format === null) {
-      return null;
-    }
-
-    const hash = createHash("sha256").update(bytes).digest("hex");
-    const kept = await database.query({ text: FIND, values: [hash, MODEL] });
-
-    if (kept.rows.length > 0) {
-      totals.kept++;
-      return kept.rows[0];
-    }
-
-    if (trouble.isTooMuch()) {
-      return null;
-    }
-
+  // One file and one question to the model: its answer, or null when the service did not give one
+  async function ask(bytes, format, { system, question, answer, signal }) {
     let response;
 
     try {
@@ -186,14 +248,14 @@ function open() {
           // A request the model declines is tried on the model the service picks for it
           betas: ["server-side-fallback-2026-07-01"],
           fallbacks: "default",
-          output_config: { effort: "medium", format: ANSWER_FORMAT },
-          system: INSTRUCTIONS,
+          output_config: { effort: "medium", format: answer },
+          system,
           messages: [
             {
               role: "user",
               content: [
                 await blockOf(bytes, format),
-                { type: "text", text: QUESTION },
+                { type: "text", text: question },
               ],
             },
           ],
@@ -220,6 +282,81 @@ function open() {
     totals.input_tokens += response.usage?.input_tokens ?? 0;
     totals.output_tokens += response.usage?.output_tokens ?? 0;
 
+    return response;
+  }
+
+  // What the file prints about each person: [{ kind, name, married_name, taxpayer_number, issued_on,
+  // identity_number, ... }], every value a text, empty when the model did not read it; or null when the
+  // file is not a picture or a PDF, has too many pages or got no answer. Nothing of it is kept or logged.
+  async function read(bytes, { signal } = {}) {
+    const format = formatOf(bytes);
+
+    if (format === null || trouble.isTooMuch()) {
+      return null;
+    }
+
+    if (format === "application/pdf") {
+      const pages = await documents.pageCount(bytes);
+
+      if (pages === null || pages > READ_MAX_PAGES) {
+        return null;
+      }
+    }
+
+    const response = await ask(bytes, format, {
+      system: READ_INSTRUCTIONS,
+      question: READ_QUESTION,
+      answer: READ_FORMAT,
+      signal,
+    });
+
+    if (response === null) {
+      return null;
+    }
+
+    const people = peopleIn(response);
+
+    if (people === null) {
+      totals.failed++;
+      trouble.failed();
+      return null;
+    }
+
+    trouble.answered();
+
+    return people;
+  }
+
+  async function look(bytes, { signal } = {}) {
+    const format = formatOf(bytes);
+
+    if (format === null) {
+      return null;
+    }
+
+    const hash = createHash("sha256").update(bytes).digest("hex");
+    const kept = await database.query({ text: FIND, values: [hash, MODEL] });
+
+    if (kept.rows.length > 0) {
+      totals.kept++;
+      return kept.rows[0];
+    }
+
+    if (trouble.isTooMuch()) {
+      return null;
+    }
+
+    const response = await ask(bytes, format, {
+      system: INSTRUCTIONS,
+      question: QUESTION,
+      answer: ANSWER_FORMAT,
+      signal,
+    });
+
+    if (response === null) {
+      return null;
+    }
+
     const seen = seenIn(response);
 
     if (seen === null) {
@@ -239,6 +376,8 @@ function open() {
 
   return {
     look,
+    read,
+    reads: READS,
     close: () => ({ ...totals }),
     kinds: KINDS,
     says: KINDS,
@@ -496,6 +635,33 @@ function seenIn(response) {
   };
 }
 
+// The people an answer tells of, with the texts trimmed. A request the model declined, an answer cut
+// short or in another shape, or one with a crowd in it is null: nothing was read.
+function peopleIn(response) {
+  if (response.stop_reason !== "end_turn") {
+    return null;
+  }
+
+  const text = response.content.find((block) => block.type === "text")?.text;
+  let answer;
+
+  try {
+    answer = readSchema.parse(JSON.parse(text));
+  } catch {
+    return null;
+  }
+
+  if (answer.people.length > MAX_PEOPLE) {
+    return null;
+  }
+
+  return answer.people.map((person) =>
+    Object.fromEntries(
+      Object.entries(person).map(([key, value]) => [key, value.trim()]),
+    ),
+  );
+}
+
 // The file as the request carries it: a PDF as it is, a photo as it is or made smaller
 async function blockOf(bytes, format) {
   if (format === "application/pdf") {
@@ -576,6 +742,6 @@ function formatOf(bytes) {
   return null;
 }
 
-const vision = { open };
+const vision = { open, reads: READS };
 
 export default vision;

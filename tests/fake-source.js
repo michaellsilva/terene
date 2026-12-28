@@ -339,6 +339,7 @@ function sourcePerson(id, overrides = {}) {
     marital: "Single",
     regime: "",
     idNumber: "1234567",
+    idIssuer: "SSP/AL",
     mother: `Mãe do Cliente ${id}`,
     job: "Analista",
     email: `cliente${id}@example.com`,
@@ -413,6 +414,11 @@ async function start() {
       chatDelay: 0,
       // Runs before each chat is served, before the session is checked: (code) => void
       onChat: null,
+      // The token of the last form of a registration served, what a save of one answers in the place of
+      // its own answer ({ message }) and what runs on the person once it is saved
+      formToken: null,
+      personSaveAnswer: null,
+      onPersonSave: null,
       // The clients' registrations, as sourcePerson makes them
       people: [],
       // The name and the seller of each search for a person
@@ -613,6 +619,14 @@ async function start() {
 
     if (request.method === "POST" && request.url === "/integrate") {
       return integrate(request, body, response);
+    }
+
+    if (request.method === "GET" && request.url === "/person-form") {
+      return personForm(request, response);
+    }
+
+    if (request.method === "POST" && request.url === "/person-save") {
+      return personSave(request, body, response);
     }
 
     return send(response, 404, "text/plain", "Not found");
@@ -1011,6 +1025,112 @@ async function start() {
         data: { items, pages: Math.ceil(total / query.size), total },
       }),
     );
+  }
+
+  // The blank form of a registration: its page carries the token a save has to send back
+  function personForm(request, response) {
+    if (!hasSession(request)) {
+      return redirectToSignIn(response);
+    }
+
+    state.formToken = randomUUID();
+
+    return send(
+      response,
+      200,
+      "text/html",
+      `<form id="person"><input type="hidden" name="token" value="${state.formToken}"><input name="Name"></form>`,
+    );
+  }
+
+  // The save of a registration, which takes all of it: what is not in the body is lost, as in the real
+  // one. The people linked go in the same save, each with what their own registration says. Kept in
+  // state.writes with the body as it came.
+  function personSave(request, body, response) {
+    if (!hasSession(request)) {
+      return redirectToSignIn(response);
+    }
+
+    const form = new URLSearchParams(body);
+    const fields = Object.fromEntries(form);
+    const token = request.headers["x-form-token"] ?? null;
+    state.writes.push({ kind: "person-save", token, fields });
+
+    const found = state.people.find(
+      (candidate) => candidate.document === form.get("Document"),
+    );
+    const refused =
+      state.personSaveAnswer ??
+      (token !== state.formToken || token === null
+        ? { message: "The form expired." }
+        : found
+          ? null
+          : { message: "Nobody has this document." });
+
+    if (!refused) {
+      const text = (name) => form.get(name) ?? "";
+      const born = (value) =>
+        value === "" ? "" : value.split("-").reverse().join("/");
+      const address = (index) => ({
+        street: text(`Addresses[${index}][Street]`),
+        number: text(`Addresses[${index}][Number]`),
+        zip: text(`Addresses[${index}][Zip]`),
+      });
+      const countOf = (list) =>
+        new Set(
+          [...form.keys()]
+            .filter((name) => name.startsWith(`${list}[`))
+            .map((name) => name.slice(list.length + 1).split("]")[0]),
+        ).size;
+      const phoneCodes = Object.fromEntries(
+        Object.entries(PHONE).map(([name, code]) => [name, code]),
+      );
+
+      Object.assign(found, {
+        name: text("Name"),
+        born: born(text("Born")),
+        marital: text("Marital"),
+        regime: text("Regime"),
+        idNumber: text("IdNumber"),
+        idIssuer: text("IdIssuer"),
+        mother: text("Mother"),
+        job: text("Job"),
+        email: text("Email"),
+        origin: Number(text("Origin")),
+        home: address(0),
+        other: address(1),
+        phones: Array.from({ length: countOf("Phones") }, (_, index) => ({
+          type: phoneCodes[text(`Phones[${index}][Type]`).toLowerCase()],
+          number: text(`Phones[${index}][Number]`),
+        })),
+        linked: Array.from({ length: countOf("Linked") }, (_, index) => ({
+          document: text(`Linked[${index}][Document]`),
+          role: Number(text(`Linked[${index}][Role]`)),
+        })),
+      });
+
+      for (const [index, link] of found.linked.entries()) {
+        const person = state.people.find(
+          (candidate) => candidate.document === link.document,
+        );
+
+        if (person) {
+          Object.assign(person, {
+            name: text(`Linked[${index}][Name]`),
+            born: born(text(`Linked[${index}][Born]`)),
+            idNumber: text(`Linked[${index}][IdNumber]`),
+            idIssuer: text(`Linked[${index}][IdIssuer]`),
+            mother: text(`Linked[${index}][Mother]`),
+            job: text(`Linked[${index}][Job]`),
+          });
+        }
+      }
+
+      // What the real one does on its own to a registration it saves, when a test says so
+      state.onPersonSave?.(found);
+    }
+
+    return jsonAnswer(request, response, refused);
   }
 
   // The write calls, which the app sends only with SOURCE_WRITES=on. Each one is kept in state.writes.

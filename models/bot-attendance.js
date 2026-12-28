@@ -36,6 +36,8 @@ import sourceLimit from "#models/source-limit.js";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MESSAGE_MAX_LENGTH = 1000;
 const RECENT_LIMIT = 20;
+// The names of the values a save changed on its own, told in the error of the step
+const CHANGED_SHOWN = 5;
 const TIME_ZONE = "America/Sao_Paulo";
 // How many contracts awaiting review the bot looks at, the oldest first, to find one that still is
 const CANDIDATES = 3;
@@ -687,6 +689,8 @@ const RUN = {
   announce: sendMessage,
   integrate,
   review: checkContract,
+  fill: fillRegistration,
+  notify_filled: sendMessage,
   ask_fix: sendMessage,
   collect,
   notify_sent: sendMessage,
@@ -942,11 +946,7 @@ async function integrate({ attendance, step, connection }) {
 
 // The same reading, audit and opinion as a contract sent to the bot from its page
 async function checkContract({ attendance, step, connection, signal, tools }) {
-  if (!tools.open) {
-    tools.reader = tools.documents?.open() ?? null;
-    tools.looker = tools.vision?.open() ?? null;
-    tools.open = true;
-  }
+  openTools(tools);
 
   const checked = await botReview.checkNow(attendance.contract_id, {
     userId: attendance.user_id,
@@ -966,7 +966,97 @@ async function checkContract({ attendance, step, connection, signal, tools }) {
     status_after: checked.status_after,
     // Checked again with the same things to fix, the bot does not ask for them twice
     fixes: botMessages.fixesOf(checked.reasons),
+    // What a document attached shows, in blank or filled in another way, only where the bot can write
+    // it: the next step is that
+    ...(connection.writes.registration &&
+      tools.looker?.read && {
+        fillable: botMessages.fillableOf(checked.reasons),
+      }),
   });
+}
+
+// The reader of the documents and the model that looks at them, opened once for the steps of a run
+function openTools(tools) {
+  if (!tools.open) {
+    tools.reader = tools.documents?.open() ?? null;
+    tools.looker = tools.vision?.open() ?? null;
+    tools.open = true;
+  }
+}
+
+// Writes in the registration what the documents attached show: the fields in blank, and the ones filled
+// in another way. The documents are read again now, by the model, twice: what they say is in nobody's
+// sight, and is kept nowhere. One save, and the registration is read again to see that nothing else
+// changed.
+async function fillRegistration({
+  attendance,
+  step,
+  connection,
+  signal,
+  tools,
+}) {
+  openTools(tools);
+
+  if (!tools.looker?.read) {
+    return await refuse(
+      step,
+      "O modelo que lê os documentos está desligado neste worker. Nada foi mudado.",
+    );
+  }
+
+  const { rows } = await database.query({
+    text: "SELECT client_name, seller FROM contracts WHERE id = $1;",
+    values: [attendance.contract_id],
+  });
+  const before = tools.looker.close();
+  const plan = await connection.planFill({
+    clientName: rows[0].client_name,
+    seller: rows[0].seller,
+    vision: tools.looker,
+    signal,
+  });
+  const after = tools.looker.close();
+  // What the model was asked for this step, for the cost of the bot
+  const vision = {
+    model: after.model,
+    asked: after.asked - before.asked,
+    input_tokens: after.input_tokens - before.input_tokens,
+    output_tokens: after.output_tokens - before.output_tokens,
+  };
+
+  if (plan.fields.length === 0) {
+    return await end(step, "done", { filled: [], vision });
+  }
+
+  let saved = null;
+  const failure = await writeOnce(step, async () => {
+    saved = await plan.save();
+  });
+  const unexpected =
+    failure ??
+    (saved.changed.length > 0
+      ? new SourceError({
+          message: `O cadastro foi gravado, mas ${saved.changed.length === 1 ? "1 valor voltou diferente" : `${saved.changed.length} valores voltaram diferentes`} do que o bot mandou: ${saved.changed.slice(0, CHANGED_SHOWN).join(", ")}.`,
+          action: "Confira o cadastro do cliente no sistema de origem.",
+        })
+      : null);
+
+  if (unexpected) {
+    const shown = publicError(unexpected);
+
+    console.error(
+      `[worker] bot attendance step ${step.id} (fill) failed: ${shown.message}`,
+    );
+
+    return await end(
+      step,
+      "failed",
+      { written: true, filled: saved?.filled ?? [], vision },
+      shown,
+    );
+  }
+
+  await end(step, "done", { filled: saved.filled, vision });
 }
 
 async function keepOpinion(attendanceId, opinion, botReviewId = null) {
@@ -1380,6 +1470,7 @@ async function advance(attendanceId) {
         broker: attendance.broker,
         unit: unitOf(attendance.identifier),
         reasons: attendance.reasons,
+        filled: steps.findLast(({ kind }) => kind === "fill")?.result?.filled,
         bill: botAttendanceRules.willBill(facts),
         due: steps.findLast(({ kind }) => kind === "find_bill")?.result
           ?.installment?.due,
