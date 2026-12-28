@@ -202,6 +202,93 @@ describe("GET /bot/atendimento", () => {
         );
       });
 
+      test("Shows which fields the bot would fill in or correct from the documents, and never what goes in them", async () => {
+        const spouseMother = {
+          id: "mother_name",
+          label: "Nome da mãe",
+          of: "spouse",
+        };
+        await seed.insertBotAttendance(3, {
+          verdict: "pendency",
+          steps: [
+            { kind: "take", status: "done" },
+            { kind: "announce", status: "done", text: "Olá, comecei." },
+            {
+              kind: "review",
+              status: "done",
+              result: {
+                verdict: "pendency",
+                fillable: [
+                  { id: "identity_number", label: "RG", of: "spouse" },
+                  spouseMother,
+                  { id: "birth_date", label: "Nascimento", of: null },
+                ].map((field) => ({ ...field, document: "identity" })),
+              },
+            },
+            {
+              kind: "fill",
+              status: "done",
+              result: {
+                filled: [
+                  { ...spouseMother, from: "identity" },
+                  {
+                    id: "birth_date",
+                    label: "Nascimento",
+                    of: null,
+                    from: "identity",
+                    corrects: true,
+                  },
+                ],
+              },
+            },
+            {
+              kind: "notify_filled",
+              status: "done",
+              text: "Preenchi o nome da mãe do cônjuge.",
+            },
+            {
+              kind: "review",
+              status: "done",
+              result: {
+                verdict: "pendency",
+                fillable: [
+                  {
+                    id: "identity_number",
+                    label: "RG",
+                    of: "spouse",
+                    document: "identity",
+                  },
+                  {
+                    id: "mother_name",
+                    label: "Nome da mãe",
+                    of: null,
+                    document: "identity",
+                    corrects: true,
+                  },
+                ],
+              },
+            },
+            { kind: "fill", status: "waiting" },
+          ],
+        });
+
+        const text = textOf(await getPage("/bot/atendimento"));
+
+        expect(text).toContain(
+          "Corrigir o cadastro pelos documentos anexados Feito",
+        );
+        expect(text).toContain(
+          "Preenchido (cônjuge: nome da mãe). Corrigido (cliente: nascimento).",
+        );
+        expect(text).toContain(
+          "Corrigir o cadastro pelos documentos anexados Esperando o seu ok",
+        );
+        expect(text).toContain(
+          "Em branco no cadastro e escrito nos documentos anexados (cônjuge: RG). Preenchido no cadastro, mas diferente do documento anexado (cliente: nome da mãe): o bot troca pelo que o documento diz. O bot lê os documentos de novo na hora de gravar, e os valores não aparecem aqui. Com “Pular”, tudo é pedido ao corretor.",
+        );
+        expect(text).toContain("Avisar no chat o que foi corrigido");
+      });
+
       test("Shows the contract the bot picked, to take it or leave it to the reviewers", async () => {
         await seed.insertBotAttendance(1, {
           scheduled: true,

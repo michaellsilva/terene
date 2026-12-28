@@ -15,6 +15,7 @@ import controller from "#infra/controller.js";
 import { ServiceError, ValidationError } from "#infra/errors.js";
 import authorization from "#models/authorization.js";
 import botAttendanceRules from "#models/bot-attendance-rules.js";
+import botMessages from "#models/bot-messages.js";
 import botAttendance from "#models/bot-attendance.js";
 import botReview from "#models/bot-review.js";
 import contractSearch from "#models/contract-search.js";
@@ -499,6 +500,7 @@ function AttendanceCard({ item, canAct, sending, onDecide }) {
           <Step
             key={step.id}
             step={step}
+            fillable={fillableBefore(item.steps, step)}
             canAct={canAct}
             sending={sending}
             options={item.options}
@@ -512,11 +514,11 @@ function AttendanceCard({ item, canAct, sending, onDecide }) {
   );
 }
 
-function Step({ step, canAct, sending, options, onDecide }) {
+function Step({ step, fillable, canAct, sending, options, onDecide }) {
   const definition = botAttendanceRules.find(step.kind);
   const [text, setText] = useState(step.text ?? "");
   const waiting = step.status === "waiting";
-  const note = noteOf(step);
+  const note = noteOf(step, fillable);
 
   return (
     <li className={`${styles.step} ${styles[step.status] ?? ""}`}>
@@ -728,13 +730,68 @@ function stateOf(step) {
   }
 }
 
+// The fields that the check before a step said a document attached shows, in blank or filled in another
+// way
+function fillableBefore(steps, step) {
+  return (
+    steps
+      .slice(0, steps.indexOf(step))
+      .findLast(({ kind }) => kind === "review")?.result?.fillable ?? []
+  );
+}
+
+// The fields that were in blank, and the ones filled in that the document prints another way
+function byCorrection(fields) {
+  return [
+    fields.filter(({ corrects }) => !corrects),
+    fields.filter(({ corrects }) => corrects),
+  ];
+}
+
+// "cônjuge: RG e nome da mãe; cliente: nascimento"
+function fieldsNote(fields) {
+  return botMessages
+    .fieldWords(fields)
+    .map(({ who, list }) => `${who}: ${list}`)
+    .join("; ");
+}
+
 // What else the page says of a step: why it was refused or failed, and what it found
-function noteOf(step) {
+function noteOf(step, fillable = []) {
   if (step.error?.message) {
     return [step.error.message, step.error.action].filter(Boolean).join(" ");
   }
 
   const result = step.result ?? {};
+
+  // Only which fields, and never what goes in them: nobody sees the client's data here
+  if (step.kind === "fill" && step.status === "waiting") {
+    const [blank, wrong] = byCorrection(fillable);
+
+    return [
+      blank.length > 0 &&
+        `Em branco no cadastro e escrito nos documentos anexados (${fieldsNote(blank)}).`,
+      wrong.length > 0 &&
+        `Preenchido no cadastro, mas diferente do documento anexado (${fieldsNote(wrong)}): o bot troca pelo que o documento diz.`,
+      "O bot lê os documentos de novo na hora de gravar, e os valores não aparecem aqui. Com “Pular”, tudo é pedido ao corretor.",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
+
+  if (step.kind === "fill" && step.status === "done") {
+    const [blank, wrong] = byCorrection(result.filled ?? []);
+
+    return (
+      [
+        blank.length > 0 && `Preenchido (${fieldsNote(blank)}).`,
+        wrong.length > 0 && `Corrigido (${fieldsNote(wrong)}).`,
+      ]
+        .filter(Boolean)
+        .join(" ") ||
+      "Nada foi mudado: os documentos não foram lidos do mesmo jeito duas vezes."
+    );
+  }
 
   if (step.kind === "take" && step.status === "waiting") {
     return "É o contrato que espera há mais tempo. Com o seu ok, o bot assume e escreve a primeira mensagem para você aprovar.";

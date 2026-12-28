@@ -317,6 +317,10 @@
             "pattern": "^DIVORCED$"
           },
           {
+            "status": "separated",
+            "pattern": "^SEPARATED$"
+          },
+          {
             "status": "widowed",
             "pattern": "^WIDOW"
           }
@@ -680,6 +684,133 @@
           }
         }
       }
+    },
+    "registration": {
+      "form": {
+        "path": "/person-form",
+        "token": {
+          "pattern": "name=\"token\" value=\"([^\"]+)\"",
+          "header": "x-form-token"
+        }
+      },
+      "path": "/person-save",
+      "bodyFormat": "form",
+      "body": {
+        "Document": {
+          "from": "document",
+          "as": "digits"
+        },
+        "Name": {
+          "from": "name"
+        },
+        "Born": {
+          "from": "born",
+          "date": ["DD/MM/YYYY", "YYYY-MM-DD"]
+        },
+        "Marital": {
+          "from": "marital"
+        },
+        "Regime": {
+          "from": "regime"
+        },
+        "IdNumber": {
+          "from": "idNumber"
+        },
+        "IdIssuer": {
+          "from": "idIssuer"
+        },
+        "Mother": {
+          "from": "mother"
+        },
+        "Job": {
+          "from": "job"
+        },
+        "Email": {
+          "from": "email"
+        },
+        "Origin": {
+          "from": "origin",
+          "or": 0
+        },
+        "Addresses": {
+          "list": [
+            {
+              "Street": {
+                "from": "home.street"
+              },
+              "Number": {
+                "from": "home.number"
+              },
+              "Zip": {
+                "from": "home.zip",
+                "as": "digits"
+              }
+            },
+            {
+              "Street": {
+                "from": "other.street"
+              },
+              "Number": {
+                "from": "other.number"
+              },
+              "Zip": {
+                "from": "other.zip",
+                "as": "digits"
+              }
+            }
+          ]
+        },
+        "Phones": {
+          "each": "phones",
+          "item": {
+            "Type": {
+              "from": "type",
+              "map": {
+                "60": "Mobile",
+                "61": "Reference"
+              }
+            },
+            "Number": {
+              "from": "number",
+              "as": "digits"
+            }
+          }
+        },
+        "Linked": {
+          "linked": {
+            "Document": {
+              "from": "document"
+            },
+            "Role": {
+              "link": "role"
+            },
+            "Name": {
+              "from": "name"
+            },
+            "Born": {
+              "from": "born",
+              "date": ["DD/MM/YYYY", "YYYY-MM-DD"]
+            },
+            "IdNumber": {
+              "from": "idNumber"
+            },
+            "IdIssuer": {
+              "from": "idIssuer"
+            },
+            "Mother": {
+              "from": "mother"
+            },
+            "Job": {
+              "from": "job"
+            }
+          }
+        },
+        "FromReview": {
+          "value": true
+        }
+      },
+      "success": "ok",
+      "message": "message"
     }
   }
 }

@@ -111,7 +111,24 @@ const comparedField = z.object({
 });
 // A registration has a handful of linked people; more than this is not a couple's, nor a company's
 // representatives
+// A field that a document of the person may show, in blank or filled in another way: "reads" is what the
+// model with vision reads of a document (infra/vision.js) and "kinds" the types of attachment the
+// document may be filed under. "into" is the value of the save's body (writes.registration) the field
+// is: without it the field is told, and never written. A date goes as YYYY-MM-DD, or in the "shape"
+// given.
+const DATE_SHAPE = /^(?:DD|MM|YYYY)(?:[/.-](?:DD|MM|YYYY)){2}$/;
+const dateShape = z.string().regex(DATE_SHAPE);
+const filledField = markedField.extend({
+  reads: z.enum(documentFields.fills),
+  kinds: z.array(z.enum(ATTACHMENT_KINDS)).min(1),
+  into: z.string().min(1).optional(),
+  shape: dateShape.optional(),
+});
 const MAX_LINKED = 2;
+// The attachments of one registration shown to the model to read what they print about a person
+const MAX_FILES_FILLED = 6;
+// The people linked to a registration that a save writes back with it
+const MAX_LINKED_SAVED = 4;
 // The attachments of a person that are read, when what is missing cannot be told by their types: more
 // files than this, or a file larger than this, and the reading is not complete
 const MAX_FILES_READ = 12;
@@ -132,6 +149,35 @@ const writeCall = z.object({
   message: fieldPath,
   failures: fieldPath.optional(),
 });
+// A registration is saved whole, so the body of the save is made again from the registration as it was
+// just read, one value at a time. A value is { value }, the same in every save; { from }, a field of the
+// registration, as it is or with its digits alone or in capitals ("as"), with a date in another shape
+// ("date": the shape kept and the shape sent, written with DD, MM and YYYY), a code turned into the word
+// sent ("map") and what goes when there is nothing ("or"); { each, item }, one item for each of a list
+// of the registration; { list }, items made of the registration itself; { linked }, one item for each
+// person linked to the registration, made of that person's own registration; or { link }, a field of the
+// line that links that person.
+const savedValue = z.lazy(() =>
+  z.union([
+    z
+      .object({ value: z.union([z.string(), z.number(), z.boolean()]) })
+      .strict(),
+    z
+      .object({
+        from: fieldPath,
+        as: z.enum(["digits", "upper"]).optional(),
+        date: z.tuple([dateShape, dateShape]).optional(),
+        map: z.record(z.string(), z.string()).optional(),
+        or: z.union([z.string(), z.number()]).optional(),
+      })
+      .strict(),
+    z.object({ each: fieldPath, item: savedBody }).strict(),
+    z.object({ list: z.array(savedBody).min(1) }).strict(),
+    z.object({ linked: savedBody }).strict(),
+    z.object({ link: fieldPath }).strict(),
+  ]),
+);
+const savedBody = z.lazy(() => z.record(z.string(), savedValue));
 // A read made for a write: a path with its body
 const readCall = z.object({
   path: z.string().startsWith("/"),
@@ -419,6 +465,23 @@ const profileSchema = z.object({
         // attachments of every client are read, and not only of who has a document missing, until
         // every field is found in one of them.
         compare: z.array(comparedField).optional(),
+        // What a document attached may fill in or correct: the fields of the client ("holder") and of
+        // the spouse ("spouse") that a model with vision looks for in the person's own documents, to
+        // tell the ones in blank that a document shows and the ones filled in that it prints another
+        // way. "name" is the person's name and "taxpayer" the CPF, which tell whose a document is: one
+        // that prints a CPF is of who has it, and one that prints none is of who has the name. The
+        // name is a field like the others when a rule reads it ("reads": "name"), and what counts is
+        // the marital status: the marriage certificate for who is married, the most recent identity
+        // document for who is divorced. Only which field a document shows leaves, never what it
+        // shows. Not for a company.
+        fill: z
+          .object({
+            name: fieldPath,
+            taxpayer: fieldPath.optional(),
+            holder: z.array(filledField).default([]),
+            spouse: z.array(filledField).default([]),
+          })
+          .optional(),
       }),
       attachments: z.object({
         path: z.string().startsWith("/"),
@@ -517,6 +580,29 @@ const profileSchema = z.object({
         .extend({ file: z.string().min(1).optional() })
         .optional(),
       integrate: writeCall.optional(),
+      // Writes in a client's registration what the documents attached show (registration.detail.fill):
+      // the fields in blank, and the ones filled in another way. The save takes the whole registration:
+      // "body" makes it again from what was just read, and only those fields change. "form" is the page
+      // of the form, whose token ("pattern", with one group) the save sends back in a header.
+      registration: z
+        .object({
+          form: z
+            .object({
+              path: z.string().startsWith("/"),
+              token: z.object({ pattern, header: z.string().min(1) }),
+            })
+            .optional(),
+          path: z.string().startsWith("/"),
+          bodyFormat,
+          body: savedBody,
+          success: fieldPath,
+          successValue: z
+            .union([z.boolean(), z.number(), z.string()])
+            .optional(),
+          message: fieldPath,
+          failures: fieldPath.optional(),
+        })
+        .optional(),
       // The bill of the broker's commission, once the contract is approved and in the ERP
       // (signatureList.integrations says where). Each of "sources" is one way to it, for the
       // integrations in the states of "status": "values" names what the calls take from the
@@ -2142,6 +2228,7 @@ async function connect() {
     comparison,
     reader,
     vision,
+    fileOf,
     signal,
   }) {
     const { recognize } = registrationSettings().attachments;
@@ -2186,8 +2273,7 @@ async function connect() {
         continue;
       }
 
-      const bytes =
-        file.address === null ? null : await fetchFile(file.address, signal);
+      const bytes = file.address === null ? null : await fileOf(file.address);
       const document =
         bytes &&
         (await reader.read(bytes, {
@@ -2259,10 +2345,153 @@ async function connect() {
     };
   }
 
+  // What the documents attached show of the client and of the spouses, as the model with vision reads
+  // them, for the fields the profile names: { found: [{ rule, of, person, value, from, corrects }],
+  // asked }, with "of" null for the client and "spouse" for a spouse, "from" the kind of the document
+  // and "asked" the files the model read. A field in blank that a document shows is found, and so is
+  // one filled in that the document prints another way ("corrects"). Whose a document is, documentsOf
+  // tells. A field two of the person's documents print in two ways is left alone, and so is a parent's
+  // name that is the person's own or the other parent's: it was read in the wrong place. The person's
+  // own name is the one their documents give them today (documentFields.namesNow), by the marital
+  // status of their registration or, without one there, of the client's. The values are for who writes
+  // the registration: nothing of them leaves this file.
+  async function readFilled({ holder, linked, vision, fileOf, signal }) {
+    const { fill, maritalStatus } = registrationSettings().detail;
+    const fieldsOf = (rules, { record }) =>
+      rules
+        .filter(({ reads }) => vision.reads.includes(reads))
+        .map((rule) => {
+          const kept = requireField(record, rule.field);
+
+          return {
+            rule,
+            kept,
+            blank: isBlank(kept) || rule.blankValues.includes(String(kept)),
+          };
+        });
+    const subjects = [
+      { person: holder, of: null, fields: fieldsOf(fill.holder, holder) },
+      ...linked.map((person) => ({
+        person,
+        of: "spouse",
+        fields: fieldsOf(fill.spouse, person),
+      })),
+    ].filter(({ fields }) => fields.length > 0);
+    const wanted = new Set(
+      subjects.flatMap(({ fields }) =>
+        fields.flatMap(({ rule }) => rule.kinds),
+      ),
+    );
+    const files = [holder, ...linked]
+      .flatMap((person) =>
+        person.addresses.slice(0, MAX_FILES_READ).map((address, position) => ({
+          address,
+          filedAs: person.kinds[position],
+        })),
+      )
+      .filter(({ address, filedAs }) => address !== null && wanted.has(filedAs))
+      .slice(0, MAX_FILES_FILLED);
+    const printed = [];
+    let asked = 0;
+
+    for (const file of files) {
+      signal?.throwIfAborted();
+
+      const bytes = await fileOf(file.address);
+      const people = bytes ? await vision.read(bytes, { signal }) : null;
+
+      if (people) {
+        asked++;
+        printed.push(
+          ...people
+            .filter(({ kind }) => kind !== "other")
+            .map((person) => ({ ...person, filedAs: file.filedAs })),
+        );
+      }
+    }
+
+    const found = subjects.flatMap(({ person, of, fields }) => {
+      const theirs = documentsOf(printed, person.record, fill);
+      const status =
+        maritalStatusOf(person.record, maritalStatus) ??
+        maritalStatusOf(holder.record, maritalStatus);
+      const isParent = ({ reads }) => documentFields.parents.includes(reads);
+
+      return fields.flatMap(({ rule, kept, blank }) => {
+        const filed = theirs.filter(({ filedAs }) =>
+          rule.kinds.includes(filedAs),
+        );
+        const values =
+          rule.reads === "name"
+            ? documentFields.namesNow(filed, status)
+            : filed
+                .map((document) => ({
+                  value: documentFields.filledValue(
+                    rule.reads,
+                    document[rule.reads],
+                  ),
+                  from: document.kind,
+                }))
+                .filter(({ value }) => value !== null);
+
+        if (new Set(values.map(({ value }) => value)).size !== 1) {
+          return [];
+        }
+
+        const [{ value, from }] = values;
+        const otherNames = [
+          requireField(person.record, fill.name),
+          ...fields
+            .filter((other) => other.rule !== rule && isParent(other.rule))
+            .map((other) => other.kept),
+        ];
+
+        if (
+          isParent(rule) &&
+          otherNames.some((name) => documentFields.sameName(value, name))
+        ) {
+          return [];
+        }
+
+        if (blank) {
+          return [{ rule, of, person, value, from, corrects: false }];
+        }
+
+        return documentFields.printsAnother(rule.reads, kept, value)
+          ? [{ rule, of, person, value, from, corrects: true }]
+          : [];
+      });
+    });
+
+    return { found, asked };
+  }
+
   // The registration of the client of one contract, as marks: { person: "not_found" } when nobody has
   // the client's name, { person: "ambiguous" } when two people do, or what registrationMarks tells of
   // the person. The seller's clients come first; without one there, everyone's. since: the moment of
   // a reviewer's request, to tell how many attachments were sent after it (sentSince).
+  // The one person with the client's name: { document, outsideSeller }, or { document: null, person }
+  // with "not_found" or "ambiguous". The seller's clients come first; without one there, everyone's.
+  async function findPerson(clientName, seller) {
+    const settings = registrationSettings();
+    const bySeller = Object.values(settings.search.query).includes("{seller}");
+    const sellers = bySeller && seller ? [seller, ""] : [""];
+
+    for (const [index, from] of sellers.entries()) {
+      const documents = await searchPeople(clientName, from);
+
+      if (documents.size > 1) {
+        return { document: null, person: "ambiguous" };
+      }
+
+      if (documents.size === 1) {
+        return { document: [...documents][0], outsideSeller: index > 0 };
+      }
+    }
+
+    return { document: null, person: "not_found" };
+  }
+
   async function readRegistration({
     clientName,
     seller,
@@ -2272,27 +2501,13 @@ async function connect() {
     signal,
   }) {
     const settings = registrationSettings();
-    const bySeller = Object.values(settings.search.query).includes("{seller}");
-    const sellers = bySeller && seller ? [seller, ""] : [""];
-    let document = null;
-    let outsideSeller = false;
-
-    for (const [index, from] of sellers.entries()) {
-      const documents = await searchPeople(clientName, from);
-
-      if (documents.size > 1) {
-        return { person: "ambiguous" };
-      }
-
-      if (documents.size === 1) {
-        [document] = documents;
-        outsideSeller = index > 0;
-        break;
-      }
-    }
+    const { document, outsideSeller, person } = await findPerson(
+      clientName,
+      seller,
+    );
 
     if (document === null) {
-      return { person: "not_found" };
+      return { person };
     }
 
     const holder = await readPerson(document);
@@ -2311,6 +2526,15 @@ async function connect() {
     const marks = registrationMarks(settings, holder, linked, company);
 
     const comparison = comparisonOf(settings, holder, linked, company);
+    // Each file is asked for once, whoever reads it: the local reader, the model, or both
+    const fetched = new Map();
+    const fileOf = (address) => {
+      if (!fetched.has(address)) {
+        fetched.set(address, fetchFile(address, signal));
+      }
+
+      return fetched.get(address);
+    };
 
     // A required document that is not there by its type may be there under another type, inside a file
     // with more than one document or in the registration of somebody linked to the client: with a
@@ -2331,9 +2555,34 @@ async function connect() {
           comparison,
           reader,
           vision,
+          fileOf,
           signal,
         }),
       );
+    }
+
+    // A field in blank may be in a document the person attached, and one filled in may be there in
+    // another way: a model with vision reads them to tell which. What it reads stays in here.
+    if (vision?.read && settings.detail.fill && !company) {
+      const read = () =>
+        readFilled({
+          holder,
+          linked: marks.couple ? linked : [],
+          vision,
+          fileOf,
+          signal,
+        });
+      const shown = await read();
+      // That a registration is wrong is said only of what the model reads the same way twice, each
+      // time on its own
+      const again = shown.found.some(({ corrects }) => corrects)
+        ? await read()
+        : shown;
+
+      marks.fillable = shown.found
+        .filter((first) => !first.corrects || isFoundAgain(first, again))
+        .map(shownField);
+      marks.documentsFilled = shown.asked;
     }
 
     // A reviewer asked for something: whether a file of the client, of the spouse or of the
@@ -2361,6 +2610,8 @@ async function connect() {
       writes?.release?.path,
       writes?.chatMessage?.path,
       writes?.integrate?.path,
+      writes?.registration?.path,
+      writes?.registration?.form?.path,
       ...(writes?.bill?.sources ?? []).flatMap(({ installments, issue }) => [
         installments.path,
         issue.path,
@@ -2492,6 +2743,12 @@ async function connect() {
         : encodeBody(settings.bodyFormat, body),
       doing,
     );
+    assertDone(settings, text, done);
+  }
+
+  // What a write answered: nothing when its flag says it worked, or the reason it gives. masked: the
+  // reason may quote a client's data, and goes without the numbers and the e-mails.
+  function assertDone(settings, text, done, { masked = false } = {}) {
     const answer = parseJson(text);
 
     if (answer === undefined) {
@@ -2508,6 +2765,7 @@ async function connect() {
       ...(Array.isArray(failures) ? failures : []),
     ]
       .filter((item) => typeof item === "string" && item.trim() !== "")
+      .map((item) => (masked ? maskPersonalData(item) : item))
       .join(" ")
       .slice(0, DESCRIPTION_MAX_LENGTH);
 
@@ -2517,6 +2775,196 @@ async function connect() {
         : `O sistema de origem não ${done}.`,
       action: "Confira o contrato no sistema de origem.",
     });
+  }
+
+  // What the bot would write in the registration of a contract's client: { person, fields, save }.
+  // fields are the fields of the client and of the spouses that a document of theirs shows, in blank or
+  // filled in another way ("corrects"): { id, label, of, from, corrects }, as readRegistration tells
+  // them, but only the ones the model read the same way twice, and that the save knows where to put.
+  // save() writes them, once, and reads the registration again: { filled, changed }, the fields that
+  // are there now and the names of the save's values that came back other than they went. What the
+  // documents say stays in here, in the memory of this call: a plan is not kept, and is made again
+  // when the time to save comes.
+  async function planFill({ clientName, seller, vision, signal }) {
+    const settings = writeSettings("registration");
+    const registration = registrationSettings();
+    const { detail } = registration;
+    const found = await findPerson(clientName, seller);
+
+    if (found.document === null) {
+      return { person: found.person, fields: [] };
+    }
+
+    const holder = await readPerson(found.document);
+
+    if (
+      !detail.fill ||
+      !detail.linked ||
+      !vision?.read ||
+      isCompany(holder.record, detail)
+    ) {
+      return { person: "found", fields: [] };
+    }
+
+    const links = await readLinks(holder);
+    const spouses = links
+      .filter(({ link }) =>
+        detail.linked.spouseKinds.includes(
+          String(get(link, detail.linked.kind)),
+        ),
+      )
+      .map(({ person }) => person)
+      .slice(0, MAX_LINKED);
+    const { couple } = registrationMarks(registration, holder, spouses, false);
+    const fetched = new Map();
+    const fileOf = (address) => {
+      if (!fetched.has(address)) {
+        fetched.set(address, fetchFile(address, signal));
+      }
+
+      return fetched.get(address);
+    };
+    const read = () =>
+      readFilled({
+        holder,
+        linked: couple ? spouses : [],
+        vision,
+        fileOf,
+        signal,
+      });
+    const first = await read();
+    // A value goes into a registration with nobody looking at it: the model has to read it twice,
+    // each time on its own, and say the same
+    const second = first.found.length > 0 ? await read() : first;
+    const template = linkedTemplate(settings.body);
+    const taken = first.found.filter(
+      (found) =>
+        found.rule.into !== undefined &&
+        Object.hasOwn(
+          found.of === null ? settings.body : (template ?? {}),
+          found.rule.into,
+        ) &&
+        isFoundAgain(found, second),
+    );
+    const fieldsOf = (items) => items.map(shownField);
+    let saved = false;
+
+    async function save() {
+      if (saved || taken.length === 0) {
+        throw new SourceError({
+          message: "Não há nada a preencher nem a corrigir no cadastro.",
+          action: "Nada foi mudado no sistema de origem.",
+        });
+      }
+
+      saved = true;
+
+      const written = new Map();
+
+      for (const { rule, person, value } of taken) {
+        written.set(person.record, {
+          ...written.get(person.record),
+          [rule.into]:
+            rule.reads === "birth_date" && rule.shape
+              ? shapeDate(value, "YYYY-MM-DD", rule.shape)
+              : value,
+        });
+      }
+
+      const sent = savedOf(settings.body, holder.record, links, written);
+      const headers = settings.form ? await formToken(settings.form) : {};
+      const encoded = encodeBody(settings.bodyFormat, sent);
+      const text = await sendWrite(
+        settings.path,
+        {},
+        { ...encoded, headers: { ...encoded.headers, ...headers } },
+        "gravar o cadastro do cliente",
+      );
+
+      assertDone(settings, text, "gravou o cadastro do cliente", {
+        masked: true,
+      });
+
+      const holderNow = await readPerson(found.document);
+      const now = flatOf(
+        savedOf(settings.body, holderNow.record, await readLinks(holderNow)),
+      );
+      const went = flatOf(sent);
+      const changed = [...new Set([...went.keys(), ...now.keys()])].filter(
+        (name) => labelKey(went.get(name)) !== labelKey(now.get(name)),
+      );
+      const names = flatNames(settings.body, holder.record, links);
+
+      return {
+        filled: fieldsOf(
+          taken.filter(
+            ({ rule, person }) =>
+              !changed.includes(names.get(person.record)(rule.into)),
+          ),
+        ),
+        // The names of the values, as the save calls them: never what is in them
+        changed,
+      };
+    }
+
+    return { person: "found", fields: fieldsOf(taken), save };
+  }
+
+  // Everybody linked to a registration, each with the line that links them and their own registration:
+  // a save writes all of them back, the spouses and the others
+  async function readLinks(holder) {
+    const { linked } = registrationSettings().detail;
+    const items = get(holder.record, linked.items);
+
+    if (items === undefined) {
+      throw unexpectedFields([linked.items]);
+    }
+
+    const lines = Array.isArray(items) ? items : [];
+
+    if (
+      lines.length > MAX_LINKED_SAVED ||
+      lines.some((link) => isBlank(get(link, linked.document)))
+    ) {
+      throw new SourceError({
+        message:
+          "O cadastro tem pessoas vinculadas que o bot não consegue gravar de volta.",
+        action:
+          "Nada foi mudado no sistema de origem. Preencha pelo sistema de origem.",
+      });
+    }
+
+    const links = [];
+
+    for (const link of lines) {
+      links.push({
+        link,
+        person: await readPerson(String(get(link, linked.document))),
+      });
+    }
+
+    return links;
+  }
+
+  // The token of the form, as the header the save sends it back in
+  async function formToken({ path, token }) {
+    const page = await sendRead(
+      path,
+      {},
+      { method: "GET" },
+      "do formulário do cadastro",
+    );
+    const [, value] = new RegExp(token.pattern).exec(page) ?? [];
+
+    if (!value) {
+      throw new SourceError({
+        message:
+          "O formulário do cadastro veio sem o que a gravação precisa mandar de volta.",
+        action: "Nada foi mudado no sistema de origem.",
+      });
+    }
+
+    return { [token.header]: value };
   }
 
   // Approves the review of one contract
@@ -3140,6 +3588,7 @@ async function connect() {
     readNotifications,
     readIntegration,
     readRegistration,
+    planFill,
     // Whether this worker may change contracts: SOURCE_WRITES=on and the calls in the profile
     writes: {
       approve: Boolean(writes?.approve),
@@ -3153,6 +3602,10 @@ async function connect() {
       release: Boolean(writes?.release),
       chatMessage: Boolean(writes?.chatMessage),
       integrate: Boolean(writes?.integrate),
+      // Filling a registration in takes the save and what a document may fill in
+      registration: Boolean(
+        writes?.registration && profile.registration?.detail.fill,
+      ),
       // The bill takes three things of the profile: its calls, a chat that takes a file and where the
       // contract is in the ERP
       bill: Boolean(
@@ -3399,6 +3852,170 @@ function comparisonOf({ detail }, holder, linked, company) {
   };
 }
 
+// The body of a save, made of a registration: template is writes.registration.body, links are the
+// people linked to it ({ link, person }) and written, the values to put in the place of what a
+// registration has, by the record they are of. A field the template names and the registration does not
+// have means the system changed, and stops the save before anything is sent.
+function savedOf(template, record, links, written = new Map()) {
+  const valueOf = (node, from, link) => {
+    if ("value" in node) {
+      return node.value;
+    }
+
+    if ("link" in node) {
+      return get(link, node.link) ?? "";
+    }
+
+    if ("each" in node) {
+      const items = requireField(from, node.each);
+
+      return (Array.isArray(items) ? items : []).map((item) =>
+        bodyOf(node.item, item, link),
+      );
+    }
+
+    if ("list" in node) {
+      return node.list.map((item) => bodyOf(item, from, link));
+    }
+
+    if ("linked" in node) {
+      return links.map(({ link: line, person }) => ({
+        ...bodyOf(node.linked, person.record, line),
+        ...written.get(person.record),
+      }));
+    }
+
+    const value = requireField(from, node.from);
+
+    if (isBlank(value)) {
+      return node.or ?? "";
+    }
+
+    if (node.map) {
+      return node.map[String(value)] ?? node.or ?? "";
+    }
+
+    if (node.date) {
+      return shapeDate(String(value), ...node.date);
+    }
+
+    if (node.as === "digits") {
+      return String(value).replace(/\D/g, "");
+    }
+
+    return node.as === "upper" ? String(value).toUpperCase() : value;
+  };
+  const bodyOf = (items, from, link) =>
+    Object.fromEntries(
+      Object.entries(items).map(([key, node]) => [
+        key,
+        valueOf(node, from, link),
+      ]),
+    );
+
+  return { ...bodyOf(template, record, null), ...written.get(record) };
+}
+
+// What a save writes of each person linked to a registration, or null when it writes none
+function linkedTemplate(template) {
+  return (
+    Object.values(template).find((node) => "linked" in node)?.linked ?? null
+  );
+}
+
+// The name each value of a person has in the save, as the form sends it: "Mother" for the client's,
+// "Linked[0][Mother]" for the first person linked. By the record of the person.
+function flatNames(template, record, links) {
+  const [list] =
+    Object.entries(template).find(([, node]) => "linked" in node) ?? [];
+
+  return new Map([
+    [record, (key) => key],
+    ...links.map(({ person }, index) => [
+      person.record,
+      (key) => `${list}[${index}][${key}]`,
+    ]),
+  ]);
+}
+
+// Each value of a body by the name the form gives it
+function flatOf(body) {
+  return new Map(formFields(body));
+}
+
+// A date written in one shape, in another: "01/02/1990" from DD/MM/YYYY to YYYY-MM-DD is "1990-02-01".
+// One that is not in the shape it is said to be stops the save: it would go wrong.
+function shapeDate(text, from, to) {
+  const parts = from.split(/[/.-]/);
+  const read = new RegExp(
+    `^${from.replace(/DD|MM/g, "(\\d{2})").replace("YYYY", "(\\d{4})")}`,
+  ).exec(text.trim());
+
+  if (!read) {
+    throw unexpectedFields(["(data)"]);
+  }
+
+  const values = Object.fromEntries(
+    parts.map((part, index) => [part, read[index + 1]]),
+  );
+
+  return to.replace(/DD|MM|YYYY/g, (part) => values[part]);
+}
+
+// A field a document shows, as it leaves the connector: which field, whose, the kind of the document and
+// whether the registration has something else there. Never what the document says.
+function shownField({ rule, of, from, corrects }) {
+  return {
+    id: rule.id,
+    label: rule.label,
+    of,
+    from,
+    ...(corrects && { corrects: true }),
+  };
+}
+
+// Whether another reading of the same documents found the same value for the same field of the same
+// person
+function isFoundAgain({ person, rule, value }, { found }) {
+  return found.some(
+    (again) =>
+      again.person === person && again.rule === rule && again.value === value,
+  );
+}
+
+// What the model read that is about the person of a registration. A document that prints a CPF is of who
+// has that CPF, whatever the spelling of the name: the registration may have it wrong, and a marriage
+// may have changed it. Still, the two names have to look like one person's, so that a CPF read next to
+// the wrong person of a certificate gives nobody a name. A document that prints no CPF, as most
+// certificates, is of who has the name it prints, before or after the marriage: the name of the
+// registration or one that a document with the person's CPF prints.
+function documentsOf(printed, record, { name, taxpayer }) {
+  const kept = requireField(record, name);
+  const own = taxpayer ? requireField(record, taxpayer) : null;
+  const namesIn = (document) =>
+    [document.name, document.married_name].filter((text) => !isBlank(text));
+  const tellsNumber = (document) =>
+    !isBlank(own) && !isBlank(document.taxpayer_number);
+  const proven = printed.filter(
+    (document) =>
+      tellsNumber(document) &&
+      documentFields.sameNumber(document.taxpayer_number, own) &&
+      namesIn(document).some((text) =>
+        documentFields.resemblesName(text, kept),
+      ),
+  );
+  const known = [kept, ...proven.flatMap(namesIn)];
+
+  return printed.filter(
+    (document) =>
+      proven.includes(document) ||
+      (!tellsNumber(document) &&
+        namesIn(document).some((text) =>
+          known.some((other) => documentFields.sameName(text, other)),
+        )),
+  );
+}
+
 // A page as the comparison takes it: its kind by its words or, when they do not tell, by the type the
 // file was sent under
 function pageOf({ number, text, sure }, { filedAs }, recognize) {
@@ -3470,11 +4087,13 @@ function registrationVersionOf(registration) {
   void file;
   void recognize;
   const detail = Object.fromEntries(
-    Object.entries(registration.detail).map(([key, value]) =>
-      key === "company" && value
-        ? [key, { field: value.field, values: value.values }]
-        : [key, value],
-    ),
+    Object.entries(registration.detail)
+      .filter(([key]) => key !== "fill")
+      .map(([key, value]) =>
+        key === "company" && value
+          ? [key, { field: value.field, values: value.values }]
+          : [key, value],
+      ),
   );
 
   return createHash("sha256")

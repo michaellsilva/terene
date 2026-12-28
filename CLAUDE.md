@@ -14,7 +14,7 @@ O repositório é público no GitHub. Nada interno entra em arquivo versionado: 
 - Worker separado (`worker/index.js`) com `pg-boss` no mesmo Postgres. O app só põe trabalho na fila; quem fala com o sistema de origem é o worker.
 - `zod` valida o perfil do sistema de origem e o formato das respostas.
 - Login por email e senha: senha com `scrypt` do `node:crypto`, sessão em cookie HttpOnly (pacote `cookie`) e email de ativação por SMTP com `nodemailer`. Em desenvolvimento e nos testes o email vai para o Mailpit (`infra/compose.yaml`, tela em http://localhost:8025).
-- O worker lê os anexos do cadastro na própria máquina: `pdfjs-dist` e `@napi-rs/canvas` desenham as páginas de um PDF, `tesseract.js` lê o texto das imagens, com os modelos de `@tesseract.js-data/por` (português) e `@tesseract.js-data/osd` (lado da página). Essa leitura não manda nenhum arquivo para outro serviço. Só com `DOCUMENT_VISION=on` no ambiente do worker (desligado por padrão) o arquivo que ela não reconhece é mostrado a um modelo com visão, pelo `@anthropic-ai/sdk`.
+- O worker lê os anexos do cadastro na própria máquina: `pdfjs-dist` e `@napi-rs/canvas` desenham as páginas de um PDF, `tesseract.js` lê o texto das imagens, com os modelos de `@tesseract.js-data/por` (português) e `@tesseract.js-data/osd` (lado da página). Essa leitura não manda nenhum arquivo para outro serviço. Só com `DOCUMENT_VISION=on` no ambiente do worker (desligado por padrão) o arquivo que ela não reconhece é mostrado a um modelo com visão, pelo `@anthropic-ai/sdk`; com `registration.detail.fill` no perfil, o modelo lê também o que o documento de uma pessoa traz, para o bot preencher um campo em branco do cadastro dela e corrigir um que está diferente do documento.
 - Vitest 5, só testes de integração (`vitest.config.js`). Playwright 1.65 para o bot (`tests/e2e/`), que usa o app num navegador como uma pessoa.
 
 ## Estrutura
@@ -54,7 +54,7 @@ Use os imports do `package.json` (`#components/...`, `#infra/...`, `#models/...`
 - Sistema de origem (detalhes em `infra/CLAUDE.md`):
   - Só leitura, com lista fechada de consultas, um pedido de cada vez e limite por dia. As únicas escritas são as ações de `models/contract-action.js` e os passos de `models/bot-attendance.js`, sem repetição automática e desligadas sem `SOURCE_WRITES=on` no worker. O perfil real fica sem `writes` até a escrita ser liberada.
   - O worker nunca abre um canal ao vivo com ele.
-  - Dados pessoais são descartados na entrada: do cadastro do cliente só saem marcas, nunca um valor. Resposta crua nunca vai para log.
+  - Dados pessoais são descartados na entrada: do cadastro do cliente só saem marcas, nunca um valor. Resposta crua nunca vai para log. O que o modelo lê num documento para preencher ou corrigir o cadastro fica na memória do conector, que o grava no sistema de origem e não o guarda, não o mostra nem o põe em log.
   - O modelo com visão é o único ponto em que um arquivo de cliente sai da máquina. Fica desligado sem `DOCUMENT_VISION=on`, que vai no `.env.production.local` e nunca no `.env.local`. Nenhum teste fala com o serviço de verdade.
   - Endereço, conta e cidades ficam no `.env.local`, e o perfil real em `docs/`. Nome de cidade, empreendimento ou corretor não entra no código.
 - Uma migration já aplicada nunca é apagada: o `node-pg-migrate` recusa rodar sem o arquivo dela.

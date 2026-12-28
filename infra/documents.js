@@ -108,6 +108,19 @@ async function pageImages(bytes, maxSide) {
   }
 }
 
+// How many pages a PDF has, or null for a file that does not open
+async function pageCount(bytes) {
+  const loading = loadPdf(bytes);
+
+  try {
+    return (await loading.promise).numPages;
+  } catch {
+    return null;
+  } finally {
+    await loading.destroy();
+  }
+}
+
 // The pages read of a file with this many: every one, or the first and the last ones of a long file
 function pagesToRead(pageCount) {
   const count = Math.min(pageCount, MAX_PAGES);
@@ -441,6 +454,6 @@ function score({ text, confidence }) {
   return confidence * Math.min(letters(text), 2000);
 }
 
-const documents = { open, pageImages, maxPages: MAX_PAGES };
+const documents = { open, pageImages, pageCount, maxPages: MAX_PAGES };
 
 export default documents;
