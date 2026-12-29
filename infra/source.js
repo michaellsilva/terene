@@ -584,7 +584,8 @@ const profileSchema = z.object({
       approveWithPending: writeCall.optional(),
       // The review bot's own steps (models/bot-attendance.js), answered like the approvals: it takes a
       // contract awaiting review for the robot's account, gives it back to the queue, writes a message
-      // in the contract's chat ("{text}") and sends the contract to the ERP
+      // in the contract's chat ("{text}") and sends the contract to the ERP. The contract's menu gives
+      // back to the queue and sends to the ERP with the same calls.
       take: writeCall.optional(),
       release: writeCall.optional(),
       // "file", when given, is the field a file goes in, next to the ones of "body": with it the message
@@ -592,7 +593,11 @@ const profileSchema = z.object({
       chatMessage: writeCall
         .extend({ file: z.string().min(1).optional() })
         .optional(),
-      integrate: writeCall.optional(),
+      // "existed", when given, is a piece of the answer's message that says the contract was in the
+      // ERP already, from an earlier send, and only its link was made now
+      integrate: writeCall
+        .extend({ existed: z.string().min(1).optional() })
+        .optional(),
       // Writes in a client's registration what the documents attached show (registration.detail.fill):
       // the fields in blank, and the ones filled in another way. The save takes the whole registration:
       // "body" makes it again from what was just read, and only those fields change. "form" is the page
@@ -3011,7 +3016,7 @@ async function connect() {
     );
   }
 
-  // Gives the contract the robot's account has in review back to the queue
+  // Gives a contract in review back to the queue: awaiting review, with no one
   async function release(contractCode) {
     await writeJson(
       "release",
@@ -3035,13 +3040,28 @@ async function connect() {
     );
   }
 
-  // Sends the contract to the ERP
+  // Sends the contract to the ERP, which may take minutes: { existed }, true when the answer says the
+  // contract was there already and only its link was made
   async function integrate(contractCode) {
-    await writeJson(
-      "integrate",
-      { contract: Number(contractCode) },
-      { doing: "integrar o contrato", done: "integrou o contrato" },
+    const settings = writeSettings("integrate");
+    const text = await sendWrite(
+      settings.path,
+      {},
+      encodeBody(
+        settings.bodyFormat,
+        fillTemplate(settings.body, { contract: Number(contractCode) }),
+      ),
+      "integrar o contrato",
     );
+    assertDone(settings, text, "integrou o contrato");
+    const message = get(parseJson(text), settings.message);
+
+    return {
+      existed:
+        settings.existed !== undefined &&
+        typeof message === "string" &&
+        labelKey(message).includes(labelKey(settings.existed)),
+    };
   }
 
   // The commission's first installment of a contract, as the ERP has it: { installment, row, source,

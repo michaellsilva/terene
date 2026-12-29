@@ -10,6 +10,7 @@ import queue from "#infra/queue.js";
 import source from "#infra/source.js";
 import attendants from "#models/attendants.js";
 import authorization from "#models/authorization.js";
+import contractActionRules from "#models/contract-action-rules.js";
 import contractRows from "#models/contract-rows.js";
 import pendency from "#models/pendency.js";
 import signature from "#models/signature.js";
@@ -17,8 +18,9 @@ import signature from "#models/signature.js";
 // One contract read again on its own, by the button on its row or its menu, in a few seconds: its line in
 // the contract list, searched by its code; then its chat and its signature, when its status has them
 // (with onTheirWay, as the worker asks for a click, the ones of a contract on its way too). For a
-// contract awaiting review, with "Direcionar atendimento" in the profile, also who may receive it. The
-// rest of the list stays as the latest reading saw it.
+// contract awaiting review, with "Direcionar atendimento" in the profile, also who may receive it, and
+// for one in review too when a click asks (held). The rest of the list stays as the latest reading saw
+// it. A refresh also keeps which changes the worker that made it may write (writes), for the menu.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const PUBLIC_COLUMNS = `
@@ -174,10 +176,16 @@ async function findById(id, user) {
 // the connection it already has. With onTheirWay (the review bot, models/bot-review.js) the chat and the
 // signatures of a contract on its way are read whatever its status, as the nightly round does, and of a
 // contract awaiting review, who may receive it, unless receivers is false (the reading after a
-// "Direcionar atendimento" was written).
+// "Direcionar atendimento" was written). With held (a click, an action) the same list is read of a
+// contract in review, which the menu may hand to someone else.
 async function run(
   refreshId,
-  { connection: given, onTheirWay = false, receivers = true } = {},
+  {
+    connection: given,
+    onTheirWay = false,
+    receivers = true,
+    held = false,
+  } = {},
 ) {
   const started = await database.query({
     text: "UPDATE contract_refreshes SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING contract_id;",
@@ -212,11 +220,8 @@ async function run(
       withSignature(stored.status)
         ? signature.checkContract(connection, stored)
         : null,
-      onTheirWay &&
-      receivers &&
-      stored.status === "awaiting" &&
-      connection.writes?.assign
-        ? readAttendants(connection, stored)
+      onTheirWay && receivers && connection.writes?.assign
+        ? readReceivers(refreshId, connection, stored, held)
         : null,
     ]);
 
@@ -265,14 +270,54 @@ async function run(
     await database.query({
       text: `
         UPDATE contract_refreshes
-        SET status = 'done', status_before = $2, status_after = $3, finished_at = now()
+        SET status = 'done', status_before = $2, status_after = $3, writes = $4, finished_at = now()
         WHERE id = $1;
       `,
-      values: [refreshId, contract.status_before, contract.status],
+      values: [
+        refreshId,
+        contract.status_before,
+        contract.status,
+        writesOf(connection),
+      ],
     });
   } catch (error) {
     await recordFailure(refreshId, error);
   }
+}
+
+// What this worker may write, for the menu to grey out the rest: the sections of the profile's "writes"
+// and, with the menu's own switch on, the menu's mark. Nothing at all with the writes off.
+function writesOf(connection) {
+  const sections = Object.entries(connection.writes ?? {})
+    .filter(([, allowed]) => allowed)
+    .map(([name]) => name);
+
+  return sections.length > 0 && process.env.SOURCE_MENU_WRITES === "on"
+    ? [...sections, contractActionRules.menuWrites]
+    : sections;
+}
+
+// Who may receive a contract awaiting review and, with held, one in review. That one's list is only for
+// the menu to hand the contract on: when the source refuses it, the refresh goes on with the list of
+// before, and an action that needs the list sees it was not read (models/contract-action.js).
+function readReceivers(refreshId, connection, stored, held) {
+  if (stored.status === "awaiting") {
+    return readAttendants(connection, stored);
+  }
+
+  if (!held || stored.status !== "in_review") {
+    return null;
+  }
+
+  return readAttendants(connection, stored).catch((error) => {
+    if (!(error instanceof SourceError)) {
+      throw error;
+    }
+
+    console.error(
+      `[worker] contract refresh ${refreshId}: who may receive the contract in review was not read: ${error.message}`,
+    );
+  });
 }
 
 // Who may receive the contract, saved as the city's list. Their limits are read before a distribution
@@ -334,7 +379,7 @@ const ACTIVE_WAIT_MS = 120_000;
 async function readNow(
   contractId,
   connection,
-  { onTheirWay = false, receivers = true } = {},
+  { onTheirWay = false, receivers = true, held = false } = {},
 ) {
   const giveUpAt = Date.now() + ACTIVE_WAIT_MS;
 
@@ -346,9 +391,9 @@ async function readNow(
 
     if (inserted.rowCount === 1) {
       const { id } = inserted.rows[0];
-      await run(id, { connection, onTheirWay, receivers });
+      await run(id, { connection, onTheirWay, receivers, held });
       const { rows } = await database.query({
-        text: "SELECT status, status_before, status_after, error FROM contract_refreshes WHERE id = $1;",
+        text: "SELECT status, status_before, status_after, error, started_at FROM contract_refreshes WHERE id = $1;",
         values: [id],
       });
       return rows[0];

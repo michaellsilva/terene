@@ -1,5 +1,9 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import retry from "async-retry";
 import database from "#infra/database.js";
+import contractActionRules from "#models/contract-action-rules.js";
 import fakeSource from "#tests/fake-source.js";
 import orchestrator from "#tests/orchestrator.js";
 
@@ -7,6 +11,7 @@ const {
   STATUS,
   REQUEST,
   SIGNATURE,
+  INTEGRATION,
   sourceContract,
   sourceProposal,
   signersOf,
@@ -14,6 +19,11 @@ const {
 
 // The menu takes its own switch besides the one of every write
 const WRITES_ON = { SOURCE_WRITES: "on", SOURCE_MENU_WRITES: "on" };
+
+// The attendants the fake source lists, as a contract in review names who has it
+const PAULA = { id: 501, name: "Paula Conferente" };
+const RAFAEL = { id: 502, name: "Rafael Conferente" };
+const SILVIO = { id: 504, name: "Silvio Conferente" };
 
 let source;
 let worker;
@@ -46,6 +56,48 @@ function approved(id) {
 
 function awaiting(id) {
   return sourceContract(id, { review: { status: STATUS.awaiting } });
+}
+
+function inReview(id, reviewer = PAULA) {
+  return sourceContract(id, { review: { status: STATUS.inReview }, reviewer });
+}
+
+// What the screen sends with a change of who has a contract in review: who it showed, and the second
+// confirmation
+function takingFrom(reviewer) {
+  return { reviewer_seen: reviewer.name, confirmed: true };
+}
+
+// The items of a menu that fit the contract's status. One shown only to say where it fits (greyed out
+// whatever the worker may write) keeps that note
+function fitting(items, status) {
+  return items.filter(
+    ({ id }) =>
+      !contractActionRules.find(id).elsewhere?.statuses.includes(status),
+  );
+}
+
+async function post(body) {
+  return fetch(
+    `${orchestrator.origin}/api/v1/contract-actions`,
+    await orchestrator.asApprover({
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
+}
+
+async function integrationOf(sourceCode) {
+  const { rows } = await database.query({
+    text: `
+      SELECT contract_integrations.state
+      FROM contract_integrations
+      JOIN contracts ON contracts.id = contract_integrations.contract_id
+      WHERE contracts.source_code = $1;`,
+    values: [sourceCode],
+  });
+  return rows[0]?.state ?? null;
 }
 
 // The contracts as a reading and a signature sweep see them, then only what the action does is kept
@@ -424,6 +476,430 @@ describe("Worker process", () => {
         });
         expect(source.state.writes).toEqual([]);
       });
+
+      test("Opening the menu of a contract in review reads who may receive it, and says who has it", async () => {
+        await read([inReview(1)]);
+
+        const menu = await openMenu(1);
+
+        expect(menu).toMatchObject({
+          status: "in_review",
+          reviewer: "Paula Conferente",
+          attendants: {
+            people: [
+              { code: 501, name: "Paula Conferente", online: true },
+              { code: 502, name: "Rafael Conferente", online: false },
+            ],
+          },
+        });
+        // What this worker may write, for the menu to grey out the rest, and the mark of the menu's
+        // own switch
+        expect(menu.writes).toEqual(
+          expect.arrayContaining([
+            "assign",
+            "release",
+            "integrate",
+            "approve",
+            "menu",
+          ]),
+        );
+        expect(source.state.attendantReads).toEqual([1]);
+      });
+
+      test("Takes a contract in review from who has it and gives it to another: one write, and it reads with the new one", async () => {
+        await read([inReview(1, PAULA)]);
+        await openMenu(1);
+
+        const action = await act(1, "assign", "in_review", {
+          assignee: 502,
+          ...takingFrom(PAULA),
+        });
+
+        expect(action).toMatchObject({
+          action: "assign",
+          status: "done",
+          result: "assigned",
+          assignee_name: "Rafael Conferente",
+          status_before: "in_review",
+          status_after: "in_review",
+          error: null,
+        });
+        expect(source.state.writes).toEqual([
+          { kind: "assign", sale: 1, take: true, user: 502 },
+        ]);
+
+        const { rows } = await database.query(
+          "SELECT reviewer, reviewer_code FROM contracts WHERE source_code = 1;",
+        );
+        expect(rows[0]).toEqual({
+          reviewer: "Rafael Conferente",
+          reviewer_code: "502",
+        });
+      });
+
+      test("Refuses, without writing, a contract in review that changed hands since the screen showed it", async () => {
+        source.setAttendants([
+          fakeSource.attendant(501, "Paula Conferente", { online: true }),
+          fakeSource.attendant(502, "Rafael Conferente"),
+          fakeSource.attendant(504, "Silvio Conferente"),
+        ]);
+        await read([inReview(1, PAULA)]);
+        await openMenu(1);
+        source.setContracts([inReview(1, SILVIO)]);
+
+        const action = await act(1, "assign", "in_review", {
+          assignee: 502,
+          ...takingFrom(PAULA),
+        });
+
+        expect(action).toMatchObject({
+          status: "refused",
+          result: null,
+          status_before: "in_review",
+          error: {
+            name: "RefusedError",
+            message:
+              "O contrato mudou de atendente desde que a tela foi aberta.",
+            action: "Nada foi mudado no sistema de origem.",
+          },
+        });
+        expect(source.state.writes).toEqual([]);
+      });
+
+      test("Says why when the source refuses it for the limit of who would receive it, and the contract stays with who had it", async () => {
+        source.setReviewLimits({ general: 1 });
+        await read([inReview(1, PAULA), inReview(2, RAFAEL)]);
+        await openMenu(1);
+
+        const action = await act(1, "assign", "in_review", {
+          assignee: 502,
+          ...takingFrom(PAULA),
+        });
+
+        expect(action).toMatchObject({
+          status: "failed",
+          status_after: "in_review",
+          error: {
+            name: "SourceError",
+            message:
+              "O sistema de origem não direcionou o atendimento: O usuário já atingiu o máximo de conferências simultâneas.",
+            action: "Confira o contrato no sistema de origem.",
+          },
+        });
+        expect(source.state.writes).toHaveLength(1);
+
+        const { rows } = await database.query(
+          "SELECT reviewer FROM contracts WHERE source_code = 1;",
+        );
+        expect(rows[0].reviewer).toBe("Paula Conferente");
+      });
+
+      test("A list of a contract in review the source refuses does not stop its reading, and nothing is written by an older one", async () => {
+        await read([inReview(1, PAULA)]);
+        await openMenu(1);
+        source.state.attendantsFailure = 500;
+
+        const refresh = await orchestrator.requestContractRefresh(1);
+        expect(
+          (await orchestrator.waitForContractRefresh(refresh.id)).status,
+        ).toBe("done");
+
+        const action = await act(1, "assign", "in_review", {
+          assignee: 502,
+          ...takingFrom(PAULA),
+        });
+
+        expect(action).toMatchObject({
+          status: "refused",
+          error: {
+            message:
+              "A lista de quem pode receber o contrato não pôde ser lida agora.",
+          },
+        });
+        expect(source.state.writes).toEqual([]);
+      });
+    });
+
+    describe("Giving a contract in review back to the queue", () => {
+      test("One write, and it reads awaiting review with no one after it", async () => {
+        await read([inReview(1, PAULA)]);
+        await openMenu(1);
+
+        const action = await act(1, "release", "in_review", takingFrom(PAULA));
+
+        expect(action).toMatchObject({
+          action: "release",
+          status: "done",
+          result: "released",
+          status_before: "in_review",
+          status_after: "awaiting",
+          assignee_name: null,
+          error: null,
+        });
+        expect(source.state.writes).toEqual([{ kind: "release", sale: 1 }]);
+
+        const { rows } = await database.query(
+          "SELECT status, reviewer, returned_from FROM contracts WHERE source_code = 1;",
+        );
+        expect(rows[0]).toEqual({
+          status: "awaiting",
+          reviewer: null,
+          returned_from: "Paula Conferente",
+        });
+      });
+
+      test("Refuses, without writing, a contract that changed hands since the screen showed it", async () => {
+        await read([inReview(1, PAULA)]);
+        await openMenu(1);
+        source.setContracts([inReview(1, RAFAEL)]);
+
+        const action = await act(1, "release", "in_review", takingFrom(PAULA));
+
+        expect(action).toMatchObject({
+          status: "refused",
+          error: {
+            message:
+              "O contrato mudou de atendente desde que a tela foi aberta.",
+          },
+        });
+        expect(source.state.writes).toEqual([]);
+      });
+
+      test("Refuses, without writing, a contract that left the review since the screen showed it", async () => {
+        await read([inReview(1, PAULA)]);
+        await openMenu(1);
+        source.setContracts([
+          sourceContract(1, {
+            review: { status: STATUS.awaiting },
+            reviewer: null,
+          }),
+        ]);
+
+        const action = await act(1, "release", "in_review", takingFrom(PAULA));
+
+        expect(action).toMatchObject({
+          status: "refused",
+          status_before: "awaiting",
+          error: {
+            message:
+              "O status do contrato mudou desde que a tela foi aberta: era Em conferência, agora é Aguardando conferência.",
+          },
+        });
+        expect(source.state.writes).toEqual([]);
+      });
+
+      test("Says why when the source does not give it back", async () => {
+        await read([inReview(1, PAULA)]);
+        await openMenu(1);
+        source.state.releaseAnswer = {
+          message: "Somente quem atende pode devolver o contrato.",
+        };
+
+        const action = await act(1, "release", "in_review", takingFrom(PAULA));
+
+        expect(action).toMatchObject({
+          status: "failed",
+          status_after: "in_review",
+          error: {
+            name: "SourceError",
+            message:
+              "O sistema de origem não devolveu o contrato para a fila: Somente quem atende pode devolver o contrato.",
+          },
+        });
+        expect(source.state.writes).toHaveLength(1);
+      });
+
+      test("Fails when the source says it gave it back but the contract is still in review", async () => {
+        await read([inReview(1, PAULA)]);
+        await openMenu(1);
+        source.state.releaseChangesStatus = false;
+
+        const action = await act(1, "release", "in_review", takingFrom(PAULA));
+
+        expect(action).toMatchObject({
+          status: "failed",
+          status_after: "in_review",
+          error: {
+            message:
+              "O sistema de origem respondeu que devolveu para a fila, mas o contrato aparece como Em conferência.",
+          },
+        });
+        expect(source.state.writes).toHaveLength(1);
+      });
+    });
+
+    describe("Sending an approved contract to the ERP", () => {
+      // An approved contract the source never sent to the ERP, as a reading and a sweep see it
+      async function readUnsent(integrations = []) {
+        source.setProposals([sourceProposal(1, [[101, REQUEST.done]])]);
+        source.setIntegrations(1, integrations);
+        await read([approved(1)]);
+      }
+
+      test("Opening the menu says where the contract stands with the ERP", async () => {
+        await readUnsent();
+
+        const menu = await openMenu(1);
+
+        expect(menu.integration).toEqual({
+          state: "none",
+          checked_at: expect.any(String),
+        });
+        expect(menu.reviewer).toBeNull();
+      });
+
+      test("One write, and it reads integrated after it", async () => {
+        await readUnsent();
+
+        const action = await act(1, "integrate", "approved");
+
+        expect(action).toMatchObject({
+          action: "integrate",
+          status: "done",
+          result: "integrated",
+          status_before: "approved",
+          status_after: "approved",
+          error: null,
+        });
+        expect(source.state.writes).toEqual([{ kind: "integrate", sale: 1 }]);
+        expect(await integrationOf(1)).toBe("integrated");
+      });
+
+      test("A contract that was in the ERP already ends well, and says so", async () => {
+        await readUnsent();
+        source.state.integrationExisted = true;
+
+        const action = await act(1, "integrate", "approved");
+
+        expect(action).toMatchObject({
+          status: "done",
+          result: "already_integrated",
+          error: null,
+        });
+        expect(source.state.writes).toEqual([{ kind: "integrate", sale: 1 }]);
+      });
+
+      test("Says why when the source does not send it", async () => {
+        await readUnsent();
+        source.state.integrateAnswer = {
+          message: "A unidade não foi achada no ERP.",
+        };
+
+        const action = await act(1, "integrate", "approved");
+
+        expect(action).toMatchObject({
+          status: "failed",
+          result: null,
+          error: {
+            name: "SourceError",
+            message:
+              "O sistema de origem não integrou o contrato: A unidade não foi achada no ERP.",
+            action: "Confira o contrato no sistema de origem.",
+          },
+        });
+        expect(source.state.writes).toHaveLength(1);
+        expect(await integrationOf(1)).toBe("none");
+      });
+
+      test("Without an answer in time it never sends again, and says the ERP may still be at it", async () => {
+        await readUnsent();
+        source.state.dropWriteAnswer = true;
+        source.state.integrationShows = false;
+
+        const action = await act(1, "integrate", "approved");
+
+        expect(action).toMatchObject({
+          status: "failed",
+          error: {
+            name: "SourceError",
+            message:
+              "O sistema de origem não respondeu à integração a tempo, e o contrato ainda aparece sem ela.",
+            action:
+              "A integração pode ter sido feita mesmo assim: clique em Atualizar daqui a alguns minutos, antes de pedir de novo.",
+          },
+        });
+        expect(source.state.writes).toHaveLength(1);
+      });
+
+      test("Without an answer, a contract that reads integrated after it is done", async () => {
+        await readUnsent();
+        source.state.dropWriteAnswer = true;
+
+        const action = await act(1, "integrate", "approved");
+
+        expect(action).toMatchObject({ status: "done", result: "integrated" });
+        expect(source.state.writes).toHaveLength(1);
+      });
+
+      test("Fails when the source says it sent but the contract still reads without it", async () => {
+        await readUnsent();
+        source.state.integrationShows = false;
+
+        const action = await act(1, "integrate", "approved");
+
+        expect(action).toMatchObject({
+          status: "failed",
+          error: {
+            message:
+              "O sistema de origem respondeu que integrou, mas o contrato ainda aparece sem integração.",
+          },
+        });
+        expect(source.state.writes).toHaveLength(1);
+      });
+
+      test("An integration that was undone is sent again only with the second confirmation", async () => {
+        await readUnsent([fakeSource.integration(1, INTEGRATION.deleted)]);
+
+        const unconfirmed = await post({
+          source_code: 1,
+          action: "integrate",
+          status_seen: "approved",
+        });
+        expect(unconfirmed.status).toBe(400);
+        expect(await unconfirmed.json()).toMatchObject({
+          message:
+            "A integração deste contrato com o ERP foi desfeita: confirme que é para integrar de novo.",
+        });
+        expect(source.state.writes).toEqual([]);
+
+        const action = await act(1, "integrate", "approved", {
+          confirmed: true,
+        });
+
+        expect(action).toMatchObject({ status: "done", result: "integrated" });
+        expect(source.state.writes).toEqual([{ kind: "integrate", sale: 1 }]);
+      });
+
+      test("Refuses, without writing, an integration undone since the screen showed the contract without one", async () => {
+        await readUnsent();
+        source.setIntegrations(1, [
+          fakeSource.integration(1, INTEGRATION.cancelled),
+        ]);
+
+        const action = await act(1, "integrate", "approved");
+
+        expect(action).toMatchObject({
+          status: "refused",
+          error: {
+            message:
+              "A integração do contrato foi desfeita desde que a tela foi aberta: abra o menu de novo e confirme.",
+          },
+        });
+        expect(source.state.writes).toEqual([]);
+      });
+
+      test("Refuses, without writing, a contract someone sent since the screen showed it", async () => {
+        await readUnsent();
+        source.setIntegrations(1, [fakeSource.integration(1)]);
+
+        const action = await act(1, "integrate", "approved");
+
+        expect(action).toMatchObject({
+          status: "refused",
+          error: { message: "O contrato já está integrado com o ERP." },
+        });
+        expect(source.state.writes).toEqual([]);
+      });
     });
 
     describe("Cancelling a signature request", () => {
@@ -682,7 +1158,13 @@ describe("Worker process", () => {
         sourceProposal(1, [[101, REQUEST.done]]),
         sourceProposal(2),
       ]);
-      await read([approvedWithPending(1), approved(2), awaiting(3)]);
+      source.setIntegrations(2, []);
+      await read([
+        approvedWithPending(1),
+        approved(2),
+        awaiting(3),
+        inReview(4, PAULA),
+      ]);
       // Opening a menu still reads the contract and who may receive it
       expect((await openMenu(3)).attendants.people).toHaveLength(2);
       source.state.signIns = 0;
@@ -693,6 +1175,9 @@ describe("Worker process", () => {
         [2, "collect_signature", "approved"],
         [1, "cancel_signature", "approved_with_pending"],
         [3, "assign", "awaiting", { assignee: 501 }],
+        [4, "assign", "in_review", { assignee: 502, ...takingFrom(PAULA) }],
+        [4, "release", "in_review", takingFrom(PAULA)],
+        [2, "integrate", "approved"],
       ]) {
         expect(await act(code, kind, status, options)).toMatchObject({
           status: "refused",
@@ -711,6 +1196,41 @@ describe("Worker process", () => {
       expect(source.state.signingReads).toEqual([]);
       expect(source.state.signIns).toBe(0);
     });
+
+    test("The menu of a contract this worker read closes every item, saying the menu is off", async () => {
+      source.setProposals([sourceProposal(2)]);
+      source.setIntegrations(2, []);
+      await read([approved(2), awaiting(3), inReview(4, PAULA)]);
+
+      for (const code of [2, 3, 4]) {
+        const menu = await openMenu(code);
+        // The sections of the profile, without the menu's mark
+        expect(menu.writes).toEqual(
+          expect.arrayContaining(["approve", "assign", "integrate", "release"]),
+        );
+        expect(menu.writes).not.toContain("menu");
+
+        // The items as the page builds them from what the route answers
+        const items = contractActionRules.menu({
+          status: menu.status,
+          signatureState: menu.signature.state,
+          reviewer: menu.reviewer,
+          integrationState: menu.integration?.state,
+          writes: menu.writes,
+        });
+        expect(items.filter(({ allowed }) => allowed)).toEqual([]);
+        expect(fitting(items, menu.status).length).toBeGreaterThan(1);
+        for (const item of fitting(items, menu.status)) {
+          expect(item).toMatchObject({
+            allowed: false,
+            note: "As ações do menu estão desligadas no worker",
+            confirm: null,
+          });
+        }
+      }
+
+      expect(source.state.writes).toEqual([]);
+    });
   });
 
   describe("With the writes off, as in production", () => {
@@ -727,14 +1247,17 @@ describe("Worker process", () => {
         sourceProposal(1, [[101, REQUEST.done]]),
         sourceProposal(2),
       ]);
-      await read([approvedWithPending(1), approved(2)]);
+      source.setIntegrations(2, []);
+      await read([approvedWithPending(1), approved(2), inReview(3, PAULA)]);
 
-      for (const [code, kind, status] of [
+      for (const [code, kind, status, options] of [
         [1, "approve", "approved_with_pending"],
         [2, "collect_signature", "approved"],
         [1, "cancel_signature", "approved_with_pending"],
+        [2, "integrate", "approved"],
+        [3, "release", "in_review", takingFrom(PAULA)],
       ]) {
-        expect(await act(code, kind, status)).toMatchObject({
+        expect(await act(code, kind, status, options)).toMatchObject({
           status: "refused",
           result: null,
           status_before: null,
@@ -750,6 +1273,95 @@ describe("Worker process", () => {
       expect(source.state.writes).toEqual([]);
       expect(source.state.signingReads).toEqual([]);
       expect(source.state.signIns).toBe(0);
+    });
+
+    test("The menu of a contract this worker read says it may write nothing", async () => {
+      await read([inReview(1, PAULA)]);
+
+      const menu = await openMenu(1);
+      expect(menu.writes).toEqual([]);
+
+      const items = contractActionRules.menu({
+        status: menu.status,
+        signatureState: menu.signature.state,
+        reviewer: menu.reviewer,
+        writes: menu.writes,
+      });
+      expect(items.filter(({ allowed }) => allowed)).toEqual([]);
+      expect(fitting(items, menu.status).length).toBeGreaterThan(1);
+      for (const item of fitting(items, menu.status)) {
+        expect(item).toMatchObject({
+          allowed: false,
+          note: "A escrita no sistema de origem está desligada no worker",
+        });
+      }
+    });
+  });
+
+  describe("With a profile that lacks the calls of an action", () => {
+    let folder;
+
+    beforeAll(async () => {
+      folder = await mkdtemp(join(tmpdir(), "terene-profile-"));
+      const profile = JSON.parse(
+        await readFile(process.env.SOURCE_PROFILE, "utf8"),
+      );
+      delete profile.writes.integrate;
+      delete profile.writes.release;
+      const path = join(folder, "profile.json");
+      await writeFile(path, JSON.stringify(profile));
+      worker = await orchestrator.startWorker({
+        env: { ...WRITES_ON, SOURCE_PROFILE: path },
+      });
+    });
+
+    afterAll(async () => {
+      await orchestrator.stopWorker(worker);
+      await rm(folder, { recursive: true });
+    });
+
+    test("The menu says which the worker may write, and the others end refused without a write", async () => {
+      source.setProposals([sourceProposal(1, [[101, REQUEST.done]])]);
+      source.setIntegrations(1, []);
+      await read([approved(1), inReview(2, PAULA)]);
+
+      const menu = await openMenu(1);
+      expect(menu.writes).toEqual(
+        expect.arrayContaining(["approve", "assign", "menu"]),
+      );
+      expect(menu.writes).not.toContain("integrate");
+      expect(menu.writes).not.toContain("release");
+      // The item without its call is closed for that reason, and no other says the menu is off
+      const items = contractActionRules.menu({
+        status: menu.status,
+        signatureState: menu.signature.state,
+        integrationState: menu.integration.state,
+        writes: menu.writes,
+      });
+      expect(items.find(({ id }) => id === "integrate")).toMatchObject({
+        allowed: false,
+        note: "O perfil do sistema de origem não tem esta ação",
+      });
+      expect(
+        items.filter(
+          ({ note }) => note === "As ações do menu estão desligadas no worker",
+        ),
+      ).toEqual([]);
+
+      for (const [code, kind, status, options] of [
+        [1, "integrate", "approved"],
+        [2, "release", "in_review", takingFrom(PAULA)],
+      ]) {
+        expect(await act(code, kind, status, options)).toMatchObject({
+          status: "refused",
+          error: {
+            message:
+              "O perfil do sistema de origem não tem esta ação. Nada foi mudado.",
+          },
+        });
+      }
+
+      expect(source.state.writes).toEqual([]);
     });
   });
 });

@@ -16,11 +16,13 @@ import contractActionRules from "#models/contract-action-rules.js";
 import contractRefresh from "#models/contract-refresh.js";
 import contractStatus from "#models/contract-status.js";
 import distributionRules from "#models/distribution-rules.js";
+import integrationStatus from "#models/integration-status.js";
 import reviewRules from "#models/review-rules.js";
 import review from "#models/review.js";
 
-// A change in the source system asked for by a person from a contract's menu: direct it to an attendant,
-// approve it (with or without its pendência), send it to be signed or cancel its signature request.
+// A change in the source system asked for by a person from a contract's menu: direct it to an attendant
+// (also one in review, taken from who has it), give it back to the queue, approve it (with or without
+// its pendência), send it to the ERP, send it to be signed or cancel its signature request.
 // The worker reads the contract again, checks the rules with what it read, writes once at most (never
 // again on its own, not even after a failure) and reads the contract once more to see the change.
 // Nothing is written without SOURCE_WRITES=on in the worker's environment, and an action asked from the
@@ -55,9 +57,18 @@ const INTERRUPTED = {
     "Confira o contrato no sistema de origem e clique em Atualizar antes de pedir de novo.",
 };
 
+// What the person confirms besides the action itself, when the request comes without it
+const UNCONFIRMED = {
+  holder:
+    "O contrato está em conferência com outra pessoa: confirme que é para tirar dela.",
+  undone:
+    "A integração deste contrato com o ERP foi desfeita: confirme que é para integrar de novo.",
+};
+
 // What a contract's menu needs, from what the worker last read: its status, its signature and its chat
-// whatever the status, and, for one awaiting review, who may receive it (to an account that sees the
-// attendants). The page builds the menu with contractActionRules.menu.
+// whatever the status; for one awaiting review or in review, who may receive it and who has it (to an
+// account that sees the attendants); for an approved one, where it stands with the ERP; and which
+// changes the worker that read it may write. The page builds the menu with contractActionRules.menu.
 async function menuOf(input, user) {
   const sourceCode = Number(input?.source_code);
 
@@ -71,7 +82,15 @@ async function menuOf(input, user) {
   const { rows } = await database.query({
     text: `
       SELECT contracts.id, contracts.source_code, contracts.city_code, contracts.status,
-        contracts.refreshed_at,
+        contracts.refreshed_at, contracts.reviewer, contracts.status_since,
+        contract_integrations.state AS integration_state,
+        contract_integrations.checked_at AS integration_checked_at,
+        (
+          SELECT contract_refreshes.writes FROM contract_refreshes
+          WHERE contract_refreshes.contract_id = contracts.id AND contract_refreshes.status = 'done'
+          ORDER BY contract_refreshes.finished_at DESC
+          LIMIT 1
+        ) AS writes,
         contract_signatures.state AS signature_state,
         contract_signatures.checked_at AS signature_checked_at,
         contract_pendencies.items AS pendency_items, contract_pendencies.automatic AS pendency_automatic,
@@ -82,6 +101,7 @@ async function menuOf(input, user) {
       FROM contracts
       LEFT JOIN contract_signatures ON contract_signatures.contract_id = contracts.id
       LEFT JOIN contract_pendencies ON contract_pendencies.contract_id = contracts.id
+      LEFT JOIN contract_integrations ON contract_integrations.contract_id = contracts.id
       LEFT JOIN contract_actions active
         ON active.contract_id = contracts.id AND active.status IN ${ACTIVE}
       WHERE contracts.source_code = $1;`,
@@ -93,8 +113,10 @@ async function menuOf(input, user) {
   }
 
   const row = rows[0];
+  const seesReviewers = authorization.canSeeReviewers(user);
   const seesAttendants =
-    row.status === "awaiting" && authorization.canSeeReviewers(user);
+    seesReviewers &&
+    contractActionRules.find("assign").statuses.includes(row.status);
   // The review bot's opinion of a contract on its way, for whoever sees the bot's page while its
   // opinions are measured against the reviewers
   const seesBot =
@@ -121,6 +143,16 @@ async function menuOf(input, user) {
             checked_at: row.pendency_checked_at?.toISOString() ?? null,
           },
     attendants: seesAttendants ? await attendants.ofCity(row.city_code) : null,
+    // Who has a contract in review, by the name alone
+    reviewer: seesReviewers && row.status === "in_review" ? row.reviewer : null,
+    integration: contractStatus.find(row.status).withIntegration
+      ? {
+          state: integrationOf(row),
+          checked_at: row.integration_checked_at?.toISOString() ?? null,
+        }
+      : null,
+    // Null: no worker read the contract on its own since it tells what it may write
+    writes: row.writes,
     bot: seesBot
       ? {
           opinion: await review.ofContract(row.id),
@@ -130,6 +162,15 @@ async function menuOf(input, user) {
     // An action on its way on the contract: the menu waits for it
     active_action: row.active_id ? await findById(row.active_id, user) : null,
   };
+}
+
+// Where the contract stands with the ERP, from what the worker last saved of it
+function integrationOf(row) {
+  return integrationStatus.stateOf({
+    state: row.integration_state,
+    checkedAt: row.integration_checked_at,
+    approvedAt: row.status_since,
+  });
 }
 
 function notFoundContract() {
@@ -173,11 +214,15 @@ async function request(input, user, { distributionId = null } = {}) {
 
   const found = await database.query({
     text: `
-      SELECT contracts.id, contracts.city_code, contracts.status,
+      SELECT contracts.id, contracts.city_code, contracts.status, contracts.reviewer,
+        contracts.reviewer_code, contracts.status_since,
         COALESCE(contract_signatures.state, 'unchecked') AS signature_state,
-        contract_signatures.request_code
+        contract_signatures.request_code,
+        contract_integrations.state AS integration_state,
+        contract_integrations.checked_at AS integration_checked_at
       FROM contracts
       LEFT JOIN contract_signatures ON contract_signatures.contract_id = contracts.id
+      LEFT JOIN contract_integrations ON contract_integrations.contract_id = contracts.id
       WHERE contracts.source_code = $1;`,
     values: [sourceCode],
   });
@@ -190,10 +235,21 @@ async function request(input, user, { distributionId = null } = {}) {
   }
 
   const contract = found.rows[0];
+  const integrationState = integrationOf(contract);
+
+  if (action.holder && !authorization.canSeeReviewers(user)) {
+    throw new ForbiddenError({
+      message: `Sua conta não vê os atendentes, então não pode ${action.id === "assign" ? "direcionar um atendimento" : "devolver um atendimento para a fila"}.`,
+      action: 'Peça a um administrador a permissão "Vê atendentes".',
+    });
+  }
+
   const assignee =
     action.id === "assign"
-      ? await chosenAttendant(input?.assignee, contract, user)
+      ? await chosenAttendant(input?.assignee, contract)
       : null;
+  // A contract in review: who has it, and what the action is refused for if that changes
+  const held = action.holder && contract.status === "in_review";
 
   for (let attempt = 1; attempt <= 3; attempt++) {
     const active = await database.query({
@@ -219,6 +275,7 @@ async function request(input, user, { distributionId = null } = {}) {
       statusSeen: input.status_seen,
       status: contract.status,
       signatureState: contract.signature_state,
+      integrationState,
     });
 
     if (refused) {
@@ -228,13 +285,16 @@ async function request(input, user, { distributionId = null } = {}) {
       });
     }
 
+    assertAsked(action, input, { contract, assignee, integrationState });
+
     const inserted = await database.query({
       text: `
         INSERT INTO contract_actions (
           contract_id, action, requested_by, status_seen, assignee_code, assignee_name,
-          then_collect, request_code, distribution_id
+          then_collect, request_code, distribution_id, reviewer_seen, reviewer_seen_code,
+          integration_seen
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         ON CONFLICT DO NOTHING
         RETURNING id;`,
       values: [
@@ -248,6 +308,9 @@ async function request(input, user, { distributionId = null } = {}) {
         // The request the person saw: a cancellation is refused if another took its place
         action.id === "cancel_signature" ? contract.request_code : null,
         distributionId,
+        held ? contract.reviewer : null,
+        held ? contract.reviewer_code : null,
+        action.integrations ? integrationState : null,
       ],
     });
 
@@ -270,16 +333,47 @@ async function request(input, user, { distributionId = null } = {}) {
   });
 }
 
-// The attendant chosen for "Direcionar atendimento", from the city's list the menu showed
-async function chosenAttendant(value, contract, user) {
-  if (!authorization.canSeeReviewers(user)) {
-    throw new ForbiddenError({
-      message:
-        "Sua conta não vê os atendentes, então não pode direcionar um atendimento.",
-      action: 'Peça a um administrador a permissão "Vê atendentes".',
-    });
+// What the rules cannot tell without the request itself. Of a contract in review: the screen showed it
+// with who has it now (reviewer_seen, the name), and the person chosen is someone else. And what the
+// action asks to be confirmed besides itself came confirmed.
+function assertAsked(action, input, { contract, assignee, integrationState }) {
+  if (action.holder && contract.status === "in_review") {
+    const holder = { code: contract.reviewer_code, name: contract.reviewer };
+    const seen =
+      typeof input?.reviewer_seen === "string" ? input.reviewer_seen : null;
+
+    if (
+      !contractActionRules.sameHolder({ name: seen }, { name: holder.name })
+    ) {
+      throw new ValidationError({
+        message: contractActionRules.holderChanged,
+        action: "Recarregue a página para ver o contrato como está agora.",
+      });
+    }
+
+    if (assignee && contractActionRules.sameHolder(assignee, holder)) {
+      throw new ValidationError({
+        message: "O contrato já está com a pessoa escolhida.",
+        action: "Escolha outra pessoa, ou deixe o contrato como está.",
+      });
+    }
   }
 
+  const confirm = contractActionRules.confirmation(action, {
+    status: contract.status,
+    integrationState,
+  });
+
+  if (confirm && input?.confirmed !== true) {
+    throw new ValidationError({
+      message: UNCONFIRMED[confirm],
+      action: 'Marque a confirmação na tela, ou envie "confirmed": true.',
+    });
+  }
+}
+
+// The attendant chosen for "Direcionar atendimento", from the city's list the menu showed
+async function chosenAttendant(value, contract) {
   const code = Number(value);
 
   if (!Number.isSafeInteger(code) || code <= 0) {
@@ -334,7 +428,7 @@ async function run(actionId, { signal } = {}) {
       UPDATE contract_actions SET status = 'running', started_at = now()
       WHERE id = $1 AND status = 'queued'
       RETURNING contract_id, action, status_seen, assignee_code, then_collect, request_code,
-        requested_by, distribution_id;`,
+        requested_by, distribution_id, reviewer_seen, reviewer_seen_code, integration_seen;`,
     values: [actionId],
   });
 
@@ -379,11 +473,26 @@ async function run(actionId, { signal } = {}) {
 
     const refused = contractActionRules.refusal(action, {
       statusSeen: asked.status_seen,
-      ...current,
+      status: current.status,
+      signatureState: current.signatureState,
+      integrationState: current.integrationState,
+      integrationSeen: asked.integration_seen ?? "unchecked",
     });
 
     if (refused) {
       return await refuse(actionId, refused);
+    }
+
+    // A contract in review is taken only from who the person saw with it
+    if (
+      action.holder &&
+      current.status === "in_review" &&
+      !contractActionRules.sameHolder(
+        { code: asked.reviewer_seen_code, name: asked.reviewer_seen },
+        current.holder,
+      )
+    ) {
+      return await refuse(actionId, contractActionRules.holderChanged);
     }
 
     if (signal?.aborted) {
@@ -392,6 +501,8 @@ async function run(actionId, { signal } = {}) {
 
     const steps = {
       assign: assignTo,
+      release: releaseIt,
+      integrate: integrateIt,
       approve: approveIt,
       approve_with_pending: approveWithPending,
       collect_signature: collectSignature,
@@ -415,11 +526,27 @@ async function assignTo({ actionId, asked, current, connection }) {
     (item) => item.code === Number(asked.assignee_code),
   );
 
+  // The list of a contract in review may be refused without failing the reading: an older one is not
+  // good enough to write by
+  if (listed && new Date(listed.read_at) < current.readFrom) {
+    return await refuse(
+      actionId,
+      "A lista de quem pode receber o contrato não pôde ser lida agora.",
+    );
+  }
+
   if (!person) {
     return await refuse(
       actionId,
       "O assistente escolhido não está mais na lista do grupo de conferência da cidade.",
     );
+  }
+
+  if (
+    current.status === "in_review" &&
+    contractActionRules.sameHolder(person, current.holder)
+  ) {
+    return await refuse(actionId, "O contrato já está com a pessoa escolhida.");
   }
 
   // A contract of a distribution goes only to who may receive from one as things are now: someone who
@@ -439,13 +566,102 @@ async function assignTo({ actionId, asked, current, connection }) {
     receivers: false,
   });
 
-  return after.status !== "awaiting"
+  return wentTo(person, current, after)
     ? await finish(actionId, { result: "assigned", ...after })
     : await fail(
         actionId,
-        failure ?? unconfirmed("direcionou o atendimento", after),
+        failure ??
+          (after.status === "in_review"
+            ? new SourceError({
+                message:
+                  "O sistema de origem respondeu que direcionou o atendimento, mas o contrato continua com quem estava.",
+                action: "Confira o contrato no sistema de origem.",
+              })
+            : unconfirmed("direcionou o atendimento", after)),
         after,
       );
+}
+
+// Whether the contract shows with the person it was given to. Without the attendant's code in the
+// list, a contract that awaited review went when it is in review, and one in review when it changed hands.
+function wentTo(person, before, after) {
+  if (after.status !== "in_review") {
+    return false;
+  }
+
+  if (
+    after.holder?.code !== null &&
+    after.holder?.code !== undefined &&
+    before.status === "in_review"
+  ) {
+    return contractActionRules.sameHolder(person, after.holder);
+  }
+
+  return (
+    before.status === "awaiting" ||
+    !contractActionRules.sameHolder(before.holder, after.holder)
+  );
+}
+
+// "Devolver para a fila": the contract shows awaiting review, with no one, after it
+async function releaseIt({ actionId, asked, current, connection }) {
+  const failure = await writeOnce(actionId, () =>
+    connection.release(current.contract.source_code),
+  );
+  const after = await readAgain(asked.contract_id, connection, {
+    receivers: false,
+  });
+
+  if (after.status === "awaiting" && after.holder === null) {
+    return await finish(actionId, { result: "released", ...after });
+  }
+
+  return await fail(
+    actionId,
+    failure ??
+      (after.status === "awaiting"
+        ? new SourceError({
+            message:
+              "O sistema de origem respondeu que devolveu para a fila, mas o contrato ainda aparece com um atendente.",
+            action: "Confira o contrato no sistema de origem.",
+          })
+        : unconfirmed("devolveu para a fila", after)),
+    after,
+  );
+}
+
+// "Integrar com o ERP": the send may take minutes, and a contract that was there from an earlier send
+// only has its link made, which is as good. Whether it went shows in the list of signature requests.
+async function integrateIt({ actionId, asked, current, connection }) {
+  let answer = null;
+  const failure = await writeOnce(actionId, async () => {
+    answer = await connection.integrate(current.contract.source_code);
+  });
+  const after = await readAgain(asked.contract_id, connection);
+
+  if (after.integrationState === "integrated") {
+    return await finish(actionId, {
+      result: answer?.existed ? "already_integrated" : "integrated",
+      ...after,
+    });
+  }
+
+  // No answer in time is not a refusal: the ERP may still be at it
+  const unanswered = failure instanceof ServiceError;
+
+  return await fail(
+    actionId,
+    unanswered || !failure
+      ? new SourceError({
+          message: unanswered
+            ? "O sistema de origem não respondeu à integração a tempo, e o contrato ainda aparece sem ela."
+            : "O sistema de origem respondeu que integrou, mas o contrato ainda aparece sem integração.",
+          action:
+            "A integração pode ter sido feita mesmo assim: clique em Atualizar daqui a alguns minutos, antes de pedir de novo.",
+        })
+      : failure,
+    after,
+  );
 }
 
 async function approveIt({ actionId, asked, current, connection }) {
@@ -570,12 +786,15 @@ async function follow(actionId, asked, next, statusSeen) {
   }
 }
 
-// Reads the contract again (list, chat, signature, whatever its status) and returns what the rules need.
-// receivers: false leaves out the list of who may receive a contract awaiting review.
+// Reads the contract again (list, chat, signature, whatever its status) and returns what the rules need:
+// its status, its signature, who has it (holder: { code, name }, or null), where it stands with the ERP
+// as this very reading saw it ("unchecked" when it did not) and when the reading began (readFrom).
+// receivers: false leaves out the list of who may receive a contract awaiting review or in review.
 async function readAgain(contractId, connection, { receivers = true } = {}) {
   const refreshed = await contractRefresh.readNow(contractId, connection, {
     onTheirWay: true,
     receivers,
+    held: true,
   });
 
   if (refreshed.status === "failed") {
@@ -590,12 +809,16 @@ async function readAgain(contractId, connection, { receivers = true } = {}) {
   const { rows } = await database.query({
     text: `
       SELECT contracts.id, contracts.source_code, contracts.city_code, contracts.status, contracts.broker,
+        contracts.reviewer, contracts.reviewer_code,
         COALESCE(contract_signatures.state, 'unchecked') AS signature_state,
-        contract_signatures.request_code
+        contract_signatures.request_code,
+        CASE WHEN contract_integrations.checked_at >= $2 THEN contract_integrations.state END
+          AS integration_state
       FROM contracts
       LEFT JOIN contract_signatures ON contract_signatures.contract_id = contracts.id
+      LEFT JOIN contract_integrations ON contract_integrations.contract_id = contracts.id
       WHERE contracts.id = $1;`,
-    values: [contractId],
+    values: [contractId, refreshed.started_at],
   });
   const contract = rows[0];
 
@@ -603,6 +826,12 @@ async function readAgain(contractId, connection, { receivers = true } = {}) {
     contract,
     status: contract.status,
     signatureState: contract.signature_state,
+    holder:
+      contract.reviewer === null && contract.reviewer_code === null
+        ? null
+        : { code: contract.reviewer_code, name: contract.reviewer },
+    integrationState: contract.integration_state ?? "unchecked",
+    readFrom: refreshed.started_at,
   };
 }
 

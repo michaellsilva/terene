@@ -49,8 +49,9 @@ const QUEUE_HINT_MS = 10_000;
 // sweep on its way. Past this long it is given up on the screen.
 const CONTRACT_REFRESH_POLL_MS = 1_000;
 const CONTRACT_REFRESH_LIMIT_MS = 5 * 60_000;
-// An action reads the contract before and after its write, and sending to be signed may take a minute;
-// past this long the screen stops following it
+// An action reads the contract before and after its write, sending to be signed may take a minute and
+// sending to the ERP a few; past this long without the action moving on (in the queue, then running),
+// the screen stops following it
 const CONTRACT_ACTION_LIMIT_MS = 10 * 60_000;
 // Between a contract's menu and the row's buttons, and between it and the window's edge; a menu taller
 // than the room left scrolls, never shorter than MENU_MIN_HEIGHT_PX
@@ -505,14 +506,15 @@ function ContractsContent({ user, list, databaseError }) {
       });
     const follow = async (first) => {
       let current = first;
-      const giveUpAt = Date.now() + CONTRACT_ACTION_LIMIT_MS;
+      // The actions run one at a time: one waiting behind a slow one gets its own time once it starts
+      let movedAt = Date.now();
 
       while (["queued", "running", "waiting"].includes(current.status)) {
         if (!mounted.current) {
           return null;
         }
 
-        if (Date.now() > giveUpAt) {
+        if (Date.now() - movedAt > CONTRACT_ACTION_LIMIT_MS) {
           throw {
             message: "A ação está demorando mais que o normal.",
             action:
@@ -527,11 +529,17 @@ function ContractsContent({ user, list, databaseError }) {
         );
         await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
         const polled = await fetch(`/api/v1/contract-actions/${current.id}`);
-        current = await polled.json();
+        const next = await polled.json();
 
         if (!polled.ok) {
-          throw current;
+          throw next;
         }
+
+        if (next.status !== current.status) {
+          movedAt = Date.now();
+        }
+
+        current = next;
       }
 
       return current;
@@ -551,6 +559,10 @@ function ContractsContent({ user, list, databaseError }) {
           status_seen: options.statusSeen,
           ...(options.assignee && { assignee: options.assignee }),
           ...(options.thenCollect && { then_collect: true }),
+          // Who the menu showed with a contract in review, and what was confirmed besides the action
+          ...(action.holder &&
+            options.reviewerSeen && { reviewer_seen: options.reviewerSeen }),
+          ...(options.confirmed && { confirmed: true }),
         }),
       });
       const created = await response.json();
@@ -1013,6 +1025,7 @@ function ContractsContent({ user, list, databaseError }) {
               runAction(confirming.item, confirming.entry, {
                 ...options,
                 statusSeen: confirming.data.status,
+                reviewerSeen: confirming.data.reviewer,
               })
             }
             onCancel={() => setConfirming(null)}
@@ -1542,6 +1555,7 @@ function ContractTable({
                             <ActionsMenu
                               item={item}
                               menu={menu}
+                              seesReviewers={showReviewer}
                               onPick={onPick}
                               onClose={onCloseMenu}
                             />
@@ -1663,7 +1677,7 @@ function MenuButton({ item, open, onMenu }) {
 // what the last reading saw while the contract is read again, and then what was just read. It is fixed
 // on the screen next to the row's buttons, so the table's scroll never cuts it, and opens above them
 // when there is no room below.
-function ActionsMenu({ item, menu, onPick, onClose }) {
+function ActionsMenu({ item, menu, seesReviewers, onPick, onClose }) {
   const element = useRef(null);
   const [position, setPosition] = useState(null);
   const unit = describeUnit(item);
@@ -1674,6 +1688,10 @@ function ActionsMenu({ item, menu, onPick, onClose }) {
         signatureState: data.signature.state,
         pendencyLine: pendencyLine(data.pendency),
         city: item.city,
+        reviewer: data.reviewer,
+        seesReviewers,
+        integrationState: data.integration?.state,
+        writes: data.writes,
       })
     : [];
   const busy = data?.active_action ?? null;
@@ -1868,6 +1886,18 @@ const CONFIRM_TEXTS = {
       "O contrato vai para assinatura no sistema de origem, em nome do usuário do Terene, para todos os signatários que o sistema marca, na ordem dele. Os links vão por e-mail para quem assina.",
     button: "Enviar para assinatura",
   },
+  release: {
+    title: (unit) => `Devolver ${unit} para a fila?`,
+    text: () =>
+      "O contrato volta para Aguardando conferência, sem atendente, no sistema de origem, em nome do usuário do Terene. Antes, o Terene lê o contrato de novo e confere que ele continua com a mesma pessoa.",
+    button: "Devolver para a fila",
+  },
+  integrate: {
+    title: (unit) => `Integrar ${unit} com o ERP?`,
+    text: () =>
+      "O contrato é mandado para o ERP pelo sistema de origem, em nome do usuário do Terene, uma vez só. Pode levar alguns minutos, e a linha do contrato mostra o andamento. Se ele já estiver no ERP, de um envio anterior, só o vínculo é registrado.",
+    button: "Integrar com o ERP",
+  },
   cancel_signature: {
     title: (unit) => `Cancelar a assinatura de ${unit}?`,
     text: ({ request }) =>
@@ -1877,15 +1907,34 @@ const CONFIRM_TEXTS = {
   },
 };
 
+// What an action asks to be confirmed besides itself (entry.confirm), in the words of its checkbox
+function describeExtra(entry, data) {
+  if (entry.confirm === "holder") {
+    return data.reviewer
+      ? `Tirar o contrato de ${data.reviewer}`
+      : "Tirar o contrato de quem está com ele";
+  }
+
+  return entry.confirm === "undone"
+    ? "A integração anterior foi desfeita. Integrar de novo."
+    : null;
+}
+
 // Asked before anything changes in the source system: what happens, to which contract. "Direcionar
-// atendimento" picks the attendant here; "Aprovar com pendência" may send it to be signed after.
+// atendimento" picks the attendant here, never the one who has the contract already; "Aprovar com
+// pendência" may send it to be signed after. Taking a contract from who has it, or sending again to the
+// ERP one whose integration was undone, takes a second confirmation, in a checkbox.
 function ConfirmAction({ item, entry, data, onConfirm, onCancel }) {
   const dialog = useRef(null);
   const unit = describeUnit(item);
   const texts = CONFIRM_TEXTS[entry.id];
-  const people = data.attendants?.people ?? [];
+  const people = (data.attendants?.people ?? []).filter(
+    (person) => person.name !== data.reviewer,
+  );
   const [assignee, setAssignee] = useState(() => people[0]?.code ?? null);
   const [thenCollect, setThenCollect] = useState(false);
+  const extra = describeExtra(entry, data);
+  const [confirmed, setConfirmed] = useState(false);
   const missingList = entry.id === "assign" && people.length === 0;
 
   useEffect(() => {
@@ -1943,6 +1992,16 @@ function ConfirmAction({ item, entry, data, onConfirm, onCancel }) {
           Depois, mandar para assinatura
         </label>
       )}
+      {extra && (
+        <label className={styles.confirmCheck}>
+          <input
+            type="checkbox"
+            checked={confirmed}
+            onChange={(event) => setConfirmed(event.target.checked)}
+          />
+          {extra}
+        </label>
+      )}
       <div className={styles.confirmActions}>
         <button
           type="button"
@@ -1954,8 +2013,8 @@ function ConfirmAction({ item, entry, data, onConfirm, onCancel }) {
         <button
           type="button"
           className={layout.button}
-          disabled={missingList}
-          onClick={() => onConfirm({ assignee, thenCollect })}
+          disabled={missingList || (extra !== null && !confirmed)}
+          onClick={() => onConfirm({ assignee, thenCollect, confirmed })}
         >
           {texts.button}
         </button>
@@ -1976,6 +2035,9 @@ function describeOutcome(unit, action, before = null) {
         ? `${unit} foi aprovado com pendência e mandado para assinatura.`
         : `${unit} foi mandado para assinatura.`,
       assigned: `${unit} foi direcionado a ${action.assignee_name}.`,
+      released: `${unit} voltou para a fila: Aguardando conferência, sem atendente.`,
+      integrated: `${unit} foi integrado com o ERP.`,
+      already_integrated: `Já existia no ERP: ${unit} teve só o vínculo registrado, sem novo envio.`,
       cancelled: `O pedido de assinatura de ${unit} foi cancelado.`,
       kept: `${unit} não foi aprovado: o corretor e o comprador não assinaram a tempo. O contrato ficou como estava.`,
     }[action.result];

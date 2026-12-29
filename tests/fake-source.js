@@ -462,6 +462,8 @@ async function start() {
       cityAttendants: new Map(),
       // The contract codes whose list of attendants was read
       attendantReads: [],
+      // The HTTP status the list of attendants answers with, when the source refuses it
+      attendantsFailure: null,
       // How many contracts each person may have in review at once: the limit of whoever has none of
       // their own (null: no limit), each person's own by userId, and the teams of each by userId
       reviewLimits: { general: null, own: {}, teams: {} },
@@ -479,6 +481,10 @@ async function start() {
       releaseAnswer: null,
       chatAnswer: null,
       integrateAnswer: null,
+      // Whether an accepted release changes the contract in the list
+      releaseChangesStatus: true,
+      // The contract was in the ERP from an earlier send: the answer says so, and only its link is made
+      integrationExisted: false,
       // Contract code to its integrations with the ERP: [{ number, state }]. A contract without an
       // entry was sent already, as the ones a stand sends before the review.
       integrations: new Map(),
@@ -1248,6 +1254,10 @@ async function start() {
     const { sale: code } = JSON.parse(body);
     state.attendantReads.push(code);
 
+    if (state.attendantsFailure !== null) {
+      return send(response, state.attendantsFailure, "text/plain", "Refused");
+    }
+
     return send(
       response,
       200,
@@ -1373,7 +1383,7 @@ async function start() {
         ? null
         : { message: "O contrato não está em conferência." });
 
-    if (!refused) {
+    if (!refused && state.releaseChangesStatus) {
       contract.review = { ...contract.review, status: STATUS.awaiting };
       contract.reviewer = null;
     }
@@ -1440,11 +1450,6 @@ async function start() {
     const code = Number(new URLSearchParams(body).get("id"));
     state.writes.push({ kind: "integrate", sale: code });
 
-    if (state.dropWriteAnswer) {
-      request.socket.destroy();
-      return;
-    }
-
     const contract = state.contracts.find((item) => item.id === code);
     const approved = [STATUS.approved, STATUS.approvedWithPending].includes(
       contract?.review?.status,
@@ -1459,6 +1464,12 @@ async function start() {
       state.integrations.set(code, [integration(code, INTEGRATION.active)]);
     }
 
+    // Carried out, and never answered
+    if (state.dropWriteAnswer) {
+      request.socket.destroy();
+      return;
+    }
+
     return send(
       response,
       200,
@@ -1466,7 +1477,12 @@ async function start() {
       JSON.stringify(
         refused
           ? { code: 1, message: refused.message }
-          : { code: 0, message: "Sent to the ERP." },
+          : {
+              code: 0,
+              message: state.integrationExisted
+                ? `The proposal was already in the ERP (no. ${9000 + code}): only its link was registered.`
+                : "Sent to the ERP.",
+            },
       ),
     );
   }

@@ -17,8 +17,10 @@ const QUEUES = {
   // The contracts awaiting review and in review read again (models/review-queue.js): a few requests for
   // each city, or a pass over its list
   "review-queue-refreshes": { retryLimit: 0, expireInSeconds: 1_800 },
-  // A change asked for on a contract's row (approve, send to be signed). An approval may wait up to
-  // 10 minutes for the signatures. Never run twice: a write is not repeated.
+  // A change asked for on a contract's row (approve, send to be signed, send to the ERP). An approval may
+  // wait up to 10 minutes for the signatures, and the send to the ERP for its answer as long as the
+  // connector waits for a write (three minutes), between the two readings of the contract. Never run
+  // twice: a write is not repeated.
   "contract-actions": { retryLimit: 0, expireInSeconds: 1_800 },
   // The audit reads the registration of one client at a time, up to its limit of contracts and its share
   // of the day's limit of requests; it saves as it goes, and a new run goes on with the contracts left

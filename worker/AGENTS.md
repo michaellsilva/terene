@@ -26,7 +26,7 @@ O que vale para elas:
 
 ## Filas
 
-- `contract-actions` faz uma ação de contrato de cada vez.
+- `contract-actions` faz uma ação de contrato de cada vez. A mais demorada é a integração com o ERP, que espera a resposta por até três minutos.
 - `bot-attendances` faz os passos do atendimento do bot. A cada minuto o worker pergunta ao `botAttendance.hasWork`, só no banco, se há o que fazer, e só então acorda a fila, que lê a central de notificações quando é hora.
 - `bot-reviews` confere os contratos mandados da página do bot, com o leitor de documentos e o modelo com visão do worker. Ao ligar, o worker marca como falha o que conferia quando parou e acorda a fila se ainda houver contrato esperando.
 - Com um pedido de cada vez ao sistema de origem, os trabalhos demoram, e o `infra/queue.js` dá a cada fila tempo para isso (`expireInSeconds`).

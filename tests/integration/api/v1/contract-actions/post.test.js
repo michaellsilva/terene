@@ -5,6 +5,23 @@ import seed from "#tests/seed.js";
 
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const OTHER_CITY = { code: "20", name: "Cidade Beta" };
+// Who has the contracts in review, as a reading saves it
+const PAULA = { code: 501, name: "Paula Conferente" };
+
+function approvedWith(code, integration) {
+  return [
+    code,
+    "Residencial Alfa",
+    `QD 01 LT ${code}`,
+    "Ana",
+    "Bia",
+    "approved",
+    "signed",
+    null,
+    null,
+    { since: "2026-12-01T12:00:00Z", integration },
+  ];
+}
 
 beforeAll(async () => {
   await orchestrator.waitForAllServices();
@@ -61,6 +78,16 @@ beforeAll(async () => {
     ],
     [8, "Residencial Alfa", "QD 01 LT 08", "Ana", null, "awaiting", null],
     [9, "Residencial Alfa", "QD 01 LT 09", "Ana", "Bia", "pending", "signed"],
+    // In review with one of the attendants: one to pass on, one to give back to the queue
+    [10, "Residencial Alfa", "QD 01 LT 10", "Ana", PAULA, "in_review", null],
+    [11, "Residencial Alfa", "QD 01 LT 11", "Ana", PAULA, "in_review", null],
+    // Approved, by where each stands with the ERP: never sent, undone, sent and never seen
+    approvedWith(12, "none"),
+    approvedWith(13, "undone"),
+    approvedWith(14, "integrated"),
+    approvedWith(15, null),
+    // Awaiting review, with no action asked for
+    [16, "Residencial Alfa", "QD 01 LT 16", "Ana", null, "awaiting", null],
   ]);
   // Who may receive a contract of the city, as a menu opened on one read them
   await database.query(`
@@ -166,7 +193,7 @@ describe("POST /api/v1/contract-actions", () => {
       });
       expect(response.status).toBe(400);
       expect((await response.json()).message).toBe(
-        "Informe a ação em action: assign ou approve ou approve_with_pending ou collect_signature ou cancel_signature.",
+        "Informe a ação em action: assign ou release ou approve ou approve_with_pending ou integrate ou collect_signature ou cancel_signature.",
       );
     });
 
@@ -346,7 +373,7 @@ describe("POST /api/v1/contract-actions", () => {
         );
       });
 
-      test("A contract that is not awaiting review", async () => {
+      test("A contract with a pendência", async () => {
         const response = await post({
           source_code: 4,
           action: "assign",
@@ -357,6 +384,88 @@ describe("POST /api/v1/contract-actions", () => {
         expect((await response.json()).message).toBe(
           '"Direcionar atendimento" não vale para um contrato Com pendência.',
         );
+      });
+
+      test("A contract in review, on a screen that did not show who has it now", async () => {
+        for (const seen of [undefined, "Rafael Conferente"]) {
+          const response = await post({
+            source_code: 10,
+            action: "assign",
+            status_seen: "in_review",
+            assignee: 502,
+            reviewer_seen: seen,
+            confirmed: true,
+          });
+          expect(response.status).toBe(400);
+          expect(await response.json()).toEqual(
+            refused(
+              "O contrato mudou de atendente desde que a tela foi aberta.",
+            ),
+          );
+        }
+      });
+
+      test("A contract in review, to who has it already", async () => {
+        const response = await post({
+          source_code: 10,
+          action: "assign",
+          status_seen: "in_review",
+          assignee: 501,
+          reviewer_seen: "Paula Conferente",
+          confirmed: true,
+        });
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual({
+          name: "ValidationError",
+          message: "O contrato já está com a pessoa escolhida.",
+          action: "Escolha outra pessoa, ou deixe o contrato como está.",
+          status_code: 400,
+        });
+      });
+
+      test("A contract in review, without confirming that it is taken from who has it", async () => {
+        const response = await post({
+          source_code: 10,
+          action: "assign",
+          status_seen: "in_review",
+          assignee: 502,
+          reviewer_seen: "Paula Conferente",
+        });
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual({
+          name: "ValidationError",
+          message:
+            "O contrato está em conferência com outra pessoa: confirme que é para tirar dela.",
+          action: 'Marque a confirmação na tela, ou envie "confirmed": true.',
+          status_code: 400,
+        });
+      });
+
+      test("A contract in review, confirmed: in the queue with the new attendant's name", async () => {
+        const response = await post({
+          source_code: 10,
+          action: "assign",
+          status_seen: "in_review",
+          assignee: 502,
+          reviewer_seen: "Paula Conferente",
+          confirmed: true,
+        });
+        expect(response.status).toBe(201);
+        expect(await response.json()).toMatchObject({
+          action: "assign",
+          status: "queued",
+          status_seen: "in_review",
+          assignee_name: "Rafael Conferente",
+        });
+
+        // Who had it stays with the action, for the worker to refuse it if someone else has it by then
+        const { rows } = await database.query(`
+          SELECT reviewer_seen, reviewer_seen_code FROM contract_actions
+          WHERE contract_id = (SELECT id FROM contracts WHERE source_code = 10);
+        `);
+        expect(rows).toEqual([
+          { reviewer_seen: "Paula Conferente", reviewer_seen_code: "501" },
+        ]);
       });
 
       test("Puts it in the queue with the attendant's name", async () => {
@@ -372,6 +481,165 @@ describe("POST /api/v1/contract-actions", () => {
           status: "queued",
           assignee_name: "Rafael Conferente",
         });
+      });
+    });
+
+    describe("Giving back to the queue", () => {
+      test("By an account that does not see the attendants", async () => {
+        const { cookie } = await orchestrator.createAuthenticatedUser({
+          username: "semverfila",
+          features: authorization.features.write,
+        });
+
+        const response = await fetch(
+          `${orchestrator.origin}/api/v1/contract-actions`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json", cookie },
+            body: JSON.stringify({
+              source_code: 11,
+              action: "release",
+              status_seen: "in_review",
+              confirmed: true,
+            }),
+          },
+        );
+        expect(response.status).toBe(403);
+        expect((await response.json()).message).toBe(
+          "Sua conta não vê os atendentes, então não pode devolver um atendimento para a fila.",
+        );
+      });
+
+      test("A contract that is not in review", async () => {
+        for (const [code, status, label] of [
+          [16, "awaiting", "Aguardando conferência"],
+          [4, "pending", "Com pendência"],
+        ]) {
+          const response = await post({
+            source_code: code,
+            action: "release",
+            status_seen: status,
+            confirmed: true,
+          });
+          expect(response.status).toBe(400);
+          expect((await response.json()).message).toBe(
+            `"Devolver para a fila" não vale para um contrato ${label}.`,
+          );
+        }
+      });
+
+      test("On a screen that did not show who has it now", async () => {
+        const response = await post({
+          source_code: 11,
+          action: "release",
+          status_seen: "in_review",
+          confirmed: true,
+        });
+        expect(response.status).toBe(400);
+        expect((await response.json()).message).toBe(
+          "O contrato mudou de atendente desde que a tela foi aberta.",
+        );
+      });
+
+      test("Without confirming that it is taken from who has it", async () => {
+        const response = await post({
+          source_code: 11,
+          action: "release",
+          status_seen: "in_review",
+          reviewer_seen: "Paula Conferente",
+        });
+        expect(response.status).toBe(400);
+        expect((await response.json()).message).toBe(
+          "O contrato está em conferência com outra pessoa: confirme que é para tirar dela.",
+        );
+      });
+
+      test("Confirmed: in the queue, with no attendant chosen", async () => {
+        const response = await post({
+          source_code: 11,
+          action: "release",
+          status_seen: "in_review",
+          reviewer_seen: "Paula Conferente",
+          confirmed: true,
+        });
+        expect(response.status).toBe(201);
+        expect(await response.json()).toMatchObject({
+          action: "release",
+          status: "queued",
+          result: null,
+          assignee_name: null,
+        });
+      });
+    });
+
+    describe("Sending to the ERP", () => {
+      test("A contract that is not approved", async () => {
+        const response = await post({
+          source_code: 4,
+          action: "integrate",
+          status_seen: "pending",
+        });
+        expect(response.status).toBe(400);
+        expect((await response.json()).message).toBe(
+          '"Integrar com o ERP" não vale para um contrato Com pendência.',
+        );
+      });
+
+      test("A contract already in the ERP", async () => {
+        const response = await post({
+          source_code: 14,
+          action: "integrate",
+          status_seen: "approved",
+        });
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual(
+          refused("O contrato já está integrado com o ERP."),
+        );
+      });
+
+      test("A contract whose integration was undone, without confirming it goes again", async () => {
+        const response = await post({
+          source_code: 13,
+          action: "integrate",
+          status_seen: "approved",
+        });
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual({
+          name: "ValidationError",
+          message:
+            "A integração deste contrato com o ERP foi desfeita: confirme que é para integrar de novo.",
+          action: 'Marque a confirmação na tela, ou envie "confirmed": true.',
+          status_code: 400,
+        });
+      });
+
+      test("Puts it in the queue with where the screen showed the contract with the ERP", async () => {
+        for (const [code, seen, confirmed] of [
+          [12, "none", false],
+          [13, "undone", true],
+          // Never seen in the list: the worker reads it before sending
+          [15, "unchecked", false],
+        ]) {
+          const response = await post({
+            source_code: code,
+            action: "integrate",
+            status_seen: "approved",
+            ...(confirmed && { confirmed: true }),
+          });
+          expect(response.status).toBe(201);
+          expect(await response.json()).toMatchObject({
+            action: "integrate",
+            status: "queued",
+          });
+
+          const { rows } = await database.query({
+            text: `
+              SELECT integration_seen FROM contract_actions
+              WHERE contract_id = (SELECT id FROM contracts WHERE source_code = $1);`,
+            values: [code],
+          });
+          expect(rows).toEqual([{ integration_seen: seen }]);
+        }
       });
     });
 

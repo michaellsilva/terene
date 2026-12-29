@@ -1,5 +1,6 @@
 import database from "#infra/database.js";
 import authorization from "#models/authorization.js";
+import contractActionRules from "#models/contract-action-rules.js";
 import orchestrator from "#tests/orchestrator.js";
 import seed from "#tests/seed.js";
 
@@ -39,6 +40,19 @@ beforeAll(async () => {
       "missing_buyer",
       PENDENCY,
     ],
+    // Approved, and its integration with the ERP undone since
+    [
+      5,
+      "Residencial Alfa",
+      "QD 01 LT 05",
+      "Ana",
+      "Bia",
+      "approved",
+      "signed",
+      null,
+      null,
+      { since: "2026-12-01T12:00:00Z", integration: "undone" },
+    ],
   ]);
   await seed.insertContracts(
     readingId,
@@ -59,6 +73,36 @@ async function getMenu(query, as = orchestrator.asApprover) {
     `${orchestrator.origin}/api/v1/contract-actions${query}`,
     await as(),
   );
+}
+
+// The items of the menu as the page builds them from what the route answers
+function menuItems(menu) {
+  return contractActionRules.menu({
+    status: menu.status,
+    signatureState: menu.signature.state,
+    reviewer: menu.reviewer,
+    integrationState: menu.integration?.state,
+    writes: menu.writes,
+  });
+}
+
+// The items that fit the contract's status. One shown only to say where it fits (greyed out whatever
+// the worker may write) keeps that note
+function fitting(items, status) {
+  return items.filter(
+    ({ id }) =>
+      !contractActionRules.find(id).elsewhere?.statuses.includes(status),
+  );
+}
+
+// What the window of "Distribuir" asks for, of the city of the contracts
+async function getDistribution() {
+  const response = await fetch(
+    `${orchestrator.origin}/api/v1/contract-distributions?city=Cidade+Alfa`,
+    await orchestrator.asApprover(),
+  );
+  expect(response.status).toBe(200);
+  return response;
 }
 
 describe("GET /api/v1/contract-actions", () => {
@@ -119,12 +163,15 @@ describe("GET /api/v1/contract-actions", () => {
             { code: 502, name: "Rafael Conferente", online: false },
           ],
         },
+        reviewer: null,
+        integration: null,
+        writes: null,
         bot: null,
         active_action: null,
       });
     });
 
-    test("A contract in review: its signature and its chat, whatever its status", async () => {
+    test("A contract in review: its signature and its chat, who has it and who may receive it", async () => {
       const response = await getMenu("?source_code=2");
       expect(response.status).toBe(200);
 
@@ -136,22 +183,111 @@ describe("GET /api/v1/contract-actions", () => {
           checked_at: expect.stringMatching(ISO),
         },
         pendency: { items: PENDENCY.items },
-        attendants: null,
+        reviewer: "Bia",
+        attendants: {
+          people: [
+            { code: 501, name: "Paula Conferente", online: true },
+            { code: 502, name: "Rafael Conferente", online: false },
+          ],
+        },
+        integration: null,
       });
     });
 
-    test("Without the attendants to an account that does not see them", async () => {
+    test("Without the attendants, nor who has the contract, to an account that does not see them", async () => {
       const { cookie } = await orchestrator.createAuthenticatedUser({
         username: "menusemver",
         features: authorization.features.write,
       });
+      const menuOf = async (code) =>
+        (
+          await fetch(
+            `${orchestrator.origin}/api/v1/contract-actions?source_code=${code}`,
+            { headers: { cookie } },
+          )
+        ).json();
 
-      const response = await fetch(
-        `${orchestrator.origin}/api/v1/contract-actions?source_code=1`,
-        { headers: { cookie } },
+      expect((await menuOf(1)).attendants).toBeNull();
+      expect(await menuOf(2)).toMatchObject({
+        status: "in_review",
+        attendants: null,
+        reviewer: null,
+      });
+    });
+
+    test("An approved contract: where it stands with the ERP", async () => {
+      // Never seen in the list of signature requests
+      expect(
+        (await (await getMenu("?source_code=4")).json()).integration,
+      ).toEqual({ state: "unchecked", checked_at: null });
+      expect(
+        (await (await getMenu("?source_code=5")).json()).integration,
+      ).toEqual({ state: "undone", checked_at: "2026-12-01T15:30:00.000Z" });
+    });
+
+    test("What the worker that last read the contract may write", async () => {
+      await database.query(`
+        INSERT INTO contract_refreshes (contract_id, status, finished_at, writes)
+        SELECT id, 'done', '2026-12-13T12:00:00Z', '{approve}' FROM contracts WHERE source_code = 4;
+        INSERT INTO contract_refreshes (contract_id, status, finished_at, writes)
+        SELECT id, 'done', '2026-12-13T13:00:00Z', '{approve,integrate}' FROM contracts WHERE source_code = 4;
+        INSERT INTO contract_refreshes (contract_id, status, finished_at)
+        SELECT id, 'failed', '2026-12-13T14:00:00Z' FROM contracts WHERE source_code = 4;
+      `);
+
+      const response = await getMenu("?source_code=4");
+      expect((await response.json()).writes).toEqual(["approve", "integrate"]);
+    });
+
+    test("A worker with the menu's switch off: every item closed, the ones that fit the contract with that reason, and the distribution's window untouched", async () => {
+      const before = await (await getDistribution()).json();
+      // Each contract last read by a worker with the calls of the profile and without the menu's mark
+      await database.query(`
+        INSERT INTO contract_refreshes (contract_id, status, finished_at, writes)
+        SELECT id, 'done', '2026-12-13T15:00:00Z', '{approve,approveWithPending,assign,release,integrate,collectSignature,cancelSignature}'
+        FROM contracts WHERE source_code IN (1, 2, 4, 5);
+      `);
+
+      const seen = [];
+      for (const code of [1, 2, 4, 5]) {
+        const menu = await (await getMenu(`?source_code=${code}`)).json();
+        expect(menu.writes).not.toContain("menu");
+
+        const items = menuItems(menu);
+        expect(items.filter(({ allowed }) => allowed)).toEqual([]);
+
+        for (const item of fitting(items, menu.status)) {
+          expect(item).toMatchObject({
+            allowed: false,
+            note: "As ações do menu estão desligadas no worker",
+            confirm: null,
+          });
+          seen.push(item.id);
+        }
+      }
+      // Every action of the menu was among them
+      expect([...new Set(seen)].sort()).toEqual(
+        contractActionRules.actions.map(({ id }) => id).sort(),
       );
-      expect(response.status).toBe(200);
-      expect((await response.json()).attendants).toBeNull();
+
+      // The same contracts read by a worker with the switch on: the menu opens again
+      await database.query(`
+        INSERT INTO contract_refreshes (contract_id, status, finished_at, writes)
+        SELECT id, 'done', '2026-12-13T16:00:00Z', '{approve,approveWithPending,assign,release,integrate,collectSignature,cancelSignature,menu}'
+        FROM contracts WHERE source_code IN (1, 2, 4, 5);
+      `);
+      for (const code of [1, 2, 4, 5]) {
+        const menu = await (await getMenu(`?source_code=${code}`)).json();
+        const items = menuItems(menu);
+
+        expect(items.some(({ allowed }) => allowed)).toBe(true);
+        expect(
+          items.filter(({ note }) => /desligad|perfil/.test(note)),
+        ).toEqual([]);
+      }
+
+      // The window of "Distribuir" answers the same, whatever the mark
+      expect(await (await getDistribution()).json()).toEqual(before);
     });
 
     test("The review bot's opinion of a contract on its way, to whoever sees the bot", async () => {

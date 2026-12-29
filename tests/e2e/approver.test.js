@@ -14,8 +14,9 @@ const {
 } = fakeSource;
 
 // Approved with a pendência: one the broker and the buyer signed, one the buyer did not. Approved: one
-// never sent to be signed. Awaiting review: one nobody took, to direct by hand, and three to hand out, with
-// one more in another city. In review: one to approve with its pendência.
+// never sent to be signed, nor to the ERP. Awaiting review: one nobody took, to direct by hand, and three
+// to hand out, with one more in another city. In review: one to approve with its pendência. With a
+// pendência: one, which is neither passed on nor given back.
 const CONTRACTS = [
   sourceContract(1, { review: { status: STATUS.approvedWithPending } }),
   sourceContract(2, { review: { status: STATUS.approvedWithPending } }),
@@ -31,6 +32,7 @@ const CONTRACTS = [
     review: { status: STATUS.awaiting },
     reviewer: null,
   }),
+  sourceContract(10, { review: { status: STATUS.pending } }),
 ];
 
 const approver = {
@@ -67,6 +69,8 @@ test.beforeAll(async () => {
     sourceProposal(4),
     sourceProposal(5),
   ]);
+  // The approved one was never sent to the ERP
+  source.setIntegrations(3, []);
   // Two contracts in review at once for each person, and only one for the first attendant
   source.setReviewLimits({
     general: 2,
@@ -86,7 +90,7 @@ test.beforeAll(async () => {
     signersOf({ broker: SIGNATURE.signed, buyer: SIGNATURE.waiting }),
   );
 
-  // The writes on, against the fake source only
+  // The writes on, the ones of the contract's menu too, against the fake source only
   worker = await orchestrator.startWorker({
     env: {
       SOURCE_WRITES: "on",
@@ -115,7 +119,7 @@ async function openMenu(page, unit) {
 }
 
 test.describe("A person who may change contracts in the source system", () => {
-  test("Directs, approves, sends to be signed and cancels, one contract at a time, after confirming", async ({
+  test("Directs, approves, sends to the ERP and to be signed, cancels, passes on and gives back, one contract at a time, after confirming", async ({
     page,
   }) => {
     await test.step("Opens the contracts approved with a pendência", async () => {
@@ -298,6 +302,39 @@ test.describe("A person who may change contracts in the source system", () => {
         document: 7003,
         signers: [1, 2],
       });
+    });
+
+    await test.step("Sends to the ERP the approved contract that was never sent", async () => {
+      const menu = await openMenu(page, "QD 01 LT 03");
+      const integrate = menu.getByRole("menuitem", {
+        name: "Integrar com o ERP",
+      });
+      await expect(integrate).toHaveAccessibleDescription(
+        "Sem integração: manda o contrato para o ERP",
+      );
+      await integrate.click();
+      const dialog = page.getByRole("dialog", {
+        name: "Integrar QD 01 LT 03 com o ERP?",
+      });
+      await expect(dialog).toContainText("Pode levar alguns minutos");
+      await dialog.getByRole("button", { name: "Integrar com o ERP" }).click();
+
+      await expect(
+        page.getByText("QD 01 LT 03 foi integrado com o ERP."),
+      ).toBeVisible();
+      expect(source.state.writes.at(-1)).toEqual({
+        kind: "integrate",
+        sale: 3,
+      });
+
+      // Once in the ERP, the menu says so and does not offer it again
+      const after = await openMenu(page, "QD 01 LT 03");
+      const again = after.getByRole("menuitem", { name: "Integrar com o ERP" });
+      await expect(again).toBeDisabled();
+      await expect(again).toHaveAccessibleDescription(
+        "O contrato já está integrado com o ERP",
+      );
+      await page.keyboard.press("Escape");
     });
 
     await test.step("Hands out the contracts awaiting review of one of the cities among who is online and reviewing, each within their limit", async () => {
@@ -493,6 +530,149 @@ test.describe("A person who may change contracts in the source system", () => {
       ).toBeVisible({ timeout: 30_000 });
       await expect(page.getByText("Parado por uma pessoa")).toBeVisible();
       expect(source.state.writes.at(-1).kind).toBe("chat");
+    });
+
+    await test.step("Sees why a contract with a pendência is neither passed on nor given back", async () => {
+      const writes = source.state.writes.length;
+      await page.goto("/contratos?status=pending");
+      await expect(
+        page.getByRole("heading", { name: /^Com pendência/ }),
+      ).toBeVisible();
+
+      const menu = await openMenu(page, "QD 01 LT 10");
+      const direct = menu.getByRole("menuitem", {
+        name: "Direcionar atendimento",
+      });
+      await expect(direct).toBeDisabled();
+      await expect(direct).toHaveAccessibleDescription(
+        "O sistema de origem não direciona um contrato com pendência",
+      );
+      const release = menu.getByRole("menuitem", {
+        name: "Devolver para a fila",
+      });
+      await expect(release).toBeDisabled();
+      await expect(release).toHaveAccessibleDescription(
+        "Só um contrato em conferência volta para a fila",
+      );
+      await page.keyboard.press("Escape");
+      expect(source.state.writes).toHaveLength(writes);
+    });
+
+    await test.step("Passes a contract in review on to another attendant, after confirming it is taken from who has it", async () => {
+      await page.goto("/contratos?status=in_review");
+      await expect(
+        page.getByRole("heading", { name: /^Em conferência/ }),
+      ).toBeVisible();
+
+      const menu = await openMenu(page, "QD 01 LT 04");
+      const direct = menu.getByRole("menuitem", {
+        name: "Direcionar atendimento",
+      });
+      await expect(direct).toHaveAccessibleDescription(
+        "Está com Rafael Conferente: passa para outro assistente",
+      );
+      await direct.click();
+      const dialog = page.getByRole("dialog", {
+        name: "Direcionar QD 01 LT 04?",
+      });
+      // Who has it is not among who may receive it
+      const whom = dialog.getByLabel("Para quem");
+      await expect(whom.getByRole("option")).toHaveText([
+        "Paula Conferente · online",
+        "Silvio Conferente",
+      ]);
+      await whom.selectOption({ label: "Paula Conferente · online" });
+
+      // Nothing goes without the second confirmation
+      const confirm = dialog.getByRole("button", { name: "Direcionar" });
+      await expect(confirm).toBeDisabled();
+      await dialog.getByLabel("Tirar o contrato de Rafael Conferente").check();
+      await confirm.click();
+
+      await expect(
+        page.getByText("QD 01 LT 04 foi direcionado a Paula Conferente."),
+      ).toBeVisible();
+      expect(source.state.writes.at(-1)).toEqual({
+        kind: "assign",
+        sale: 4,
+        take: true,
+        user: 501,
+      });
+    });
+
+    await test.step("Gives another contract in review back to the queue", async () => {
+      const menu = await openMenu(page, "QD 01 LT 07");
+      const release = menu.getByRole("menuitem", {
+        name: "Devolver para a fila",
+      });
+      await expect(release).toHaveAccessibleDescription(
+        "Está com Rafael Conferente: volta para Aguardando conferência",
+      );
+      await release.click();
+      const dialog = page.getByRole("dialog", {
+        name: "Devolver QD 01 LT 07 para a fila?",
+      });
+      await dialog.getByLabel("Tirar o contrato de Rafael Conferente").check();
+      await dialog
+        .getByRole("button", { name: "Devolver para a fila" })
+        .click();
+
+      await expect(
+        page.getByText(
+          "QD 01 LT 07 voltou para a fila: Aguardando conferência, sem atendente.",
+        ),
+      ).toBeVisible();
+      expect(source.state.writes.at(-1)).toEqual({ kind: "release", sale: 7 });
+      // It left the list of the ones in review
+      await expect(
+        page.getByRole("button", { name: "Ações: QD 01 LT 07" }),
+      ).toBeHidden();
+    });
+
+    await test.step("Sees the menu closed, with the reason, when the worker has the menu's switch off, and the window of Distribuir as before", async () => {
+      // The writes on and the menu's own switch off, as a worker that only hands out and attends
+      await orchestrator.stopWorker(worker);
+      worker = await orchestrator.startWorker({
+        env: { SOURCE_WRITES: "on", SOURCE_CITIES: "10,20" },
+      });
+      const writes = source.state.writes.length;
+
+      const menu = await openMenu(page, "QD 01 LT 04");
+      for (const name of [
+        "Direcionar atendimento",
+        "Devolver para a fila",
+        "Aprovar",
+        "Aprovar com pendência",
+      ]) {
+        const item = menu.getByRole("menuitem", { name, exact: true });
+        await expect(item).toHaveAccessibleDescription(
+          "As ações do menu estão desligadas no worker",
+        );
+        await expect(item).toBeDisabled();
+      }
+      // Nothing in the menu can be clicked
+      for (const item of await menu.getByRole("menuitem").all()) {
+        await expect(item).toBeDisabled();
+      }
+      await page.keyboard.press("Escape");
+      expect(source.state.writes).toHaveLength(writes);
+
+      await page.goto("/contratos?status=awaiting");
+      await expect(
+        page.getByRole("heading", { name: /^Aguardando conferência/ }),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Distribuir" }).click();
+      const dialog = page.getByRole("dialog", {
+        name: /^Distribuir os contratos/,
+      });
+      await expect(dialog).toContainText("aguardando conferência", {
+        timeout: 30_000,
+      });
+      await expect(
+        dialog.getByRole("checkbox", { name: /Paula Conferente/ }),
+      ).toBeEnabled();
+      await dialog.getByRole("button", { name: "Cancelar" }).click();
+      await expect(dialog).toBeHidden();
     });
   });
 });
