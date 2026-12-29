@@ -21,12 +21,13 @@ const TEXTS = {
       `${hello}! Já estou com o contrato${which}, te aviso quando terminar.`,
   ],
   // What is to fix is in the correction requests the step opens in the chat: the message does not
-  // repeat them
+  // repeat them. The broker is asked for a word in the chat, not for the contract back: not every one
+  // knows how to send it back, and a message is enough for the bot to check again
   send_back: [
     () =>
-      "Conferi o contrato e abri aqui no chat o que precisa ajustar. Quando terminar, é só me devolver o contrato que eu confiro de novo.",
+      "Conferi o contrato e abri aqui no chat o que precisa ajustar. Me avisa aqui quando terminar que eu confiro de novo.",
     () =>
-      "Conferi o contrato. O que falta ajustar está nas solicitações aqui do chat. Quando terminar, me devolve o contrato que eu confiro de novo.",
+      "Conferi o contrato. O que falta ajustar está nas solicitações aqui do chat. Quando terminar, me avisa aqui que eu confiro de novo.",
   ],
   notify_sent: [
     () =>
@@ -191,15 +192,42 @@ function tellFilled(fields) {
   ].join("\n");
 }
 
+// From this many fields of the spouse in blank on, the broker is told one thing: to fill in the whole
+// registration of the spouse. A line for each field made a message too long for the chat panel.
+const SPOUSE_WHOLE = 3;
+
+// The reasons that decided a pendency, as the broker is told them: many fields of the spouse in blank
+// are one reason, where the first of them was
+function toFix(reasons) {
+  const decisive = reviewRules.decisive({
+    verdict: "pendency",
+    reasons: reasons ?? [],
+  });
+  const blank = decisive.filter(
+    ({ finding }) => finding?.kind === "blank_spouse_field",
+  );
+
+  if (blank.length < SPOUSE_WHOLE) {
+    return decisive;
+  }
+
+  return decisive.flatMap((reason) =>
+    !blank.includes(reason)
+      ? [reason]
+      : reason === blank[0]
+        ? [
+            {
+              kind: "finding",
+              finding: { kind: "blank_spouse_registration", of: "spouse" },
+            },
+          ]
+        : [],
+  );
+}
+
 // What the broker has to fix, from the reasons of an opinion: the ones that decided it, each once
 function fixesOf(reasons) {
-  return [
-    ...new Set(
-      reviewRules
-        .decisive({ verdict: "pendency", reasons: reasons ?? [] })
-        .map(fixOf),
-    ),
-  ];
+  return [...new Set(toFix(reasons).map(fixOf))];
 }
 
 // What the bot comments on the form of the review for the broker to fix, one for each finding that
@@ -208,8 +236,7 @@ function fixesOf(reasons) {
 // in the form it goes. A field of the spouse is never named as the client's: "spouse:mother_name",
 // "spouse". What a reviewer asked for in the chat already has its request there.
 function commentsOf(reasons) {
-  return reviewRules
-    .decisive({ verdict: "pendency", reasons: reasons ?? [] })
+  return toFix(reasons)
     .filter((reason) => reason.kind === "finding")
     .map((reason) => ({
       keys: placeKeys(reason.finding),
@@ -246,6 +273,8 @@ function fixOf(reason) {
       return `preencher ${lowerFirst(finding.label)}`;
     case "blank_spouse_field":
       return `preencher ${lowerFirst(finding.label)} do cônjuge`;
+    case "blank_spouse_registration":
+      return "preencher todo o cadastro do cônjuge";
     // Only the one a model read in the document comes here: the other is not for the broker
     case "different_field":
       return `corrigir ${lowerFirst(finding.label)}${finding.of === "spouse" ? " do cônjuge" : ""}, que está diferente do documento anexado`;

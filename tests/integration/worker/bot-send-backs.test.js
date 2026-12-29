@@ -22,9 +22,10 @@ const {
   sourceProposal,
 } = fakeSource;
 
-// The message that goes with the return: what is to fix is in the requests, not in it
+// The message that goes with the return: what is to fix is in the requests, not in it, and the broker is
+// asked to tell in the chat, not to send the contract back
 const MESSAGE =
-  /^Conferi o contrato.*(abri aqui no chat|solicitações aqui do chat)/;
+  /^Conferi o contrato.*(abri aqui no chat|solicitações aqui do chat).*[Mm]e avisa aqui/;
 
 let source;
 let worker;
@@ -41,6 +42,13 @@ beforeAll(async () => {
     await readFile(process.env.SOURCE_PROFILE, "utf8"),
   );
   profile.writes.sendBack = SEND_BACK;
+  // And it asks more of a spouse, as a real registration does: enough fields for the bot to say them
+  // all at once
+  profile.registration.detail.linked.spouseRequired.push(
+    { id: "birth_date", label: "Nascimento", field: "born" },
+    { id: "identity_number", label: "RG", field: "idNumber" },
+    { id: "identity_issuer", label: "Órgão expedidor", field: "idIssuer" },
+  );
   folder = await mkdtemp(join(tmpdir(), "terene-profile-"));
   const path = join(folder, "profile.json");
   await writeFile(path, JSON.stringify(profile));
@@ -446,6 +454,72 @@ describe("The review bot sending a contract back to its broker", () => {
       "request #2 Person › Marital status: Preencher nome da mãe do cônjuge.",
     ]);
     expect(attendance.contract_status).toBe("pending");
+
+    await decide(id, { decision: "stop" });
+  });
+
+  test("Many fields of the spouse in blank are one thing to fix: one comment, one request, one line", async () => {
+    const spouse = sourcePerson(70, {
+      born: "",
+      idNumber: "",
+      idIssuer: "",
+      mother: "",
+      job: "",
+    });
+    await read(
+      7,
+      {
+        mother: "",
+        marital: "Married",
+        regime: "Partial",
+        linked: [{ document: spouse.document, role: LINKED.spouse }],
+        files: [
+          FILE.identity,
+          FILE.addressProof,
+          FILE.marriageCertificate,
+          FILE.spouseIdentity,
+        ],
+      },
+      [spouse],
+    );
+
+    const { id } = await handOver(7);
+    await goAhead(id, "announce");
+    let attendance = await waitingFor(id, "send_back");
+    const whole = "preencher todo o cadastro do cônjuge";
+
+    // The five fields of the spouse are said once, and none of them by its name
+    expect(attendance.steps[2].result.fixes).toEqual([
+      "preencher nome da mãe",
+      whole,
+    ]);
+    expect(attendance.steps[2].result.comments).toEqual([
+      {
+        tab: "person",
+        field: "mother",
+        label: "Person › Mother",
+        text: "Preencher nome da mãe.",
+      },
+      {
+        tab: "person",
+        field: "marital",
+        label: "Person › Marital status",
+        text: "Preencher todo o cadastro do cônjuge.",
+      },
+    ]);
+
+    // Left out, the request in the chat is a short list too
+    await decide(id, { decision: "skip", step_id: lastStep(attendance).id });
+    attendance = await waitingFor(id, "ask_fix");
+    expect(lastStep(attendance).text).toBe(
+      [
+        "Conferi o contrato e falta:",
+        "- preencher nome da mãe",
+        `- ${whole}`,
+        "Consegue ajustar? Me avisa aqui que eu confiro de novo.",
+      ].join("\n"),
+    );
+    expect(writes()).toEqual(["take", expect.stringMatching(/^chat: /)]);
 
     await decide(id, { decision: "stop" });
   });
