@@ -1227,17 +1227,15 @@ describe("The review bot, with a model that reads the documents", () => {
       WRONG_MOTHER;
     await decide(id, "go", "fill");
 
-    const attendance = await until(
-      id,
-      ({ steps }) =>
-        steps.some(({ kind, status }) => kind === "fill" && status === "done"),
-      "the filling to end",
-    );
-    expect(
-      attendance.steps.find(({ kind }) => kind === "fill").result,
-    ).toMatchObject({
-      filled: [],
-      left: [{ id: "mother_name", of: "spouse", corrects: true }],
+    // Nothing written: what was to fill in goes to the broker, as the person saw it
+    const attendance = await waitingFor(id, "ask_fix");
+    expect(attendance.steps.at(-2)).toMatchObject({
+      kind: "fill",
+      status: "done",
+      result: {
+        filled: [],
+        left: [{ id: "mother_name", of: "spouse", corrects: true }],
+      },
     });
     expect(saves()).toHaveLength(0);
     expect(personOf(SPOUSE).mother).toBe(WRONG_MOTHER);
