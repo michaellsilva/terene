@@ -732,6 +732,10 @@
           "from": "origin",
           "or": 0
         },
+        "OriginChosen": {
+          "from": "origin",
+          "blank": ["0"]
+        },
         "Addresses": {
           "list": [
             {
@@ -773,6 +777,10 @@
             "Number": {
               "from": "number",
               "as": "digits"
+            },
+            "Extension": {
+              "from": "extension",
+              "omit": true
             }
           }
         },
@@ -802,6 +810,27 @@
             },
             "Job": {
               "from": "job"
+            },
+            "Phones": {
+              "each": "phones",
+              "of": "holder",
+              "item": {
+                "Type": {
+                  "from": "type",
+                  "map": {
+                    "60": "Mobile",
+                    "61": "Reference"
+                  }
+                },
+                "Number": {
+                  "from": "number",
+                  "as": "digits"
+                },
+                "Extension": {
+                  "from": "extension",
+                  "omit": true
+                }
+              }
             }
           }
         },
