@@ -8,7 +8,7 @@ Cada rodada tem uma variável com o horário, em cron e na hora de Brasília. Va
 
 - `NIGHTLY_REFRESH_CRON`: a leitura da madrugada, de todas as cidades, que pede a varredura das assinaturas quando termina.
 - `LAUNCH_ROUND_CRON`: a rodada do lançamento (`models/launch-round.js`), uma leitura e uma varredura só das cidades cujo lançamento (`SOURCE_LAUNCH_DATES`) começou há menos de `LAUNCH_ROUND_DAYS` dias e, entre elas, só as de `LAUNCH_ROUND_CITIES` quando existe.
-- `REVIEW_QUEUE_CRON`: a atualização da fila de conferência, pulada nos feriados nacionais (`models/calendar.js`) e enquanto o perfil não tiver `contractList.statusSearch`.
+- `REVIEW_QUEUE_CRON`: a atualização da fila de conferência, pulada nos feriados nacionais (`models/calendar.js`) e enquanto o perfil não tiver `contractList.statusSearch`. É a única desligada também sem a variável: a fila é lida a pedido (botão, distribuição, bot), e não pelo relógio.
 - `BOT_ATTENDANCE_CRON`: os horários em que o bot escolhe um contrato (fila `bot-picks`).
 
 O que vale para elas:

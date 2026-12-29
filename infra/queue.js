@@ -114,15 +114,12 @@ async function scheduleLaunchRound(boss) {
   return `${cron} (${NIGHTLY_TIME_ZONE})`;
 }
 
-// The queue round (models/review-queue.js), in Brasília's time: once an hour in business hours, from 8:15
-// to 18:15, Monday to Friday, a quarter past so it does not start together with a launch round. The round
-// itself skips the holidays. REVIEW_QUEUE_CRON changes the times, and an empty value turns it off.
-const DEFAULT_REVIEW_QUEUE_CRON = "15 8-18 * * 1-5";
-
+// The queue round (models/review-queue.js), in Brasília's time. It is off unless REVIEW_QUEUE_CRON gives
+// its times ("15 8-18 * * 1-5" is once an hour in business hours, a quarter past so it does not start
+// together with a launch round): the queue is read when someone asks for it, not by the clock, for the
+// source system to get no request nobody uses. The round itself skips the holidays.
 async function scheduleReviewQueueRound(boss) {
-  const cron = (
-    process.env.REVIEW_QUEUE_CRON ?? DEFAULT_REVIEW_QUEUE_CRON
-  ).trim();
+  const cron = (process.env.REVIEW_QUEUE_CRON ?? "").trim();
 
   if (cron === "") {
     await boss.unschedule("review-queue-round");

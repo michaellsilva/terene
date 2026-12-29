@@ -398,7 +398,9 @@ describe("Worker process", () => {
       await orchestrator.stopWorker(worker);
     });
 
-    test("Runs at the times of REVIEW_QUEUE_CRON, and empty turns it off", async () => {
+    test("Is off unless REVIEW_QUEUE_CRON gives its times, and empty turns it off too", async () => {
+      // No variable: the queue is read when someone asks for it, not by the clock
+      expect(process.env.REVIEW_QUEUE_CRON).toBeUndefined();
       expect(worker.readOutput()).toContain("[worker] review queue round off");
 
       const other = await orchestrator.startWorker({
@@ -408,6 +410,13 @@ describe("Worker process", () => {
       expect(other.readOutput()).toContain(
         "[worker] review queue round at 0 4 29 2 * (America/Sao_Paulo)",
       );
+
+      // The times stay in the queue's own tables: an empty value takes them out
+      const emptied = await orchestrator.startWorker({
+        env: { ...ENV, REVIEW_QUEUE_CRON: "" },
+      });
+      await orchestrator.stopWorker(emptied);
+      expect(emptied.readOutput()).toContain("[worker] review queue round off");
     });
 
     test("Reads the queue of every city of SOURCE_CITIES again, and of no other", async () => {
