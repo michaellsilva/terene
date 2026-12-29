@@ -17,7 +17,7 @@ O repositório é público. Nada interno entra em arquivo versionado, commit ou 
 
 ## Áreas
 
-Cada área tem o seu `AGENTS.md`, com o que cada arquivo faz e as regras dela. Leia o da área antes de mexer nela, abrindo o arquivo pelo caminho: nem toda ferramenta o carrega sozinha. Mudou o que um arquivo faz? Atualize o `AGENTS.md` da área, não este.
+Cada área tem o seu `AGENTS.md`, com o mapa dos arquivos e as regras dela. Leia o da área antes de mexer nela, abrindo o arquivo pelo caminho: nem toda ferramenta o carrega sozinha. Mudou o papel de um arquivo ou uma regra da área? Atualize o `AGENTS.md` da área, não este.
 
 | Antes de mexer em                                                                 | Leia               |
 | --------------------------------------------------------------------------------- | ------------------ |
