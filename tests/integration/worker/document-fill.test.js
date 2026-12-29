@@ -11,6 +11,7 @@ import orchestrator from "#tests/orchestrator.js";
 const {
   FILE,
   LINKED,
+  PHONE,
   STATUS,
   approvedToday,
   sourceContract,
@@ -845,7 +846,12 @@ describe("The review bot, with a model that reads the documents", () => {
   const WRONG_MOTHER = "Lucia Vieira Lins";
   let theirs;
 
-  async function handOver(readings = [], ofSpouse = {}, married = null) {
+  async function handOver(
+    readings = [],
+    ofSpouse = {},
+    married = null,
+    ofClient = {},
+  ) {
     const marriage = married
       ? certificate("of the couple")
       : FILE.marriageCertificate;
@@ -865,6 +871,7 @@ describe("The review bot, with a model that reads the documents", () => {
       regime: "Partial",
       linked: [{ document: spouse.document, role: LINKED.spouse }],
       files: [FILE.identity, FILE.addressProof, marriage, theirs],
+      ...ofClient,
     });
 
     if (married) {
@@ -1049,6 +1056,53 @@ describe("The review bot, with a model that reads the documents", () => {
     expect(lastStep(attendance).text).toMatch(/profissão/);
     expect(lastStep(attendance).text).not.toMatch(/mãe/);
     expect(saves()).toHaveLength(1);
+  });
+
+  test("Sends the body the form of the source system sends: the client's phones with the spouse, nothing for a blank and for a code 0", async () => {
+    const own = [{ type: PHONE.mobile, number: "82988880000" }];
+    const id = await handOver([], { phones: own }, null, {
+      origin: 0,
+      phones: [
+        { type: PHONE.mobile, number: "82999990000", extension: "Ramal 12" },
+        { type: PHONE.reference, number: "82999990001" },
+        { type: PHONE.reference, number: "82999990002" },
+      ],
+    });
+    const clientBefore = personOf(CLIENT);
+    await decide(id, "go", "announce");
+    await decide(id, "go", "fill");
+    const attendance = await waitingFor(id, "notify_filled");
+
+    expect(attendance.steps.at(-2)).toMatchObject({
+      kind: "fill",
+      status: "done",
+      result: { filled: [{ id: "mother_name", of: "spouse" }] },
+    });
+    expect(saves()).toHaveLength(1);
+    const { fields } = saves()[0];
+    expect(fields).toMatchObject({
+      "Phones[0][Number]": "82999990000",
+      "Phones[0][Extension]": "Ramal 12",
+      "Phones[1][Number]": "82999990001",
+      // The spouse goes with the client's phones, as the form sends them, not with their own
+      "Linked[0][Phones][0][Number]": "82999990000",
+      "Linked[0][Phones][0][Extension]": "Ramal 12",
+      "Linked[0][Phones][2][Number]": "82999990002",
+      // A code 0 is no choice: the form sends it as 0 in one value and as nothing in the other
+      Origin: "0",
+      OriginChosen: "",
+    });
+    // An extension in blank is left out of the body, not sent empty
+    expect(fields).not.toHaveProperty(["Phones[1][Extension]"]);
+    expect(fields).not.toHaveProperty(["Linked[0][Phones][1][Extension]"]);
+    expect(
+      Object.keys(fields).filter((name) =>
+        name.startsWith("Linked[0][Phones]["),
+      ),
+    ).toHaveLength(7);
+    // Nothing of that changed either registration
+    expect(personOf(CLIENT)).toEqual(clientBefore);
+    expect(personOf(SPOUSE).phones).toEqual(own);
   });
 
   test("Fills in nothing the model does not read the same way twice, and asks the broker", async () => {
