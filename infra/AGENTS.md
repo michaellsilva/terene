@@ -17,7 +17,8 @@ Só o `worker/index.js` importa `documents.js` e `vision.js`, para as páginas d
 
 ## Conector (`source.js`)
 
-- Faz só consultas de uma lista fechada. As escritas são as da seção `writes` do perfil, com uma lista de caminhos só delas, sem repetição automática e desligadas sem `SOURCE_WRITES=on` no worker.
+- Faz só consultas de uma lista fechada. As escritas são as da seção `writes` do perfil, com uma lista de caminhos só delas, sem repetição automática e desligadas sem `SOURCE_WRITES=on` no worker. `connection.writes` diz quais delas este worker pode fazer.
+- `writes.release` e `writes.integrate` servem ao atendimento do bot e ao menu de ações. O `writes.integrate.existed`, opcional, é o trecho da resposta que diz que o contrato já estava no ERP.
 - Manda um pedido de cada vez, de todos os trabalhos do worker, com uma pausa entre o fim de um e o começo do próximo (`SOURCE_PAUSE_MS`), e conta os pedidos por tipo (`takeUsage`).
 - Recusa todos os pedidos com o worker parado (`halt`) e os que passam do limite do dia (`limit`, com `SourceLimitError`; a conta é de `models/source-limit.js`).
 - Nunca abre um canal ao vivo: a conta do robô apareceria online e poderia receber contratos sozinha. O bot espera as assinaturas lendo a central de notificações, um pedido por batida.

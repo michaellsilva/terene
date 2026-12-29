@@ -39,6 +39,19 @@ beforeAll(async () => {
       "missing_buyer",
       PENDENCY,
     ],
+    // Approved, and its integration with the ERP undone since
+    [
+      5,
+      "Residencial Alfa",
+      "QD 01 LT 05",
+      "Ana",
+      "Bia",
+      "approved",
+      "signed",
+      null,
+      null,
+      { since: "2026-12-01T12:00:00Z", integration: "undone" },
+    ],
   ]);
   await seed.insertContracts(
     readingId,
@@ -119,12 +132,15 @@ describe("GET /api/v1/contract-actions", () => {
             { code: 502, name: "Rafael Conferente", online: false },
           ],
         },
+        reviewer: null,
+        integration: null,
+        writes: null,
         bot: null,
         active_action: null,
       });
     });
 
-    test("A contract in review: its signature and its chat, whatever its status", async () => {
+    test("A contract in review: its signature and its chat, who has it and who may receive it", async () => {
       const response = await getMenu("?source_code=2");
       expect(response.status).toBe(200);
 
@@ -136,22 +152,60 @@ describe("GET /api/v1/contract-actions", () => {
           checked_at: expect.stringMatching(ISO),
         },
         pendency: { items: PENDENCY.items },
-        attendants: null,
+        reviewer: "Bia",
+        attendants: {
+          people: [
+            { code: 501, name: "Paula Conferente", online: true },
+            { code: 502, name: "Rafael Conferente", online: false },
+          ],
+        },
+        integration: null,
       });
     });
 
-    test("Without the attendants to an account that does not see them", async () => {
+    test("Without the attendants, nor who has the contract, to an account that does not see them", async () => {
       const { cookie } = await orchestrator.createAuthenticatedUser({
         username: "menusemver",
         features: authorization.features.write,
       });
+      const menuOf = async (code) =>
+        (
+          await fetch(
+            `${orchestrator.origin}/api/v1/contract-actions?source_code=${code}`,
+            { headers: { cookie } },
+          )
+        ).json();
 
-      const response = await fetch(
-        `${orchestrator.origin}/api/v1/contract-actions?source_code=1`,
-        { headers: { cookie } },
-      );
-      expect(response.status).toBe(200);
-      expect((await response.json()).attendants).toBeNull();
+      expect((await menuOf(1)).attendants).toBeNull();
+      expect(await menuOf(2)).toMatchObject({
+        status: "in_review",
+        attendants: null,
+        reviewer: null,
+      });
+    });
+
+    test("An approved contract: where it stands with the ERP", async () => {
+      // Never seen in the list of signature requests
+      expect(
+        (await (await getMenu("?source_code=4")).json()).integration,
+      ).toEqual({ state: "unchecked", checked_at: null });
+      expect(
+        (await (await getMenu("?source_code=5")).json()).integration,
+      ).toEqual({ state: "undone", checked_at: "2026-12-01T15:30:00.000Z" });
+    });
+
+    test("What the worker that last read the contract may write", async () => {
+      await database.query(`
+        INSERT INTO contract_refreshes (contract_id, status, finished_at, writes)
+        SELECT id, 'done', '2026-12-13T12:00:00Z', '{approve}' FROM contracts WHERE source_code = 4;
+        INSERT INTO contract_refreshes (contract_id, status, finished_at, writes)
+        SELECT id, 'done', '2026-12-13T13:00:00Z', '{approve,integrate}' FROM contracts WHERE source_code = 4;
+        INSERT INTO contract_refreshes (contract_id, status, finished_at)
+        SELECT id, 'failed', '2026-12-13T14:00:00Z' FROM contracts WHERE source_code = 4;
+      `);
+
+      const response = await getMenu("?source_code=4");
+      expect((await response.json()).writes).toEqual(["approve", "integrate"]);
     });
 
     test("The review bot's opinion of a contract on its way, to whoever sees the bot", async () => {

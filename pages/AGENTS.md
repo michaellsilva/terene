@@ -15,7 +15,7 @@
 ## Telas
 
 - Toda tela logada exporta `getServerSideProps = controller.guardPage(feature, loadProps, emptyProps)`: sem sessão vai para o login, sem a permissão mostra o `components/forbidden-page.js`. Antes do `main`, todas têm a barra fixa do `components/top-bar.js`, com as partes do app que a conta pode abrir.
-- As de contrato filtram pelas cidades da conta (`loadProps(context, user)`), mostram o `components/no-cities.js` a quem não vê nenhuma e só mostram os botões que consultam o sistema de origem a quem pode buscar. O menu de ações é de quem tem `create:contract_action`, e o "Distribuir", de quem também vê os atendentes.
+- As de contrato filtram pelas cidades da conta (`loadProps(context, user)`), mostram o `components/no-cities.js` a quem não vê nenhuma e só mostram os botões que consultam o sistema de origem a quem pode buscar. O menu de ações é de quem tem `create:contract_action`; o "Distribuir" e os itens que mexem em quem está com o contrato ("Direcionar atendimento", "Devolver para a fila"), de quem também vê os atendentes. Um item que o worker não pode escrever aparece apagado, com o motivo, e a segunda confirmação de um item é uma caixa na janela de confirmação.
 - A página do bot é dos administradores (`read:audit`).
 - A cidade e o empreendimento escolhidos passam de uma tela e de uma aba para a outra pelo endereço.
 - A ativação da conta acontece no navegador, e abrir o link de troca de senha não o gasta: um leitor de email que só abre o link não pode gastá-lo.

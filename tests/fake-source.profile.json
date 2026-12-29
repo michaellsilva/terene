@@ -590,7 +590,8 @@
       "bodyFormat": "form",
       "success": "code",
       "successValue": 0,
-      "message": "message"
+      "message": "message",
+      "existed": "already in the ERP"
     },
     "bill": {
       "sources": [

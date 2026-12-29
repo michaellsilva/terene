@@ -21,8 +21,10 @@ const ON_THEIR_WAY = reviewRules.statuses;
 const APPROVED = ["approved", "approved_with_pending"];
 
 // Each action: the statuses it is for, the signatures it needs ("signatures": the states it takes;
-// "signed": the broker's and the buyer's) and, in "elsewhere", the statuses where the menu shows it
-// greyed out with that note. In the order of the menu.
+// "signed": the broker's and the buyer's), where the contract may stand with the ERP ("integrations")
+// and, in "elsewhere", the statuses where the menu shows it greyed out with that note. "holder": it
+// changes who has the contract, so only an account that sees the attendants asks for it, and taking a
+// contract in review from who has it asks one more confirmation. In the order of the menu.
 const ACTIONS = [
   {
     id: "assign",
@@ -30,8 +32,26 @@ const ACTIONS = [
     running: "Direcionando…",
     // The section of the profile's "writes" it needs
     write: "assign",
-    statuses: ["awaiting"],
+    statuses: ["awaiting", "in_review"],
     signatures: null,
+    holder: true,
+    elsewhere: {
+      statuses: ["pending"],
+      note: "O sistema de origem não direciona um contrato com pendência",
+    },
+  },
+  {
+    id: "release",
+    label: "Devolver para a fila",
+    running: "Devolvendo para a fila…",
+    write: "release",
+    statuses: ["in_review"],
+    signatures: null,
+    holder: true,
+    elsewhere: {
+      statuses: ["pending"],
+      note: "Só um contrato em conferência volta para a fila",
+    },
   },
   {
     id: "approve",
@@ -49,6 +69,16 @@ const ACTIONS = [
     write: "approveWithPending",
     statuses: ON_THEIR_WAY,
     signatures: null,
+  },
+  {
+    id: "integrate",
+    label: "Integrar com o ERP",
+    running: "Integrando com o ERP…",
+    write: "integrate",
+    statuses: APPROVED,
+    signatures: null,
+    // Never sent, sent and undone, or not seen yet: the worker reads it before sending
+    integrations: ["none", "undone", "unchecked"],
   },
   {
     id: "collect_signature",
@@ -107,8 +137,48 @@ function describeRequest(state) {
   return REQUEST_SUMMARY[state] ?? null;
 }
 
+// What the worker says when the contract in review is with someone else since the person asked
+const HOLDER_CHANGED =
+  "O contrato mudou de atendente desde que a tela foi aberta.";
+
+// Whether two readings show the contract with the same person ({ code, name }, or null for no one): by
+// the source's code when both have it, by the name otherwise
+function sameHolder(first, second) {
+  if (
+    first?.code !== null &&
+    first?.code !== undefined &&
+    second?.code !== null &&
+    second?.code !== undefined
+  ) {
+    return Number(first.code) === Number(second.code);
+  }
+
+  return (first?.name ?? null) === (second?.name ?? null);
+}
+
+// What the person confirms besides the action itself, or null: "holder" when it takes a contract in
+// review from who has it, "undone" when it sends to the ERP a contract whose integration was undone
+function confirmation(action, { status, integrationState = "unchecked" }) {
+  if (action.holder && status === "in_review") {
+    return "holder";
+  }
+
+  return action.integrations && integrationState === "undone" ? "undone" : null;
+}
+
 // Why the action cannot go ahead, or null. statusSeen is the status the person saw when they clicked.
-function refusal(action, { statusSeen, status, signatureState }) {
+// integrationState is where the contract stands with the ERP; the worker, which has just read it, gives
+// also where the person saw it (integrationSeen).
+function refusal(
+  action,
+  {
+    statusSeen,
+    status,
+    signatureState,
+    integrationState = "unchecked",
+    integrationSeen,
+  },
+) {
   if (status !== statusSeen) {
     return `O status do contrato mudou desde que a tela foi aberta: era ${contractStatus.find(statusSeen).label}, agora é ${contractStatus.find(status).label}.`;
   }
@@ -130,13 +200,47 @@ function refusal(action, { statusSeen, status, signatureState }) {
       : `O contrato já tem pedido de assinatura (${signatureStatus.find(signatureState).label}).`;
   }
 
+  if (action.integrations) {
+    const justRead = integrationSeen !== undefined;
+
+    if (!action.integrations.includes(integrationState)) {
+      return "O contrato já está integrado com o ERP.";
+    }
+
+    if (justRead && integrationState === "unchecked") {
+      return "A integração do contrato com o ERP não pôde ser lida agora.";
+    }
+
+    // The person confirms it for a contract they saw undone, not for one that was undone since
+    if (
+      justRead &&
+      integrationState === "undone" &&
+      integrationSeen !== "undone"
+    ) {
+      return "A integração do contrato foi desfeita desde que a tela foi aberta: abra o menu de novo e confirme.";
+    }
+  }
+
   return null;
 }
 
 // The menu of a contract: each action that fits its status, allowed or greyed out, with a note that
-// says what it does or why not. pendencyLine: what the chat says is open, in one line, or null when the
-// chat was not read; city: the contract's city, for the review team named in "Direcionar atendimento".
-function menu({ status, signatureState, pendencyLine = null, city = null }) {
+// says what it does or why not, and what it asks to be confirmed besides itself ("confirm"). pendencyLine:
+// what the chat says is open, in one line, or null when the chat was not read; city: the contract's city,
+// for the review team named in "Direcionar atendimento"; reviewer: the name of who has the contract, for
+// an account that sees the attendants (seesReviewers); integrationState: where it stands with the ERP;
+// writes: the sections of the profile's "writes" the worker that read the contract may use, or null when
+// that is not known.
+function menu({
+  status,
+  signatureState,
+  pendencyLine = null,
+  city = null,
+  reviewer = null,
+  seesReviewers = true,
+  integrationState = "unchecked",
+  writes = null,
+}) {
   const items = [];
 
   for (const action of ACTIONS) {
@@ -158,34 +262,87 @@ function menu({ status, signatureState, pendencyLine = null, city = null }) {
       statusSeen: status,
       status,
       signatureState,
+      integrationState,
     });
+    // What the worker would refuse whatever the contract, and what the account may not ask for
+    const closed =
+      unavailable(action, writes) ??
+      (action.holder && !seesReviewers
+        ? 'Precisa da permissão "Vê atendentes"'
+        : null);
+    const allowed = refused === null && closed === null;
 
     items.push({
       id: action.id,
       label: action.label,
-      allowed: refused === null,
-      note: noteOf(action, {
-        status,
-        signatureState,
-        pendencyLine,
-        city,
-        refused,
-      }),
+      allowed,
+      note:
+        closed ??
+        noteOf(action, {
+          status,
+          signatureState,
+          pendencyLine,
+          city,
+          reviewer,
+          integrationState,
+          refused,
+        }),
+      confirm: allowed
+        ? confirmation(action, { status, integrationState })
+        : null,
     });
   }
 
   return items;
 }
 
+// Why the worker cannot write the action, by what it said it may write when it read the contract
+function unavailable(action, writes) {
+  if (writes === null || writes.includes(action.write)) {
+    return null;
+  }
+
+  return writes.length === 0
+    ? "A escrita no sistema de origem está desligada no worker"
+    : "O perfil do sistema de origem não tem esta ação";
+}
+
 function noteOf(
   action,
-  { status, signatureState, pendencyLine, city, refused },
+  {
+    status,
+    signatureState,
+    pendencyLine,
+    city,
+    reviewer,
+    integrationState,
+    refused,
+  },
 ) {
   switch (action.id) {
     case "assign":
+      if (status === "in_review") {
+        return reviewer
+          ? `Está com ${reviewer}: passa para outro assistente`
+          : "Passa para outro assistente do grupo de conferência";
+      }
+
       return city
         ? `Para um assistente do grupo de conferência de ${city}`
         : "Para um assistente do grupo de conferência da cidade";
+    case "release":
+      return reviewer
+        ? `Está com ${reviewer}: volta para Aguardando conferência`
+        : "Volta para Aguardando conferência, sem atendente";
+    case "integrate":
+      return refused
+        ? refused.replace(/\.$/, "")
+        : {
+            none: "Sem integração: manda o contrato para o ERP",
+            undone: "A integração foi desfeita: manda de novo, com confirmação",
+            unchecked:
+              "A integração ainda não foi lida: o Terene confere antes de mandar",
+          }[integrationState];
     case "approve":
       return refused
         ? refused.replace(/\.$/, "")
@@ -218,9 +375,12 @@ function capitalize(text) {
 
 const contractActionRules = {
   actions: ACTIONS,
+  holderChanged: HOLDER_CHANGED,
   find,
   isSigned,
   describeRequest,
+  sameHolder,
+  confirmation,
   refusal,
   menu,
 };
