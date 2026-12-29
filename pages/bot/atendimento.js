@@ -418,6 +418,16 @@ function HandOver({ item, confirming, sending, onAsk, onCancel, onConfirm }) {
   );
 }
 
+// Who wrote last in the contract's chat, as the bot last read it: a broker's answer is for the person to
+// read before the next go-ahead
+const CHAT_SENDERS = {
+  broker: "Corretor",
+  automatic: "Conferência automática",
+  reviewer: "Conferência",
+  admin: "Conferência",
+  other: "Outro perfil",
+};
+
 // The contract the bot has: what it is, where the bot stopped and each step, with the buttons of what a
 // person may decide now
 function AttendanceCard({ item, canAct, sending, onDecide }) {
@@ -480,6 +490,14 @@ function AttendanceCard({ item, canAct, sending, onDecide }) {
             <dt>Notificações do contrato</dt>
             <dd>
               {`${formatInteger(item.notices)}, a última em ${formatMoment(item.noticed_at)}`}
+            </dd>
+          </div>
+        )}
+        {item.last_message && (
+          <div>
+            <dt>Última mensagem do chat</dt>
+            <dd>
+              {`${CHAT_SENDERS[item.last_message.from] ?? CHAT_SENDERS.other}, ${formatMoment(item.last_message.at)}`}
             </dd>
           </div>
         )}

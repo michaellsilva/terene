@@ -17,6 +17,7 @@ const {
   sourceProposal,
   sourcePerson,
   signersOf,
+  chatText,
 } = fakeSource;
 
 // The bell rings every second here, instead of every five minutes, and a broker who wrote is done writing
@@ -207,6 +208,29 @@ function signedBoth() {
   return signersOf({ broker: SIGNATURE.signed, buyer: SIGNATURE.signed });
 }
 
+// The broker writes in the contract's chat: each message a second after the one before, as the source
+// system tells them apart by the time
+let wroteAt = 0;
+
+function brokerWrites(code, body) {
+  wroteAt = Math.max(Date.now(), wroteAt + 1_000);
+  const at = new Date(wroteAt)
+    .toLocaleString("sv-SE", { timeZone: "America/Sao_Paulo" })
+    .replace(" ", "T");
+  const messages = source.state.chats.get(code) ?? [];
+
+  source.setChat(code, [
+    ...messages,
+    chatText(950_000 + messages.length, at, { body }),
+  ]);
+}
+
+// Someone changes the contract's status on the source system's own screen
+function moveTo(code, status) {
+  const listed = source.state.contracts.find(({ id }) => id === code);
+  listed.review = { ...listed.review, status };
+}
+
 describe("The review bot attending a contract", () => {
   describe("With the source system's writes on", () => {
     beforeAll(async () => {
@@ -254,10 +278,12 @@ describe("The review bot attending a contract", () => {
         integrates: true,
         options: ["go", "skip", "release", "stop"],
       });
-      // As a reviewer writes to a broker: a greeting, the first name and the lot
+      // As a reviewer writes to a broker: a greeting and the first name. No small talk and no lot, which
+      // the chat's panel already shows
       expect(lastStep(attendance).text).toMatch(
-        new RegExp(`^${greeting()}, Corretor[,!] .*QD 01 LT 01`),
+        new RegExp(`^${greeting()}, Corretor! .*contrato`),
       );
+      expect(lastStep(attendance).text).not.toMatch(/tudo bem|QD|LT/i);
       expect(writes()).toEqual(["take"]);
 
       // The person changes the message before it goes
@@ -586,6 +612,144 @@ describe("The review bot attending a contract", () => {
       attendance = await waitingFor(id, "collect");
       expect(attendance).toMatchObject({ verdict: "signature" });
       expect(writes()).toEqual(["take", expect.stringMatching(/^chat: /)]);
+
+      await decide(id, { decision: "stop" });
+    });
+
+    test("Leaves a write alone when the broker wrote in the chat since the last reading, and offers it again", async () => {
+      await read([awaiting(41)]);
+      source.setProposals([sourceProposal(41)]);
+      source.setIntegrations(41, []);
+      source.setPeople([sourcePerson(41)]);
+
+      const { id } = await handOver(41);
+      await goAhead(id, "announce");
+      let attendance = await waitingFor(id, "integrate");
+      expect(attendance.last_message).toBeNull();
+
+      // The broker answers the opening message, and the person gives the go-ahead without having seen it
+      brokerWrites(41, "Essa venda é de um treinamento.");
+      await decide(id, { decision: "go", step_id: lastStep(attendance).id });
+      attendance = await until(
+        id,
+        (current) =>
+          current.steps.filter(({ kind }) => kind === "integrate").length === 2,
+        "the integration to be offered again",
+      );
+      expect(kindsOf(attendance)).toEqual([
+        ["take", "done"],
+        ["announce", "done"],
+        ["integrate", "refused"],
+        ["integrate", "waiting"],
+      ]);
+      expect(attendance.steps[2]).toMatchObject({
+        result: { unheard: true },
+        error: {
+          message:
+            "O corretor escreveu no chat depois da última leitura. Nada foi mudado.",
+        },
+      });
+      expect(attendance.last_message).toMatchObject({ from: "broker" });
+      expect(writes()).toEqual(["take", expect.stringMatching(/^chat: /)]);
+
+      // Now the message is in the person's sight: the same go-ahead goes through
+      await goAhead(id, "integrate");
+      attendance = await waitingFor(id, "collect");
+      expect(writes()).toEqual([
+        "take",
+        expect.stringMatching(/^chat: /),
+        "integrate",
+      ]);
+
+      // The same before the contract goes to be signed, in the reading that step makes of the contract
+      brokerWrites(41, "O cliente pediu para esperar.");
+      await decide(id, { decision: "go", step_id: lastStep(attendance).id });
+      attendance = await until(
+        id,
+        (current) =>
+          current.steps.filter(({ kind }) => kind === "collect").length === 2,
+        "the signature to be offered again",
+      );
+      expect(attendance.steps.at(-2)).toMatchObject({
+        kind: "collect",
+        status: "refused",
+        result: { unheard: true },
+      });
+      expect(lastStep(attendance)).toMatchObject({
+        kind: "collect",
+        status: "waiting",
+      });
+      expect(writes()).not.toContain("start-signing");
+
+      await decide(id, { decision: "stop" });
+    });
+
+    test("Goes on waiting for the broker of a contract sent back to them with pendencies, and checks it again when they return it", async () => {
+      await read([awaiting(42)]);
+      source.setProposals([sourceProposal(42)]);
+      source.setPeople([sourcePerson(42, { mother: "" })]);
+      source.addNotification(notice(60, { contract: 42 }));
+
+      const { id } = await handOver(42);
+      await goAhead(id, "announce");
+      await goAhead(id, "ask_fix");
+      await until(
+        id,
+        (current) => lastStep(current).kind === "wait_broker",
+        "the wait for the broker",
+      );
+
+      // A person sends the contract back to the broker on the source system's own screen. The broker
+      // writes, and the same is missing: the bot goes on waiting
+      moveTo(42, STATUS.pending);
+      source.addNotification(notice(61, { contract: 42 }));
+      let attendance = await until(
+        id,
+        (current) =>
+          current.steps.filter(({ kind }) => kind === "wait_broker").length ===
+          2,
+        "the second wait",
+      );
+      expect(attendance).toMatchObject({
+        contract_status: "pending",
+        hold: null,
+        options: ["review", "release", "stop"],
+      });
+
+      // The broker fills it in and returns the contract
+      source.setPeople([sourcePerson(42)]);
+      moveTo(42, STATUS.corrected);
+      source.addNotification(notice(62, { contract: 42 }));
+      attendance = await waitingFor(id, "collect");
+      expect(attendance).toMatchObject({
+        contract_status: "corrected",
+        verdict: "signature",
+        hold: null,
+      });
+      expect(writes()).toEqual([
+        "take",
+        expect.stringMatching(/^chat: /),
+        expect.stringMatching(/^chat: Conferi o contrato e falta/),
+      ]);
+
+      await decide(id, { decision: "stop" });
+    });
+
+    test("Stops for a person when the contract leaves its review without the broker having been asked", async () => {
+      await read([awaiting(43)]);
+      source.setProposals([sourceProposal(43)]);
+      source.setPeople([sourcePerson(43)]);
+
+      const { id } = await handOver(43);
+      const attendance = await waitingFor(id, "announce");
+      moveTo(43, STATUS.pending);
+      await decide(id, { decision: "go", step_id: lastStep(attendance).id });
+
+      const stopped = await held(id, "moved");
+      expect(stopped).toMatchObject({
+        contract_status: "pending",
+        options: ["release", "stop"],
+      });
 
       await decide(id, { decision: "stop" });
     });
