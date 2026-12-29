@@ -695,6 +695,7 @@ const RUN = {
   fill: fillRegistration,
   notify_filled: sendMessage,
   ask_fix: sendMessage,
+  send_back: sendBack,
   collect,
   notify_sent: sendMessage,
   approve,
@@ -1014,6 +1015,13 @@ async function checkContract({ attendance, step, connection, signal, tools }) {
     status_after: checked.status_after,
     // Checked again with the same things to fix, the bot does not ask for them twice
     fixes: botMessages.fixesOf(checked.reasons),
+    // Where the form of the review takes each thing to fix, only where the bot can send the contract
+    // back to its broker: the step after the corrections is that
+    ...(connection.writes.sendBack && {
+      comments: connection.placeComments(
+        botMessages.commentsOf(checked.reasons),
+      ),
+    }),
     // What a document attached shows, in blank or filled in another way, only where the bot can write
     // it: the next step is that
     ...(connection.writes.registration &&
@@ -1191,6 +1199,89 @@ async function collect({ attendance, step, connection }) {
           }),
         after,
       );
+}
+
+// Sends the contract back to its broker with what the last check found, commented on the form of the
+// review as the person saw it before the go-ahead. The form is read first: with a verdict or a comment
+// of someone else on it, nothing is written. Then the writes go one after the other, once: a failure
+// in the middle is for a person to finish on the source system, and the bot stops there.
+async function sendBack({ attendance, step, connection }) {
+  const current = await readAgain(attendance.contract_id, connection);
+
+  if (current.status !== "in_review") {
+    return await refuse(
+      step,
+      `Só um contrato Em conferência é devolvido ao corretor, e este está ${contractStatus.find(current.status).label}. Nada foi mudado.`,
+    );
+  }
+
+  if (await brokerWroteSince(attendance)) {
+    return await leaveUnheard(step);
+  }
+
+  const comments =
+    (await stepsOf(attendance.id)).findLast(
+      ({ kind, status }) => kind === "review" && status === "done",
+    )?.result?.comments ?? [];
+
+  if (comments.length === 0) {
+    return await refuse(
+      step,
+      "A conferência não deixou nada para comentar. Nada foi mudado.",
+    );
+  }
+
+  const prepared = await connection.prepareSendBack(attendance.source_code);
+
+  if (!prepared.ready) {
+    return await refuse(step, prepared.reason);
+  }
+
+  const text = await textNow(step);
+  const failure = await writeOnce(step, () =>
+    connection.sendBack(attendance.source_code, { comments, text }),
+  );
+  const after = await readAgain(attendance.contract_id, connection);
+
+  // The return is the last of the writes: with the contract with the broker, all of them went through,
+  // even if the answer of the last one was lost
+  if (after.status === "pending") {
+    return await end(step, "done", {
+      ...seen(after),
+      comments: comments.length,
+    });
+  }
+
+  const shown = publicError(
+    failure ?? unconfirmed("devolveu o contrato ao corretor", after),
+  );
+
+  console.error(
+    `[worker] bot attendance step ${step.id} (send_back) failed: ${shown.message}`,
+  );
+
+  // Refused at the first write, the form is as it was and the return may be offered again. Anything
+  // else is for a person to finish.
+  const untouched =
+    Boolean(failure) &&
+    (await isFormUntouched(connection, attendance.source_code));
+
+  await end(
+    step,
+    "failed",
+    untouched ? { untouched: true } : { written: true, ...seen(after) },
+    shown,
+  );
+}
+
+// Whether the form of the review has no verdict and no comment, read again after a return that failed.
+// A read that fails says nothing, and then the form counts as written on.
+async function isFormUntouched(connection, sourceCode) {
+  try {
+    return (await connection.prepareSendBack(sourceCode)).ready;
+  } catch {
+    return false;
+  }
 }
 
 async function approve({ attendance, step, connection }) {

@@ -197,6 +197,14 @@ const readCall = z.object({
   body: z.record(z.string(), z.unknown()),
   bodyFormat,
 });
+// A code of the form of a review, as the source system has it: of a tab, of a field or of a verdict.
+// And a place in that form, with the words its correction request shows.
+const formCode = z.union([z.number(), z.string().min(1)]);
+const formPlace = z.object({
+  tab: formCode,
+  field: formCode,
+  label: z.string().min(1),
+});
 const pattern = z
   .string()
   .min(1)
@@ -739,6 +747,46 @@ const profileSchema = z.object({
             success: z.string().min(1),
           }),
         })
+        .optional(),
+      // Sends a contract in review back to its broker with what is to fix, as a reviewer does on the
+      // form of the review: a verdict on each of "tabs" ("{tab}" and "{verdict}", which is "approved"
+      // or "refused"), a comment on the field of each thing to fix ("{tab}", "{field}" and "{text}"),
+      // the correction request of each comment in the contract's chat ("{label}", "{text}" and
+      // "{index}", the comment's number, which "index" finds in the comment's answer; "payload", when
+      // given, goes as JSON in "{payload}") and the return itself. "state" is a read: the review has to
+      // be in one of the states of "open", without a verdict or a comment yet, and "ready" has to be
+      // true once every tab has its verdict. "places" says where each thing to fix is commented, by
+      // what the check found (models/bot-messages.js: "missing_attachment:identity", "mother_name",
+      // "spouse:mother_name", "spouse", "second_address"): the tab, the field and the label the request
+      // shows. "other" is where anything else goes.
+      sendBack: z
+        .object({
+          state: readCall.extend({
+            fields: z.object({
+              status: fieldPath,
+              verdicts: fieldPath,
+              comments: fieldPath,
+              ready: fieldPath,
+            }),
+            open: z.array(formCode).min(1),
+          }),
+          tabs: z.array(formCode).min(1),
+          verdict: writeCall.extend({ approved: formCode, refused: formCode }),
+          comment: writeCall.extend({ index: fieldPath }),
+          request: writeCall.extend({
+            payload: z.record(z.string(), z.unknown()).optional(),
+          }),
+          send: writeCall,
+          places: z.record(z.string(), formPlace),
+          other: formPlace,
+        })
+        .refine(
+          ({ tabs, places, other }) =>
+            [...Object.values(places), other].every(({ tab }) =>
+              tabs.includes(tab),
+            ),
+          "Cada lugar de sendBack tem de ficar numa das abas de tabs",
+        )
         .optional(),
     })
     .optional(),
@@ -2642,6 +2690,11 @@ async function connect() {
       writes?.collectSignature?.documents.path,
       writes?.collectSignature?.signers.path,
       writes?.collectSignature?.start.path,
+      writes?.sendBack?.state.path,
+      writes?.sendBack?.verdict.path,
+      writes?.sendBack?.comment.path,
+      writes?.sendBack?.request.path,
+      writes?.sendBack?.send.path,
     ].filter(Boolean),
   );
 
@@ -3594,6 +3647,191 @@ async function connect() {
     }
   }
 
+  // Where the form of the review takes each thing to fix: [{ tab, field, label, text }], one comment
+  // for each field, in the order of the tabs. items: [{ keys, text }], the keys from the most exact
+  // name of the thing to the least. Nothing is asked of the source system.
+  function placeComments(items) {
+    const settings = writeSettings("sendBack");
+    const placed = new Map();
+
+    for (const { keys, text } of items) {
+      const place =
+        keys.map((key) => settings.places[key]).find(Boolean) ?? settings.other;
+      const id = JSON.stringify([place.tab, place.field]);
+      const comment = placed.get(id) ?? { ...place, text: "" };
+
+      placed.set(id, {
+        ...comment,
+        text: [comment.text, text]
+          .filter(Boolean)
+          .join(" ")
+          .slice(0, DESCRIPTION_MAX_LENGTH),
+      });
+    }
+
+    return [...placed.values()].sort(
+      (first, second) =>
+        settings.tabs.indexOf(first.tab) - settings.tabs.indexOf(second.tab),
+    );
+  }
+
+  // The review of a contract as its form shows it: only the state, how many verdicts and comments it
+  // has and whether it may go back to the broker
+  async function readReviewState(contractCode) {
+    const { state } = writeSettings("sendBack");
+    const answer = parseJson(
+      await sendRead(
+        state.path,
+        {},
+        encodeBody(
+          state.bodyFormat,
+          fillTemplate(state.body, { contract: Number(contractCode) }),
+        ),
+        "da conferência do contrato",
+      ),
+    );
+    const status = get(answer, state.fields.status);
+    const verdicts = get(answer, state.fields.verdicts);
+    const comments = get(answer, state.fields.comments);
+
+    if (
+      status === undefined ||
+      status === null ||
+      !Array.isArray(verdicts) ||
+      !Array.isArray(comments)
+    ) {
+      throw unexpectedFields([
+        state.fields.status,
+        state.fields.verdicts,
+        state.fields.comments,
+      ]);
+    }
+
+    return {
+      open: state.open.includes(status),
+      verdicts: verdicts.length,
+      comments: comments.length,
+      ready: get(answer, state.fields.ready) === true,
+    };
+  }
+
+  // Whether the review is as the bot has to find it before sending the contract back: open, and with
+  // nothing decided on its form yet. A read.
+  async function prepareSendBack(contractCode) {
+    writeSettings("chatMessage");
+    const state = await readReviewState(contractCode);
+
+    if (!state.open) {
+      return {
+        ready: false,
+        reason: "A conferência do contrato não está aberta. Nada foi mudado.",
+      };
+    }
+
+    if (state.verdicts > 0 || state.comments > 0) {
+      return {
+        ready: false,
+        reason:
+          "A conferência do contrato já tem parecer ou comentário de alguém: termine pelo sistema de origem. Nada foi mudado.",
+      };
+    }
+
+    return { ready: true };
+  }
+
+  // Sends the contract back to its broker with what is to fix. comments: what placeComments gave;
+  // text: the message that goes in the chat after the requests. Several short writes, each one answered
+  // before the next: the tabs with something to fix are refused, each comment is written and its
+  // correction request opened in the chat, the other tabs are approved, the message goes and the
+  // contract returns. The first write that fails stops it, and nothing is tried again.
+  async function sendBack(contractCode, { comments, text }) {
+    const settings = writeSettings("sendBack");
+    const contract = Number(contractCode);
+    const refused = new Set(comments.map(({ tab }) => tab));
+    const write = async (part, values, doing, done) => {
+      const answer = await sendWrite(
+        part.path,
+        {},
+        encodeBody(part.bodyFormat, fillTemplate(part.body, values)),
+        doing,
+      );
+
+      assertDone(part, answer, done, { masked: true });
+      return parseJson(answer);
+    };
+
+    for (const tab of settings.tabs.filter((code) => refused.has(code))) {
+      await write(
+        settings.verdict,
+        { contract, tab, verdict: settings.verdict.refused },
+        "recusar uma aba da conferência",
+        "recusou a aba da conferência",
+      );
+
+      for (const comment of comments.filter((item) => item.tab === tab)) {
+        const index = get(
+          await write(
+            settings.comment,
+            { contract, tab, field: comment.field, text: comment.text },
+            "comentar na conferência",
+            "comentou na conferência",
+          ),
+          settings.comment.index,
+        );
+
+        if (index === undefined || index === null) {
+          throw unexpectedFields([settings.comment.index]);
+        }
+
+        const values = {
+          contract,
+          label: comment.label,
+          text: comment.text,
+          index,
+        };
+
+        await write(
+          settings.request,
+          {
+            ...values,
+            ...(settings.request.payload && {
+              payload: JSON.stringify(
+                fillTemplate(settings.request.payload, values),
+              ),
+            }),
+          },
+          "abrir a solicitação de correção no chat",
+          "abriu a solicitação de correção no chat",
+        );
+      }
+    }
+
+    for (const tab of settings.tabs.filter((code) => !refused.has(code))) {
+      await write(
+        settings.verdict,
+        { contract, tab, verdict: settings.verdict.approved },
+        "aprovar uma aba da conferência",
+        "aprovou a aba da conferência",
+      );
+    }
+
+    if (!(await readReviewState(contract)).ready) {
+      throw new SourceError({
+        message:
+          "O sistema de origem não liberou a devolução ao corretor depois dos pareceres.",
+        action: "Confira a conferência do contrato no sistema de origem.",
+      });
+    }
+
+    await sendChatMessage(contract, text);
+    await write(
+      settings.send,
+      { contract },
+      "devolver o contrato ao corretor",
+      "devolveu o contrato ao corretor",
+    );
+  }
+
   await signIn();
 
   return {
@@ -3634,6 +3872,8 @@ async function connect() {
       take: Boolean(writes?.take),
       release: Boolean(writes?.release),
       chatMessage: Boolean(writes?.chatMessage),
+      // Sending a contract back to its broker ends with a message in the chat
+      sendBack: Boolean(writes?.sendBack && writes.chatMessage),
       integrate: Boolean(writes?.integrate),
       // Filling a registration in takes the save and what a document may fill in
       registration: Boolean(
@@ -3663,6 +3903,9 @@ async function connect() {
     prepareSignature,
     startSignature,
     cancelSignature,
+    placeComments,
+    prepareSendBack,
+    sendBack,
   };
 }
 

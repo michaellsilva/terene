@@ -18,6 +18,14 @@ const TEXTS = {
     ({ hello }) =>
       `${hello}! Já estou com o contrato, te aviso quando terminar.`,
   ],
+  // What is to fix is in the correction requests the step opens in the chat: the message does not
+  // repeat them
+  send_back: [
+    () =>
+      "Conferi o contrato e abri aqui no chat o que precisa ajustar. Quando terminar, é só me devolver o contrato que eu confiro de novo.",
+    () =>
+      "Conferi o contrato. O que falta ajustar está nas solicitações aqui do chat. Quando terminar, me devolve o contrato que eu confiro de novo.",
+  ],
   notify_sent: [
     () =>
       "Conferi e está tudo certo. Mandei o link para assinatura, me avisa quando assinarem?",
@@ -193,6 +201,38 @@ function fixesOf(reasons) {
   ];
 }
 
+// What the bot comments on the form of the review for the broker to fix, one for each finding that
+// decided the opinion: { keys, text }. keys name the finding from the most exact to the least
+// ("missing_attachment:identity", "identity", "missing_attachment"), for the source profile to say where
+// in the form it goes. A field of the spouse is never named as the client's: "spouse:mother_name",
+// "spouse". What a reviewer asked for in the chat already has its request there.
+function commentsOf(reasons) {
+  return reviewRules
+    .decisive({ verdict: "pendency", reasons: reasons ?? [] })
+    .filter((reason) => reason.kind === "finding")
+    .map((reason) => ({
+      keys: placeKeys(reason.finding),
+      text: sentence(fixOf(reason)),
+    }));
+}
+
+function placeKeys({ kind, id, of }) {
+  const ofSpouse = kind === "blank_spouse_field" || of === "spouse";
+
+  return [
+    id && `${kind}:${id}`,
+    ...(ofSpouse ? [id && `spouse:${id}`, "spouse"] : [id]),
+    kind,
+  ].filter(Boolean);
+}
+
+// "anexar comprovante de endereço" is "Anexar comprovante de endereço."
+function sentence(text) {
+  const words = text.trim();
+
+  return `${words.charAt(0).toLocaleUpperCase("pt-BR")}${words.slice(1)}${/[.!?]$/.test(words) ? "" : "."}`;
+}
+
 function fixOf(reason) {
   if (reason.kind === "request") {
     return `resolver o que foi pedido aqui no chat sobre ${lowerFirst(pendencySubject.find(reason.subject).label)}`;
@@ -273,6 +313,7 @@ function lowerFirst(label) {
 const botMessages = {
   write,
   fixesOf,
+  commentsOf,
   fillableOf,
   fieldWords,
   greetNow,

@@ -185,6 +185,100 @@ function notice(id, { contract = null, kind = NOTICE.message, at } = {}) {
 
 // Codes of tests/fake-source.profile.json for the chat
 const CHAT = { text: 10, request: 11, requestStatus: 12 };
+// The tabs of the form of a review and the verdicts each one takes. SEND_BACK is the section of the
+// profile's "writes" that sends a contract back to its broker through that form: only the tests that
+// start a worker with it in the profile have the step.
+const REVIEW_TABS = ["person", "address", "contacts", "sale"];
+const TAB_VERDICT = { approved: 1, refused: 2 };
+const SEND_BACK = {
+  state: {
+    path: "/review-state",
+    body: { sale: "{contract}" },
+    bodyFormat: "json",
+    fields: {
+      status: "data.status",
+      verdicts: "data.tabs",
+      comments: "data.comments",
+      ready: "data.canReturn",
+    },
+    open: [STATUS.inReview],
+  },
+  tabs: REVIEW_TABS,
+  verdict: {
+    path: "/review-tab",
+    body: {
+      sale: "{contract}",
+      tab: "{tab}",
+      verdict: { status: "{verdict}" },
+    },
+    bodyFormat: "json",
+    success: "ok",
+    message: "message",
+    ...TAB_VERDICT,
+  },
+  comment: {
+    path: "/review-comment",
+    body: {
+      sale: "{contract}",
+      tab: "{tab}",
+      field: "{field}",
+      text: "{text}",
+    },
+    bodyFormat: "json",
+    success: "ok",
+    message: "message",
+    index: "data.index",
+  },
+  request: {
+    path: "/chat-send",
+    body: { module: 1, key: "{contract}", kind: 11, payload: "{payload}" },
+    bodyFormat: "form",
+    success: "ok",
+    message: "message",
+    payload: {
+      field: "{label}",
+      note: "{text}",
+      level: 2,
+      timeline: "{index}",
+    },
+  },
+  send: {
+    path: "/review-return",
+    body: { sale: "{contract}", toBroker: true },
+    bodyFormat: "json",
+    success: "ok",
+    message: "message",
+  },
+  places: {
+    mother_name: { tab: "person", field: "mother", label: "Person › Mother" },
+    spouse: {
+      tab: "person",
+      field: "marital",
+      label: "Person › Marital status",
+    },
+    "missing_attachment:identity": {
+      tab: "person",
+      field: "idNumber",
+      label: "Person › Identity number",
+    },
+    "missing_attachment:address_proof": {
+      tab: "address",
+      field: "street",
+      label: "Address › Street",
+    },
+    second_address: {
+      tab: "address",
+      field: "street",
+      label: "Address › Street",
+    },
+    reference_contacts: {
+      tab: "contacts",
+      field: "references",
+      label: "Contacts › References",
+    },
+  },
+  other: { tab: "person", field: "name", label: "Person › Name" },
+};
 const AUTHOR = { reviewer: 20, admin: 21, broker: 22 };
 const REQUEST_STATE = { open: 31, inProgress: 32, resolved: 33, cancelled: 34 };
 const ROBOT = "Robo Revisor";
@@ -436,6 +530,12 @@ async function start() {
       personDelay: 0,
       // Every write call received, in order: { kind, contract, ... }
       writes: [],
+      // The form of each contract's review, by the contract's code: { verdicts, comments }, the verdict
+      // of each tab and the comments on its fields
+      reviewForms: new Map(),
+      // What a part of that form answers in the place of its own answer, by the kind of the write
+      // ("verdict", "comment", "request", "return"): { message } refuses it
+      formAnswers: {},
       // The answer of the approval: null approves (the contract becomes approved), { message } refuses
       approveAnswer: null,
       // Whether an accepted approval changes the contract's status in the list
@@ -625,6 +725,22 @@ async function start() {
 
     if (request.method === "POST" && request.url === "/integrate") {
       return integrate(request, body, response);
+    }
+
+    if (request.method === "POST" && request.url === "/review-state") {
+      return reviewState(request, body, response);
+    }
+
+    if (request.method === "POST" && request.url === "/review-tab") {
+      return reviewTab(request, body, response);
+    }
+
+    if (request.method === "POST" && request.url === "/review-comment") {
+      return reviewComment(request, body, response);
+    }
+
+    if (request.method === "POST" && request.url === "/review-return") {
+      return reviewReturn(request, body, response);
     }
 
     if (request.method === "GET" && request.url === "/person-form") {
@@ -1407,6 +1523,11 @@ async function start() {
     const text = form.get("body");
     const file = form.get("attachment");
 
+    // A correction request, as the form of the review opens one for each comment
+    if (form.get("kind") === String(CHAT.request)) {
+      return chatRequest(request, code, form.get("payload"), response);
+    }
+
     if (form.get("module") !== "1" || !Number.isInteger(code) || !text) {
       return send(response, 400, "text/plain", "Bad request");
     }
@@ -1438,6 +1559,154 @@ async function start() {
     }
 
     return jsonAnswer(request, response, state.chatAnswer);
+  }
+
+  // The card of a correction request in the contract's chat, tied to a comment of the review's form
+  function chatRequest(request, code, payload, response) {
+    let card;
+
+    try {
+      card = JSON.parse(payload);
+    } catch {
+      card = null;
+    }
+
+    if (!Number.isInteger(code) || !card?.field || !card.note) {
+      return send(response, 400, "text/plain", "Bad request");
+    }
+
+    state.writes.push({ kind: "request", sale: code, ...card });
+
+    if (!state.formAnswers.request) {
+      state.chats.set(code, [
+        ...(state.chats.get(code) ?? []),
+        chatMessage(900_000 + state.writes.length, {
+          kind: CHAT.request,
+          role: AUTHOR.admin,
+          name: state.account.name,
+          at: localNow(),
+          payload: card,
+        }),
+      ]);
+    }
+
+    return jsonAnswer(request, response, state.formAnswers.request);
+  }
+
+  // The form of a contract's review: the verdict of each tab and the comments on its fields. The
+  // contract goes back to its broker only once every tab has a verdict and one of them is a refusal.
+  function formOf(code) {
+    if (!state.reviewForms.has(code)) {
+      state.reviewForms.set(code, { verdicts: new Map(), comments: [] });
+    }
+
+    return state.reviewForms.get(code);
+  }
+
+  function canReturn(form) {
+    const verdicts = [...form.verdicts.values()];
+
+    return (
+      REVIEW_TABS.every((tab) => form.verdicts.has(tab)) &&
+      verdicts.includes(TAB_VERDICT.refused)
+    );
+  }
+
+  function reviewState(request, body, response) {
+    if (!hasSession(request)) {
+      return redirectToSignIn(response);
+    }
+
+    const code = Number(JSON.parse(body).sale);
+    const contract = state.contracts.find((item) => item.id === code);
+    const form = formOf(code);
+
+    return send(
+      response,
+      200,
+      "application/json",
+      JSON.stringify({
+        ok: true,
+        data: {
+          status: contract?.review?.status ?? null,
+          reviewer: contract?.reviewer?.name ?? null,
+          tabs: [...form.verdicts].map(([tab, status]) => ({ tab, status })),
+          comments: form.comments,
+          canReturn: canReturn(form),
+        },
+      }),
+    );
+  }
+
+  function reviewTab(request, body, response) {
+    if (!hasSession(request)) {
+      return redirectToSignIn(response);
+    }
+
+    const { sale, tab, verdict } = JSON.parse(body);
+    state.writes.push({ kind: "verdict", sale, tab, status: verdict?.status });
+
+    const refused =
+      state.formAnswers.verdict ??
+      (REVIEW_TABS.includes(tab) &&
+      Object.values(TAB_VERDICT).includes(verdict?.status)
+        ? null
+        : { message: "Unknown tab or verdict." });
+
+    if (!refused) {
+      formOf(sale).verdicts.set(tab, verdict.status);
+    }
+
+    return jsonAnswer(request, response, refused);
+  }
+
+  // The answer has the number of the comment, which its correction request takes
+  function reviewComment(request, body, response) {
+    if (!hasSession(request)) {
+      return redirectToSignIn(response);
+    }
+
+    const { sale, tab, field, text } = JSON.parse(body);
+    state.writes.push({ kind: "comment", sale, tab, field, text });
+
+    if (state.formAnswers.comment) {
+      return jsonAnswer(request, response, state.formAnswers.comment);
+    }
+
+    const form = formOf(sale);
+    const index = form.comments.length;
+    form.comments.push({ index, tab, field, text });
+
+    return send(
+      response,
+      200,
+      "application/json",
+      JSON.stringify({ ok: true, message: null, data: { index } }),
+    );
+  }
+
+  // The contract goes to its broker: with pending items, and still with the reviewer's name
+  function reviewReturn(request, body, response) {
+    if (!hasSession(request)) {
+      return redirectToSignIn(response);
+    }
+
+    const { sale, toBroker } = JSON.parse(body);
+    state.writes.push({ kind: "return", sale, toBroker });
+    const contract = state.contracts.find((item) => item.id === sale);
+    const refused =
+      state.formAnswers.return ??
+      (contract?.review?.status === STATUS.inReview &&
+      toBroker === true &&
+      canReturn(formOf(sale))
+        ? null
+        : { message: "The review is not ready to go back to the broker." });
+
+    if (!refused) {
+      contract.review = { ...contract.review, status: STATUS.pending };
+    }
+
+    return jsonAnswer(request, response, refused);
   }
 
   // The contract is sent to the ERP: the answer is a code, 0 when it worked. Refused, like the real
@@ -1836,6 +2105,8 @@ const fakeSource = {
   REQUEST,
   SIGNATURE,
   CHAT,
+  SEND_BACK,
+  TAB_VERDICT,
   AUTHOR,
   REQUEST_STATE,
   INTEGRATION,
