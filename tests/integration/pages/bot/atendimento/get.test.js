@@ -239,6 +239,15 @@ describe("GET /bot/atendimento", () => {
                     corrects: true,
                   },
                 ],
+                left: [
+                  {
+                    id: "identity_issuer",
+                    label: "Órgão expedidor",
+                    of: null,
+                    from: "identity",
+                    corrects: true,
+                  },
+                ],
               },
             },
             {
@@ -278,13 +287,13 @@ describe("GET /bot/atendimento", () => {
           "Corrigir o cadastro pelos documentos anexados Feito",
         );
         expect(text).toContain(
-          "Preenchido (cônjuge: nome da mãe). Corrigido (cliente: nascimento).",
+          "Preenchido (cônjuge: nome da mãe). Corrigido (cliente: nascimento). Os documentos mostram também o que não estava na lista (cliente: órgão expedidor): não foi gravado e volta na próxima conferência.",
         );
         expect(text).toContain(
           "Corrigir o cadastro pelos documentos anexados Esperando o seu ok",
         );
         expect(text).toContain(
-          "Em branco no cadastro e escrito nos documentos anexados (cônjuge: RG). Preenchido no cadastro, mas diferente do documento anexado (cliente: nome da mãe): o bot troca pelo que o documento diz. O bot lê os documentos de novo na hora de gravar, e os valores não aparecem aqui. Com “Pular”, tudo é pedido ao corretor.",
+          "Em branco no cadastro e escrito nos documentos anexados (cônjuge: RG). Preenchido no cadastro, mas diferente do documento anexado (cliente: nome da mãe): o bot troca pelo que o documento diz. O bot lê os documentos de novo na hora de gravar e grava só os campos acima; os valores não aparecem aqui. Com “Pular”, tudo é pedido ao corretor.",
         );
         expect(text).toContain("Avisar no chat o que foi corrigido");
       });

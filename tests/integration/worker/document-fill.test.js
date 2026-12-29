@@ -1126,6 +1126,121 @@ describe("The review bot, with a model that reads the documents", () => {
     expect(personOf(SPOUSE).mother).toBe("");
   });
 
+  test("Writes only the fields a person saw before the go-ahead, and shows the rest in the next check", async () => {
+    // The check reads the card once and sees the mother's name; at the time of writing the model
+    // reads a number too, twice the same
+    const seen = [{ name: SPOUSE, mother_name: MOTHER_OF_SPOUSE }];
+    const more = [{ ...seen[0], identity_number: "7654321" }];
+    const id = await handOver([seen, more]);
+    const spouseBefore = personOf(SPOUSE);
+    await decide(id, "go", "announce");
+
+    let attendance = await waitingFor(id, "fill");
+    expect(attendance.steps.at(-2).result.fillable).toEqual([
+      {
+        id: "mother_name",
+        label: "Nome da mãe",
+        of: "spouse",
+        document: "identity",
+      },
+    ]);
+
+    await decide(id, "go", "fill");
+    attendance = await waitingFor(id, "notify_filled");
+    expect(attendance.steps.at(-2)).toMatchObject({
+      kind: "fill",
+      status: "done",
+    });
+    expect(attendance.steps.at(-2).result).toMatchObject({
+      filled: [
+        {
+          id: "mother_name",
+          label: "Nome da mãe",
+          of: "spouse",
+          from: "identity",
+        },
+      ],
+      left: [
+        {
+          id: "identity_number",
+          label: "RG",
+          of: "spouse",
+          from: "identity",
+          corrects: true,
+        },
+      ],
+    });
+    expect(attendance.steps.at(-2).result.filled).toHaveLength(1);
+    expect(lastStep(attendance).text).toBe(
+      "Preenchi no cadastro do cônjuge, pelo documento anexado: nome da mãe. Qualquer divergência, me avisa aqui.",
+    );
+    expect(JSON.stringify(attendance)).not.toMatch(/7654321/);
+
+    // One save, and the number stays as it was
+    expect(saves()).toHaveLength(1);
+    expect(saves()[0].fields).toMatchObject({
+      "Linked[0][Mother]": MOTHER_OF_SPOUSE.toUpperCase(),
+      "Linked[0][IdNumber]": spouseBefore.idNumber,
+    });
+    expect(personOf(SPOUSE)).toEqual({
+      ...spouseBefore,
+      mother: MOTHER_OF_SPOUSE.toUpperCase(),
+    });
+
+    // The next check shows the number, and it waits for a go-ahead of its own
+    await decide(id, "go", "notify_filled");
+    attendance = await waitingFor(id, "fill");
+    expect(attendance.steps.at(-2)).toMatchObject({
+      kind: "review",
+      result: {
+        fillable: [
+          {
+            id: "identity_number",
+            label: "RG",
+            of: "spouse",
+            document: "identity",
+            corrects: true,
+          },
+        ],
+      },
+    });
+    expect(saves()).toHaveLength(1);
+    expect(personOf(SPOUSE).idNumber).toBe(spouseBefore.idNumber);
+
+    await decide(id, "go", "fill");
+    attendance = await waitingFor(id, "notify_filled");
+    expect(attendance.steps.at(-2).result).toMatchObject({
+      filled: [{ id: "identity_number", of: "spouse", corrects: true }],
+    });
+    expect(attendance.steps.at(-2).result.left).toBeUndefined();
+    expect(saves()).toHaveLength(2);
+    expect(personOf(SPOUSE).idNumber).toBe("7654321");
+  });
+
+  test("Does not overwrite a field a person agreed to fill in while it was in blank", async () => {
+    const id = await handOver();
+    await decide(id, "go", "announce");
+    await waitingFor(id, "fill");
+
+    // Somebody fills it in another way between the check and the go-ahead
+    source.state.people.find((person) => person.name === SPOUSE).mother =
+      WRONG_MOTHER;
+    await decide(id, "go", "fill");
+
+    // Nothing written: what was to fill in goes to the broker, as the person saw it
+    const attendance = await waitingFor(id, "ask_fix");
+    expect(attendance.steps.at(-2)).toMatchObject({
+      kind: "fill",
+      status: "done",
+      result: {
+        filled: [],
+        left: [{ id: "mother_name", of: "spouse", corrects: true }],
+      },
+    });
+    expect(saves()).toHaveLength(0);
+    expect(personOf(SPOUSE).mother).toBe(WRONG_MOTHER);
+  });
+
   test("Corrects what the spouse's document prints another way, and says so in the chat", async () => {
     const id = await handOver([], { mother: WRONG_MOTHER });
     const clientBefore = personOf(CLIENT);

@@ -816,7 +816,7 @@ function noteOf(step, fillable = []) {
         `Em branco no cadastro e escrito nos documentos anexados (${fieldsNote(blank)}).`,
       wrong.length > 0 &&
         `Preenchido no cadastro, mas diferente do documento anexado (${fieldsNote(wrong)}): o bot troca pelo que o documento diz.`,
-      "O bot lê os documentos de novo na hora de gravar, e os valores não aparecem aqui. Com “Pular”, tudo é pedido ao corretor.",
+      "O bot lê os documentos de novo na hora de gravar e grava só os campos acima; os valores não aparecem aqui. Com “Pular”, tudo é pedido ao corretor.",
     ]
       .filter(Boolean)
       .join(" ");
@@ -832,16 +832,24 @@ function noteOf(step, fillable = []) {
 
   if (step.kind === "fill" && step.status === "done") {
     const [blank, wrong] = byCorrection(result.filled ?? []);
+    const left = result.left ?? [];
+    const written = [
+      blank.length > 0 && `Preenchido (${fieldsNote(blank)}).`,
+      wrong.length > 0 && `Corrigido (${fieldsNote(wrong)}).`,
+    ].filter(Boolean);
 
-    return (
-      [
-        blank.length > 0 && `Preenchido (${fieldsNote(blank)}).`,
-        wrong.length > 0 && `Corrigido (${fieldsNote(wrong)}).`,
-      ]
-        .filter(Boolean)
-        .join(" ") ||
-      "Nada foi mudado: os documentos não foram lidos do mesmo jeito duas vezes."
-    );
+    return [
+      ...written,
+      written.length === 0 &&
+        (left.length > 0
+          ? "Nada foi mudado."
+          : "Nada foi mudado: os documentos não foram lidos do mesmo jeito duas vezes."),
+      // Read at the time of writing, and not in the list the person agreed to
+      left.length > 0 &&
+        `Os documentos mostram também o que não estava na lista (${fieldsNote(left)}): não foi gravado e volta na próxima conferência.`,
+    ]
+      .filter(Boolean)
+      .join(" ");
   }
 
   if (step.kind === "take" && step.status === "waiting") {

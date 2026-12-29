@@ -2860,14 +2860,14 @@ async function connect() {
   // are there now and the names of the save's values that came back other than they went. What the
   // documents say stays in here, in the memory of this call: a plan is not kept, and is made again
   // when the time to save comes.
-  async function planFill({ clientName, seller, vision, signal }) {
+  async function planFill({ clientName, seller, vision, signal, only = null }) {
     const settings = writeSettings("registration");
     const registration = registrationSettings();
     const { detail } = registration;
     const found = await findPerson(clientName, seller);
 
     if (found.document === null) {
-      return { person: found.person, fields: [] };
+      return { person: found.person, fields: [], left: [] };
     }
 
     const holder = await readPerson(found.document);
@@ -2878,7 +2878,7 @@ async function connect() {
       !vision?.read ||
       isCompany(holder.record, detail)
     ) {
-      return { person: "found", fields: [] };
+      return { person: "found", fields: [], left: [] };
     }
 
     const links = await readLinks(holder);
@@ -2912,7 +2912,7 @@ async function connect() {
     // each time on its own, and say the same
     const second = first.found.length > 0 ? await read() : first;
     const template = linkedTemplate(settings.body);
-    const taken = first.found.filter(
+    const agreed = first.found.filter(
       (found) =>
         found.rule.into !== undefined &&
         Object.hasOwn(
@@ -2921,6 +2921,19 @@ async function connect() {
         ) &&
         isFoundAgain(found, second),
     );
+    // The documents are read again here, and a model does not read a document the same way every
+    // time: what goes in is only what a person saw before the go-ahead, the same field of the same
+    // person, in blank or filled in as it was then
+    const asked = ({ rule, of, corrects }) =>
+      only === null ||
+      only.some(
+        (field) =>
+          field.id === rule.id &&
+          (field.of ?? null) === of &&
+          Boolean(field.corrects) === Boolean(corrects),
+      );
+    const taken = agreed.filter(asked);
+    const left = agreed.filter((found) => !asked(found));
     const fieldsOf = (items) => items.map(shownField);
     let saved = false;
 
@@ -2982,7 +2995,12 @@ async function connect() {
       };
     }
 
-    return { person: "found", fields: fieldsOf(taken), save };
+    return {
+      person: "found",
+      fields: fieldsOf(taken),
+      left: fieldsOf(left),
+      save,
+    };
   }
 
   // Everybody linked to a registration, each with the line that links them and their own registration:
