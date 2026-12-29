@@ -10,13 +10,15 @@ const MAX_LENGTH = 1000;
 const GREETING = /^(bom dia|boa tarde|boa noite)(?=[\s,!.]|$)/i;
 
 const TEXTS = {
-  // Neither the block nor the lot: the chat's panel already shows them above the conversation
+  // The first message of the conversation is the only one with the greeting and with the block and the
+  // lot: a broker with more than one sale has to know which contract it is about, and what comes after
+  // goes straight to the point
   announce: [
-    ({ hello }) => `${hello}! Vou conferir o contrato agora.`,
-    ({ hello }) =>
-      `${hello}! Comecei a conferir o contrato, te aviso quando terminar.`,
-    ({ hello }) =>
-      `${hello}! Já estou com o contrato, te aviso quando terminar.`,
+    ({ hello, which }) => `${hello}! Vou conferir o contrato${which} agora.`,
+    ({ hello, which }) =>
+      `${hello}! Comecei a conferir o contrato${which}, te aviso quando terminar.`,
+    ({ hello, which }) =>
+      `${hello}! Já estou com o contrato${which}, te aviso quando terminar.`,
   ],
   // What is to fix is in the correction requests the step opens in the chat: the message does not
   // repeat them
@@ -52,12 +54,12 @@ const TEXTS = {
 };
 
 // kind: the step that writes (models/bot-attendance-rules.js). seed: the attendance's id, which picks
-// one of the ways to say it, always the same for the same attendance. broker, reasons (the bot's
-// opinion), bill (whether a bill comes after the approval) and due (the bill's day, "2027-01-10") fill
-// it in.
+// one of the ways to say it, always the same for the same attendance. broker, unit ("QD 01 LT 02", only
+// in the first message), reasons (the bot's opinion), bill (whether a bill comes after the approval) and
+// due (the bill's day, "2027-01-10") fill it in.
 function write(
   kind,
-  { seed, broker, reasons, bill = false, due = null, filled = [] },
+  { seed, broker, unit = null, reasons, bill = false, due = null, filled = [] },
   moment = new Date(),
 ) {
   if (kind === "ask_fix") {
@@ -73,6 +75,7 @@ function write(
 
   return texts[pick(seed, texts.length)]({
     hello: [greetingAt(moment), name].filter(Boolean).join(", "),
+    which: unit ? ` da ${unit}` : "",
     bill,
     due: due ? `${due.slice(8, 10)}/${due.slice(5, 7)}` : "",
   });
@@ -150,9 +153,9 @@ function fieldWords(fields) {
 }
 
 // "Corrigi no cadastro do cônjuge, pelo documento anexado: RG e nome da mãe.", or a list when it is of
-// two people, or when some fields were in blank and others were wrong
+// two people, or when some fields were in blank and others were wrong. It only tells: the broker is not
+// asked to confirm anything
 function tellFilled(fields) {
-  const closing = "Qualquer divergência, me avisa aqui.";
   const done = [
     { said: "Preenchi", corrects: false },
     { said: "Corrigi", corrects: true },
@@ -168,14 +171,13 @@ function tellFilled(fields) {
   if (done.length === 1 && done[0].words.length === 1) {
     const [{ said, words }] = done;
 
-    return `${said} no cadastro do ${words[0].who}, pelo documento anexado: ${words[0].list}. ${closing}`;
+    return `${said} no cadastro do ${words[0].who}, pelo documento anexado: ${words[0].list}.`;
   }
 
   if (done.length === 1) {
     return [
       `${done[0].said} no cadastro, pelos documentos anexados:`,
       ...done[0].words.map(({ who, list }) => `- ${who}: ${list}`),
-      closing,
     ].join("\n");
   }
 
@@ -186,7 +188,6 @@ function tellFilled(fields) {
         ({ who, list }) => `- ${said.toLowerCase()} do ${who}: ${list}`,
       ),
     ),
-    closing,
   ].join("\n");
 }
 

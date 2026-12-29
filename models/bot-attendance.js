@@ -1626,6 +1626,7 @@ async function advance(attendanceId) {
     ? botMessages.write(move.step, {
         seed: attendance.id,
         broker: attendance.broker,
+        unit: unitOf(attendance.identifier),
         reasons: attendance.reasons,
         filled: steps.findLast(({ kind }) => kind === "fill")?.result?.filled,
         bill: botAttendanceRules.willBill(facts),
@@ -1639,6 +1640,13 @@ async function advance(attendanceId) {
     Boolean(auto) &&
     !waits
   );
+}
+
+// "QD 01 LT 02", as the team says it, or nothing when the identifier is not a block and a lot
+function unitOf(identifier) {
+  const { block, lot } = contract.unitOf(identifier);
+
+  return block && lot ? `QD ${block} LT ${lot}` : null;
 }
 
 // A new step at the end of the attendance: waiting for the go-ahead when it writes, on its way when it

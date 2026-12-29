@@ -1016,7 +1016,7 @@ describe("The review bot, with a model that reads the documents", () => {
       },
     });
     expect(lastStep(attendance).text).toBe(
-      "Preenchi no cadastro do cônjuge, pelo documento anexado: nome da mãe. Qualquer divergência, me avisa aqui.",
+      "Preenchi no cadastro do cônjuge, pelo documento anexado: nome da mãe.",
     );
     expect(JSON.stringify(attendance)).not.toMatch(/l[uú]cia/i);
 
@@ -1172,7 +1172,7 @@ describe("The review bot, with a model that reads the documents", () => {
     });
     expect(attendance.steps.at(-2).result.filled).toHaveLength(1);
     expect(lastStep(attendance).text).toBe(
-      "Preenchi no cadastro do cônjuge, pelo documento anexado: nome da mãe. Qualquer divergência, me avisa aqui.",
+      "Preenchi no cadastro do cônjuge, pelo documento anexado: nome da mãe.",
     );
     expect(JSON.stringify(attendance)).not.toMatch(/7654321/);
 
@@ -1286,7 +1286,7 @@ describe("The review bot, with a model that reads the documents", () => {
       },
     });
     expect(lastStep(attendance).text).toBe(
-      "Corrigi no cadastro do cônjuge, pelo documento anexado: nome da mãe. Qualquer divergência, me avisa aqui.",
+      "Corrigi no cadastro do cônjuge, pelo documento anexado: nome da mãe.",
     );
     expect(JSON.stringify(attendance)).not.toMatch(/l[uú]cia/i);
 
@@ -1346,7 +1346,7 @@ describe("The review bot, with a model that reads the documents", () => {
       },
     ]);
     expect(lastStep(attendance).text).toBe(
-      "Corrigi no cadastro do cônjuge, pelo documento anexado: nome. Qualquer divergência, me avisa aqui.",
+      "Corrigi no cadastro do cônjuge, pelo documento anexado: nome.",
     );
     expect(JSON.stringify(attendance)).not.toMatch(/marc[ou]s/i);
     expect(saves()).toHaveLength(1);
@@ -1396,7 +1396,7 @@ describe("The review bot, with a model that reads the documents", () => {
       },
     ]);
     expect(lastStep(attendance).text).toBe(
-      "Corrigi no cadastro do cliente, pelo documento anexado: nome. Qualquer divergência, me avisa aqui.",
+      "Corrigi no cadastro do cliente, pelo documento anexado: nome.",
     );
     expect(saves()).toHaveLength(1);
     expect(saves()[0].fields).toMatchObject({
@@ -1467,7 +1467,6 @@ describe("The review bot, with a model that reads the documents", () => {
         "Ajustei o cadastro pelos documentos anexados:",
         "- preenchi do cônjuge: nome da mãe",
         "- corrigi do cônjuge: RG",
-        "Qualquer divergência, me avisa aqui.",
       ].join("\n"),
     );
     expect(saves()).toHaveLength(1);

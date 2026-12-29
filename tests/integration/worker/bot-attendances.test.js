@@ -278,12 +278,12 @@ describe("The review bot attending a contract", () => {
         integrates: true,
         options: ["go", "skip", "release", "stop"],
       });
-      // As a reviewer writes to a broker: a greeting and the first name. No small talk and no lot, which
-      // the chat's panel already shows
+      // As a reviewer writes to a broker: a greeting, the first name and which contract it is, for the
+      // broker with more than one sale. No small talk.
       expect(lastStep(attendance).text).toMatch(
-        new RegExp(`^${greeting()}, Corretor! .*contrato`),
+        new RegExp(`^${greeting()}, Corretor! .*contrato da QD 01 LT 01`),
       );
-      expect(lastStep(attendance).text).not.toMatch(/tudo bem|QD|LT/i);
+      expect(lastStep(attendance).text).not.toMatch(/tudo bem/i);
       expect(writes()).toEqual(["take"]);
 
       // The person changes the message before it goes
@@ -309,6 +309,14 @@ describe("The review bot attending a contract", () => {
       expect(writes()).toEqual(["take", `chat: ${OPENING}`, "integrate"]);
 
       await goAhead(id, "collect");
+
+      // What comes after the first message goes straight to the point: no greeting and no lot again
+      attendance = await waitingFor(id, "notify_sent");
+      expect(lastStep(attendance).text).not.toMatch(
+        /bom dia|boa tarde|boa noite/i,
+      );
+      expect(lastStep(attendance).text).not.toMatch(/\bQD\b|\bLT\b/);
+
       await goAhead(id, "notify_sent");
       attendance = await until(
         id,
