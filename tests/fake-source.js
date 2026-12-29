@@ -897,7 +897,13 @@ async function start() {
     const found = state.people.find(
       (candidate) => candidate.document === document,
     );
-    const registration = found && { ...found };
+    // Every phone comes with its extension, null when it has none
+    const registration = found && {
+      ...found,
+      phones: Array.isArray(found.phones)
+        ? found.phones.map((phone) => ({ extension: null, ...phone }))
+        : found.phones,
+    };
     delete registration?.files;
 
     return send(
@@ -1050,8 +1056,9 @@ async function start() {
   }
 
   // The save of a registration, which takes all of it: what is not in the body is lost, as in the real
-  // one. The people linked go in the same save, each with what their own registration says. Kept in
-  // state.writes with the body as it came.
+  // one. The people linked go in the same save, each with what their own registration says; the phones
+  // that come with each of them are the client's own, and are not kept. Kept in state.writes with the
+  // body as it came.
   function personSave(request, body, response) {
     if (!hasSession(request)) {
       return redirectToSignIn(response);
@@ -1108,6 +1115,9 @@ async function start() {
         phones: Array.from({ length: countOf("Phones") }, (_, index) => ({
           type: phoneCodes[text(`Phones[${index}][Type]`).toLowerCase()],
           number: text(`Phones[${index}][Number]`),
+          ...(form.has(`Phones[${index}][Extension]`) && {
+            extension: text(`Phones[${index}][Extension]`),
+          }),
         })),
         linked: Array.from({ length: countOf("Linked") }, (_, index) => ({
           document: text(`Linked[${index}][Document]`),

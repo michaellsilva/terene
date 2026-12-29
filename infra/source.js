@@ -156,7 +156,11 @@ const writeCall = z.object({
 // sent ("map") and what goes when there is nothing ("or"); { each, item }, one item for each of a list
 // of the registration; { list }, items made of the registration itself; { linked }, one item for each
 // person linked to the registration, made of that person's own registration; or { link }, a field of the
-// line that links that person.
+// line that links that person. The body has to be the one the form of the source system sends, so a
+// field also says what the form does with nothing: "blank" are the values that count as nothing (a code
+// 0, for one) and "omit" leaves the value out of the body when there is nothing. And "of": "holder", in
+// a field or a list of a person linked, takes it from the registration being saved, where the form sends
+// the client's own with each person linked.
 const savedValue = z.lazy(() =>
   z.union([
     z
@@ -165,13 +169,22 @@ const savedValue = z.lazy(() =>
     z
       .object({
         from: fieldPath,
+        of: z.literal("holder").optional(),
         as: z.enum(["digits", "upper"]).optional(),
         date: z.tuple([dateShape, dateShape]).optional(),
         map: z.record(z.string(), z.string()).optional(),
         or: z.union([z.string(), z.number()]).optional(),
+        blank: z.array(z.string()).min(1).optional(),
+        omit: z.literal(true).optional(),
       })
       .strict(),
-    z.object({ each: fieldPath, item: savedBody }).strict(),
+    z
+      .object({
+        each: fieldPath,
+        of: z.literal("holder").optional(),
+        item: savedBody,
+      })
+      .strict(),
     z.object({ list: z.array(savedBody).min(1) }).strict(),
     z.object({ linked: savedBody }).strict(),
     z.object({ link: fieldPath }).strict(),
@@ -3872,12 +3885,15 @@ function comparisonOf({ detail }, holder, linked, company) {
   };
 }
 
+// A value the body of a save leaves out ("omit")
+const OMITTED = Symbol("omitted");
+
 // The body of a save, made of a registration: template is writes.registration.body, links are the
 // people linked to it ({ link, person }) and written, the values to put in the place of what a
 // registration has, by the record they are of. A field the template names and the registration does not
 // have means the system changed, and stops the save before anything is sent.
 function savedOf(template, record, links, written = new Map()) {
-  const valueOf = (node, from, link) => {
+  const valueOf = (node, person, link) => {
     if ("value" in node) {
       return node.value;
     }
@@ -3885,6 +3901,9 @@ function savedOf(template, record, links, written = new Map()) {
     if ("link" in node) {
       return get(link, node.link) ?? "";
     }
+
+    // The registration being saved, from inside a person linked to it
+    const from = node.of === "holder" ? record : person;
 
     if ("each" in node) {
       const items = requireField(from, node.each);
@@ -3895,20 +3914,20 @@ function savedOf(template, record, links, written = new Map()) {
     }
 
     if ("list" in node) {
-      return node.list.map((item) => bodyOf(item, from, link));
+      return node.list.map((item) => bodyOf(item, person, link));
     }
 
     if ("linked" in node) {
-      return links.map(({ link: line, person }) => ({
-        ...bodyOf(node.linked, person.record, line),
-        ...written.get(person.record),
+      return links.map(({ link: line, person: linked }) => ({
+        ...bodyOf(node.linked, linked.record, line),
+        ...written.get(linked.record),
       }));
     }
 
     const value = requireField(from, node.from);
 
-    if (isBlank(value)) {
-      return node.or ?? "";
+    if (isBlank(value) || node.blank?.includes(String(value))) {
+      return node.omit ? OMITTED : (node.or ?? "");
     }
 
     if (node.map) {
@@ -3925,12 +3944,11 @@ function savedOf(template, record, links, written = new Map()) {
 
     return node.as === "upper" ? String(value).toUpperCase() : value;
   };
-  const bodyOf = (items, from, link) =>
+  const bodyOf = (items, person, link) =>
     Object.fromEntries(
-      Object.entries(items).map(([key, node]) => [
-        key,
-        valueOf(node, from, link),
-      ]),
+      Object.entries(items)
+        .map(([key, node]) => [key, valueOf(node, person, link)])
+        .filter(([, value]) => value !== OMITTED),
     );
 
   return { ...bodyOf(template, record, null), ...written.get(record) };
