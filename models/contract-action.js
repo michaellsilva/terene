@@ -23,7 +23,8 @@ import review from "#models/review.js";
 // approve it (with or without its pendência), send it to be signed or cancel its signature request.
 // The worker reads the contract again, checks the rules with what it read, writes once at most (never
 // again on its own, not even after a failure) and reads the contract once more to see the change.
-// Nothing is written without SOURCE_WRITES=on in the worker's environment.
+// Nothing is written without SOURCE_WRITES=on in the worker's environment, and an action asked from the
+// menu takes SOURCE_MENU_WRITES=on as well: the ones of a distribution do not.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const PUBLIC_COLUMNS = `
@@ -350,6 +351,14 @@ async function run(actionId, { signal } = {}) {
       return await refuse(
         actionId,
         "A escrita no sistema de origem está desligada neste worker. Nada foi mudado.",
+      );
+    }
+
+    // The menu has a switch of its own: one click changes any contract, with no second look
+    if (!asked.distribution_id && process.env.SOURCE_MENU_WRITES !== "on") {
+      return await refuse(
+        actionId,
+        "As ações do menu do contrato estão desligadas neste worker. Nada foi mudado.",
       );
     }
 

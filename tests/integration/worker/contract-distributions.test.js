@@ -5,6 +5,8 @@ import orchestrator from "#tests/orchestrator.js";
 const { STATUS, sourceContract } = fakeSource;
 
 const WRITES_ON = { SOURCE_WRITES: "on" };
+// A distribution runs without the menu's switch; a contract directed by name from the menu takes it
+const MENU_ON = { ...WRITES_ON, SOURCE_MENU_WRITES: "on" };
 const PAULA = { code: 501, name: "Paula Conferente" };
 const RAFAEL = { code: 502, name: "Rafael Conferente" };
 const BETA = { id: "20", name: "Cidade Beta" };
@@ -571,7 +573,7 @@ describe("Worker process", () => {
       );
       expect(marked.status).toBe(200);
 
-      worker = await orchestrator.startWorker({ env: WRITES_ON });
+      worker = await orchestrator.startWorker({ env: MENU_ON });
       const done = await orchestrator.waitForDistribution(asked.id);
 
       expect(done).toMatchObject({
@@ -676,7 +678,7 @@ describe("Worker process", () => {
       // However the setting writes the name
       worker = await orchestrator.startWorker({
         env: {
-          ...WRITES_ON,
+          ...MENU_ON,
           SOURCE_DISTRIBUTION_EXCLUDED: " rafael  CONFERENTE ; Ninguém",
         },
       });
