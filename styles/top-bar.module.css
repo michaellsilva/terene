@@ -33,12 +33,15 @@
   font-size: 14px;
 }
 
+/* In a narrow window, where the parts of an administrator do not all fit, the name is what gives way */
 .menu {
   flex: 1;
+  min-width: 0;
 }
 
 .account {
   gap: 20px;
+  min-width: 0;
   margin-left: auto;
 }
 

@@ -8,7 +8,7 @@
 - Um trabalho da fila é pedido no recurso e acompanhado em `<recurso>/[id]`: leituras, varreduras, atualizações, rodadas da auditoria, ações, distribuições e atendimentos do bot.
 - Permissões que não vêm do tipo de conta:
   - `create:contract_action` (ações de contrato, distribuição e decisões do atendimento do bot) não é de nenhum tipo de conta. É dada pelo nome: `npm run users:grant -- <usuario> --feature create:contract_action`.
-  - As rotas da auditoria e do bot (`audit-runs`, `audits`, `reviews`, `bot-reviews`) são só dos administradores. As do atendimento do bot (`bot-attendances`) leem com `read:audit` e mandam com `create:contract_action` também.
+  - As rotas da auditoria e do bot (`audit-runs`, `audits`, `reviews`, `bot-reviews`) e a do histórico de ações (`actions`) são só dos administradores. As do atendimento do bot (`bot-attendances`) leem com `read:audit` e mandam com `create:contract_action` também.
   - `attendants/[code]` (`update:attendant`) e `worker-pause` (`update:worker`) também são dos administradores.
   - `review-queue-refreshes` com `for_distribution` pede também `create:contract_action`.
 
@@ -16,7 +16,7 @@
 
 - Toda tela logada exporta `getServerSideProps = controller.guardPage(feature, loadProps, emptyProps)`: sem sessão vai para o login, sem a permissão mostra o `components/forbidden-page.js`. Antes do `main`, todas têm a barra fixa do `components/top-bar.js`, com as partes do app que a conta pode abrir.
 - As de contrato filtram pelas cidades da conta (`loadProps(context, user)`), mostram o `components/no-cities.js` a quem não vê nenhuma e só mostram os botões que consultam o sistema de origem a quem pode buscar. O menu de ações é de quem tem `create:contract_action`; o "Distribuir" e os itens que mexem em quem está com o contrato ("Direcionar atendimento", "Devolver para a fila"), de quem também vê os atendentes. Um item que o worker não pode escrever aparece apagado, com o motivo, e a segunda confirmação de um item é uma caixa na janela de confirmação.
-- A página do bot é dos administradores (`read:audit`).
+- A página do bot e a de ações são dos administradores (`read:audit`).
 - A cidade e o empreendimento escolhidos passam de uma tela e de uma aba para a outra pelo endereço.
 - A ativação da conta acontece no navegador, e abrir o link de troca de senha não o gasta: um leitor de email que só abre o link não pode gastá-lo.
 - No passo de corrigir o cadastro, a aba do atendimento do bot diz só quais campos e de quem (`botMessages.fieldWords`), nunca um valor.
@@ -28,6 +28,7 @@
 | Contratos por status: busca, filtros, "Atualizar", menu de ações e "Distribuir"              | `pages/contratos.js`                                          |
 | Relatórios, uma aba por endereço                                                             | `pages/relatorios/`                                           |
 | Bot de conferência, uma aba por endereço (Painel, Conferir, Parecer, Auditoria, Atendimento) | `pages/bot/`                                                  |
+| Ações: o que foi pedido ao sistema de origem no dia, por origem e resultado                  | `pages/acoes.js`                                              |
 | Usuários e status, com o botão de pânico                                                     | `pages/usuarios.js`, `pages/status.js`                        |
 | Entrar, criar conta, ativar e trocar a senha (as únicas abertas)                             | `pages/login.js`, `pages/cadastro/`, `pages/recuperar-senha/` |
 
