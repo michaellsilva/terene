@@ -394,11 +394,14 @@ describe("The review bot sending a contract back to its broker", () => {
     await decide(id, { decision: "stop" });
   });
 
-  test("What is to fix in the spouse's registration goes in one comment, in the spouse's place", async () => {
+  test("What goes in the same field is one comment while it fits, and the spouse's has its own place", async () => {
     const spouse = sourcePerson(60, { mother: "", job: "" });
     await read(
       6,
       {
+        // Two things with no place of their own in the form
+        born: "",
+        email: "",
         marital: "Married",
         regime: "Partial",
         linked: [{ document: spouse.document, role: LINKED.spouse }],
@@ -414,16 +417,35 @@ describe("The review bot sending a contract back to its broker", () => {
 
     const { id } = await handOver(6);
     await goAhead(id, "announce");
-    const attendance = await waitingFor(id, "send_back");
+    let attendance = await waitingFor(id, "send_back");
+    const other = { tab: "person", field: "name", label: "Person › Name" };
+    const ofSpouse = {
+      tab: "person",
+      field: "marital",
+      label: "Person › Marital status",
+    };
 
     expect(attendance.steps[2].result.comments).toEqual([
-      {
-        tab: "person",
-        field: "marital",
-        label: "Person › Marital status",
-        text: "Preencher profissão do cônjuge. Preencher nome da mãe do cônjuge.",
-      },
+      { ...other, text: "Preencher nascimento. Preencher e-mail." },
+      // The two of the spouse pass the 60 characters of a comment: nothing is cut
+      { ...ofSpouse, text: "Preencher profissão do cônjuge." },
+      { ...ofSpouse, text: "Preencher nome da mãe do cônjuge." },
     ]);
+
+    await goAhead(id, "send_back");
+    attendance = await waitingForBroker(id);
+
+    // One tab refused once, with its three comments, each with its request
+    expect(writes().slice(2, 9)).toEqual([
+      `verdict person: ${TAB_VERDICT.refused}`,
+      "comment person/name: Preencher nascimento. Preencher e-mail.",
+      "request #0 Person › Name: Preencher nascimento. Preencher e-mail.",
+      "comment person/marital: Preencher profissão do cônjuge.",
+      "request #1 Person › Marital status: Preencher profissão do cônjuge.",
+      "comment person/marital: Preencher nome da mãe do cônjuge.",
+      "request #2 Person › Marital status: Preencher nome da mãe do cônjuge.",
+    ]);
+    expect(attendance.contract_status).toBe("pending");
 
     await decide(id, { decision: "stop" });
   });

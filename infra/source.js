@@ -772,7 +772,11 @@ const profileSchema = z.object({
           }),
           tabs: z.array(formCode).min(1),
           verdict: writeCall.extend({ approved: formCode, refused: formCode }),
-          comment: writeCall.extend({ index: fieldPath }),
+          comment: writeCall.extend({
+            index: fieldPath,
+            // How long a comment may be: 300 without it
+            maxLength: z.number().int().min(40).optional(),
+          }),
           request: writeCall.extend({
             payload: z.record(z.string(), z.unknown()).optional(),
           }),
@@ -3647,29 +3651,35 @@ async function connect() {
     }
   }
 
-  // Where the form of the review takes each thing to fix: [{ tab, field, label, text }], one comment
-  // for each field, in the order of the tabs. items: [{ keys, text }], the keys from the most exact
-  // name of the thing to the least. Nothing is asked of the source system.
+  // Where the form of the review takes each thing to fix: [{ tab, field, label, text }], in the order
+  // of the tabs. What goes in the same field is said in one comment, while it fits ("maxLength" of the
+  // comment in the profile): past that another comment is made on the field, and nothing is cut.
+  // items: [{ keys, text }], the keys from the most exact name of the thing to the least. Nothing is
+  // asked of the source system.
   function placeComments(items) {
     const settings = writeSettings("sendBack");
-    const placed = new Map();
+    const limit = settings.comment.maxLength ?? DESCRIPTION_MAX_LENGTH;
+    const comments = [];
 
     for (const { keys, text } of items) {
       const place =
         keys.map((key) => settings.places[key]).find(Boolean) ?? settings.other;
-      const id = JSON.stringify([place.tab, place.field]);
-      const comment = placed.get(id) ?? { ...place, text: "" };
+      const open = comments.findLast(
+        (comment) =>
+          comment.tab === place.tab &&
+          comment.field === place.field &&
+          comment.text.length + 1 + text.length <= limit,
+      );
 
-      placed.set(id, {
-        ...comment,
-        text: [comment.text, text]
-          .filter(Boolean)
-          .join(" ")
-          .slice(0, DESCRIPTION_MAX_LENGTH),
-      });
+      if (open) {
+        open.text = `${open.text} ${text}`;
+      } else {
+        comments.push({ ...place, text });
+      }
     }
 
-    return [...placed.values()].sort(
+    // The sort keeps the order of the comments of a tab
+    return comments.sort(
       (first, second) =>
         settings.tabs.indexOf(first.tab) - settings.tabs.indexOf(second.tab),
     );

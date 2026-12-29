@@ -228,6 +228,8 @@ const SEND_BACK = {
     success: "ok",
     message: "message",
     index: "data.index",
+    // Short, for a test to see what does not fit in one comment go in another
+    maxLength: 60,
   },
   request: {
     path: "/chat-send",

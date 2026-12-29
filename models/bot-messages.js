@@ -303,9 +303,9 @@ function pick(seed, count) {
   return Number.parseInt(String(seed).slice(0, 8), 16) % count || 0;
 }
 
-// "Nome da mãe" in the middle of a sentence; "CEP" stays as it is
+// "Nome da mãe" and "E-mail" in the middle of a sentence; "CEP" stays as it is
 function lowerFirst(label) {
-  return /^\p{Lu}\p{Ll}/u.test(label)
+  return /^\p{Lu}-?\p{Ll}/u.test(label)
     ? label[0].toLowerCase() + label.slice(1)
     : label;
 }

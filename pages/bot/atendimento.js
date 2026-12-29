@@ -560,10 +560,8 @@ function Step({
         {note && <p className={styles.stepNote}>{note}</p>}
         {step.kind === "send_back" && waiting && (
           <ul className={styles.reasons}>
-            {comments.map((comment) => (
-              <li key={`${comment.tab}/${comment.field}`}>
-                {`${comment.label}: ${comment.text}`}
-              </li>
+            {comments.map((comment, index) => (
+              <li key={index}>{`${comment.label}: ${comment.text}`}</li>
             ))}
           </ul>
         )}
