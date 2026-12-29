@@ -50,6 +50,7 @@ Só o `worker/index.js` importa `documents.js` e `vision.js`, para as páginas d
 Vale para o `planFill`, usado só no passo `fill` do atendimento do bot, com `registration.detail.fill` no perfil e um modelo que lê.
 
 - Só entra o que o modelo leu igual em duas leituras do mesmo arquivo, e na auditoria um campo diferente só é dito do mesmo jeito. Um campo que dois documentos trazem de dois jeitos fica como está.
+- Os documentos são lidos de novo na hora de gravar, e um modelo não lê igual toda vez: com `only`, entra só o campo que a pessoa viu antes do ok (o mesmo campo, da mesma pessoa, em branco ou preenchido como estava). O que os documentos mostram além disso sai em `left`, sem ser gravado.
 - Diferente é outro valor, não o mesmo escrito de outro jeito (`documentFields.printsAnother`). Um documento que traz só o começo do que o cadastro tem não corrige nada.
 - Um documento com CPF é de quem tem esse CPF, desde que os dois nomes pareçam de uma pessoa só; um sem CPF é de quem tem o nome que ele traz (`documentsOf`).
 - O nome que vale depende do estado civil do cadastro (`documentFields.namesNow`): de quem é casado ou viúvo, o que a certidão de casamento diz que a pessoa passou a usar; de quem é divorciado, separado ou vive em união estável, o do documento de identidade mais recente, e nenhum quando falta a data de emissão de um deles; de quem é solteiro, o que todos os documentos trazem; sem estado civil, nenhum.

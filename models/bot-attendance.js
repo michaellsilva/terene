@@ -1064,24 +1064,35 @@ async function fillRegistration({
     text: "SELECT client_name, seller FROM contracts WHERE id = $1;",
     values: [attendance.contract_id],
   });
+  // The go-ahead was for the fields the last check showed: nothing else is written, even when the
+  // documents, read again now, show more
+  const offered =
+    (await stepsOf(attendance.id)).findLast(
+      ({ kind, status }) => kind === "review" && status === "done",
+    )?.result?.fillable ?? [];
   const before = tools.looker.close();
   const plan = await connection.planFill({
     clientName: rows[0].client_name,
     seller: rows[0].seller,
     vision: tools.looker,
     signal,
+    only: offered.map(({ id, of, corrects }) => ({ id, of, corrects })),
   });
   const after = tools.looker.close();
-  // What the model was asked for this step, for the cost of the bot
-  const vision = {
-    model: after.model,
-    asked: after.asked - before.asked,
-    input_tokens: after.input_tokens - before.input_tokens,
-    output_tokens: after.output_tokens - before.output_tokens,
+  const seen = {
+    // What the model was asked for this step, for the cost of the bot
+    vision: {
+      model: after.model,
+      asked: after.asked - before.asked,
+      input_tokens: after.input_tokens - before.input_tokens,
+      output_tokens: after.output_tokens - before.output_tokens,
+    },
+    // What the documents show besides: for the next check to show, and a person to agree to
+    ...(plan.left.length > 0 && { left: plan.left }),
   };
 
   if (plan.fields.length === 0) {
-    return await end(step, "done", { filled: [], vision });
+    return await end(step, "done", { filled: [], ...seen });
   }
 
   let saved = null;
@@ -1107,12 +1118,12 @@ async function fillRegistration({
     return await end(
       step,
       "failed",
-      { written: true, filled: saved?.filled ?? [], vision },
+      { written: true, filled: saved?.filled ?? [], ...seen },
       shown,
     );
   }
 
-  await end(step, "done", { filled: saved.filled, vision });
+  await end(step, "done", { filled: saved.filled, ...seen });
 }
 
 async function keepOpinion(attendanceId, opinion, botReviewId = null) {
