@@ -16,7 +16,7 @@ const {
   signersOf,
 } = fakeSource;
 
-// The writes on, and the ones of the contract's menu with them
+// The menu takes its own switch besides the one of every write
 const WRITES_ON = { SOURCE_WRITES: "on", SOURCE_MENU_WRITES: "on" };
 
 // The attendants the fake source lists, as a contract in review names who has it
@@ -1122,6 +1122,53 @@ describe("Worker process", () => {
         },
       });
       expect(source.state.writes).toEqual([]);
+    });
+  });
+
+  describe("With the writes on and the menu off", () => {
+    beforeAll(async () => {
+      worker = await orchestrator.startWorker({
+        env: { SOURCE_WRITES: "on" },
+      });
+    });
+
+    afterAll(async () => {
+      await orchestrator.stopWorker(worker);
+    });
+
+    test("Refuses every action of the menu without signing in to the source", async () => {
+      source.setProposals([
+        sourceProposal(1, [[101, REQUEST.done]]),
+        sourceProposal(2),
+      ]);
+      await read([approvedWithPending(1), approved(2), awaiting(3)]);
+      // Opening a menu still reads the contract and who may receive it
+      expect((await openMenu(3)).attendants.people).toHaveLength(2);
+      source.state.signIns = 0;
+
+      for (const [code, kind, status, options] of [
+        [1, "approve", "approved_with_pending"],
+        [3, "approve_with_pending", "awaiting"],
+        [2, "collect_signature", "approved"],
+        [1, "cancel_signature", "approved_with_pending"],
+        [3, "assign", "awaiting", { assignee: 501 }],
+      ]) {
+        expect(await act(code, kind, status, options)).toMatchObject({
+          status: "refused",
+          result: null,
+          status_before: null,
+          error: {
+            name: "RefusedError",
+            message:
+              "As ações do menu do contrato estão desligadas neste worker. Nada foi mudado.",
+            action: "Nada foi mudado no sistema de origem.",
+          },
+        });
+      }
+
+      expect(source.state.writes).toEqual([]);
+      expect(source.state.signingReads).toEqual([]);
+      expect(source.state.signIns).toBe(0);
     });
   });
 

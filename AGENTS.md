@@ -51,7 +51,7 @@ Cada área tem o seu `AGENTS.md`, com o mapa dos arquivos e as regras dela. Leia
 
 Os detalhes estão em `infra/AGENTS.md`. O que vale em qualquer mudança:
 
-- Só leitura, com lista fechada de consultas, um pedido de cada vez e limite por dia. As únicas escritas são as ações de `models/contract-action.js` e os passos de `models/bot-attendance.js`, sem repetição automática e desligadas sem `SOURCE_WRITES=on` no worker.
+- Só leitura, com lista fechada de consultas, um pedido de cada vez e limite por dia. As únicas escritas são as ações de `models/contract-action.js` e os passos de `models/bot-attendance.js`, sem repetição automática e desligadas sem `SOURCE_WRITES=on` no worker. As ações pedidas pelo menu do contrato pedem também `SOURCE_MENU_WRITES=on`.
 - O worker nunca abre um canal ao vivo com ele.
 - Dados pessoais são descartados na entrada: do cadastro do cliente só saem marcas, nunca um valor. Resposta crua nunca vai para log. O que o modelo lê num documento para preencher ou corrigir o cadastro fica na memória do conector, que o grava no sistema de origem e não o guarda, não o mostra nem o põe em log.
 - O modelo com visão é o único ponto em que um arquivo de cliente sai da máquina. Fica desligado sem `DOCUMENT_VISION=on`, que vai no `.env.production.local` e nunca no `.env.local`. Nenhum teste fala com o serviço de verdade.
