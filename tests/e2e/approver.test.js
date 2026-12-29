@@ -88,7 +88,11 @@ test.beforeAll(async () => {
 
   // The writes on, against the fake source only
   worker = await orchestrator.startWorker({
-    env: { SOURCE_WRITES: "on", SOURCE_CITIES: "10,20" },
+    env: {
+      SOURCE_WRITES: "on",
+      SOURCE_MENU_WRITES: "on",
+      SOURCE_CITIES: "10,20",
+    },
   });
 
   const reading = await orchestrator.requestReading();

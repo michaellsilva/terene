@@ -156,11 +156,12 @@ Nessas duas abas, os contratos de cada empreendimento vêm do enviado há mais t
 
 ### Ações no contrato
 
-É a única parte do Terene que muda o sistema de origem, e fica **desligada**. Para ligar, são precisas as três coisas:
+É a única parte do Terene que muda o sistema de origem, e fica **desligada**. Para ligar, são precisas as quatro coisas:
 
 1. `SOURCE_WRITES=on` no ambiente do worker. Sem isso, a ação termina recusada antes de o worker entrar no sistema de origem.
-2. A seção `writes` no perfil, com as chamadas de cada ação (o formato está em `tests/fake-source.profile.json`). Essas chamadas têm uma lista de caminhos só delas, que as leituras não usam. Uma ação sem a sua chamada no perfil termina recusada.
-3. A permissão `create:contract_action` na conta de quem clica (veja "Contas e permissões"). Para direcionar um atendimento, a conta precisa também ver os atendentes ("Vê atendentes"). Com "pode buscar", abrir o menu lê o contrato de novo.
+2. `SOURCE_MENU_WRITES=on` no ambiente do worker, só para as ações pedidas pelo menu do contrato. Sem isso elas terminam recusadas do mesmo jeito, e o "Distribuir" e o atendimento do bot continuam valendo: dá para deixar a escrita só com os dois.
+3. A seção `writes` no perfil, com as chamadas de cada ação (o formato está em `tests/fake-source.profile.json`). Essas chamadas têm uma lista de caminhos só delas, que as leituras não usam. Uma ação sem a sua chamada no perfil termina recusada.
+4. A permissão `create:contract_action` na conta de quem clica (veja "Contas e permissões"). Para direcionar um atendimento, a conta precisa também ver os atendentes ("Vê atendentes"). Com "pode buscar", abrir o menu lê o contrato de novo.
 
 Quem tem a permissão vê, ao lado do "Atualizar" de cada contrato em andamento ou aprovado, o botão de três pontinhos. Ele abre o menu do contrato. O menu mostra na hora o que a última leitura viu e lê o contrato de novo, como o "Atualizar": o status, o chat, o pedido de assinatura e, num Aguardando conferência, quem pode receber o contrato. Cada ação aparece com uma linha que diz o que ela faz ou por que não vale agora:
 
@@ -183,7 +184,7 @@ A ação termina feita, recusada (nada mudou) ou com falha, com o motivo na tela
 
 #### Distribuir
 
-Na aba Aguardando conferência, quem tem a permissão e vê os atendentes tem o botão **Distribuir**: os contratos aguardando conferência vão para os assistentes que a pessoa marcar, um "Direcionar atendimento" por contrato. Com uma cidade escolhida na página, são os dela (ou só os do empreendimento escolhido). Sem cidade escolhida, são os de todas as cidades da conta, e a janela tem uma caixa por cidade para deixar alguma de fora.
+Na aba Aguardando conferência, quem tem a permissão e vê os atendentes tem o botão **Distribuir**: os contratos aguardando conferência vão para os assistentes que a pessoa marcar, um "Direcionar atendimento" por contrato. Ele não pede `SOURCE_MENU_WRITES`: basta a escrita ligada, a chamada no perfil e a permissão. Com uma cidade escolhida na página, são os dela (ou só os do empreendimento escolhido). Sem cidade escolhida, são os de todas as cidades da conta, e a janela tem uma caixa por cidade para deixar alguma de fora.
 
 Antes de mostrar a divisão, a janela manda o worker ler tudo de novo (`POST /api/v1/review-queue-refreshes` com `for_distribution`), a não ser que isso tenha sido feito há menos de 2 minutos; se não der, avisa e mostra os contratos da última posição. Com a escrita ligada no worker, são lidos:
 
@@ -456,7 +457,7 @@ O bot não fica lendo os contratos que esperam: lê a central de notificações 
 
 Em qualquer ponto a pessoa pode pedir para conferir de novo, olhar as assinaturas de novo depois do prazo, procurar o boleto de novo, devolver o contrato para a fila ou parar o bot, que deixa o contrato como está. Cada escrita vai uma vez só, nunca repetida (o passo guarda a hora da escrita antes de mandar), e o contrato é lido de novo antes e depois, como nas ações do menu. Um passo que falhou é oferecido de novo, para a pessoa decidir; se alguém mudar o status do contrato no sistema de origem enquanto o bot o tem, ele para.
 
-Para ligar valem as mesmas três coisas das ações no contrato: `SOURCE_WRITES=on` no worker, as chamadas no perfil (`writes.take`, `writes.release`, `writes.chatMessage` e `writes.integrate`, além das de aprovar e enviar para assinatura; para o boleto, `writes.bill` e o `file` de `writes.chatMessage`, sem os quais o atendimento termina na aprovação) e a permissão `create:contract_action`. O perfil precisa também de `notifications`, a central de notificações, e de `signatureList.integrations`, onde a lista de propostas diz se o contrato foi integrado (o formato está em `tests/fake-source.profile.json`). Quem vê o bot sem a permissão vê o atendimento, sem os botões. Sem `SOURCE_WRITES=on`, o primeiro passo termina recusado sem entrar no sistema de origem.
+Para ligar são precisas três coisas, sem o `SOURCE_MENU_WRITES` do menu: `SOURCE_WRITES=on` no worker, as chamadas no perfil (`writes.take`, `writes.release`, `writes.chatMessage` e `writes.integrate`, além das de aprovar e enviar para assinatura; para o boleto, `writes.bill` e o `file` de `writes.chatMessage`, sem os quais o atendimento termina na aprovação) e a permissão `create:contract_action`. O perfil precisa também de `notifications`, a central de notificações, e de `signatureList.integrations`, onde a lista de propostas diz se o contrato foi integrado (o formato está em `tests/fake-source.profile.json`). Quem vê o bot sem a permissão vê o atendimento, sem os botões. Sem `SOURCE_WRITES=on`, o primeiro passo termina recusado sem entrar no sistema de origem.
 
 As rotas são `GET` e `POST /api/v1/bot-attendances` (`{ "source_code": 1234 }`), `GET /api/v1/bot-attendances/<id>` e `POST /api/v1/bot-attendances/<id>/decisions` (`{ "decision": "go", "step_id": "...", "text": "..." }`, ou `skip`, `asked`, `review`, `look`, `bill`, `release` e `stop`), com `read:audit` para ler e também `create:contract_action` para mandar.
 
