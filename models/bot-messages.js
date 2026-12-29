@@ -10,12 +10,13 @@ const MAX_LENGTH = 1000;
 const GREETING = /^(bom dia|boa tarde|boa noite)(?=[\s,!.]|$)/i;
 
 const TEXTS = {
+  // Neither the block nor the lot: the chat's panel already shows them above the conversation
   announce: [
-    ({ hello, unit }) => `${hello}! Vou conferir o contrato da ${unit} agora.`,
-    ({ hello, unit }) =>
-      `${hello}, tudo bem? Comecei a conferir o contrato da ${unit}.`,
-    ({ hello, unit }) =>
-      `${hello}! Já estou com o contrato da ${unit}, te aviso quando terminar.`,
+    ({ hello }) => `${hello}! Vou conferir o contrato agora.`,
+    ({ hello }) =>
+      `${hello}! Comecei a conferir o contrato, te aviso quando terminar.`,
+    ({ hello }) =>
+      `${hello}! Já estou com o contrato, te aviso quando terminar.`,
   ],
   notify_sent: [
     () =>
@@ -43,12 +44,12 @@ const TEXTS = {
 };
 
 // kind: the step that writes (models/bot-attendance-rules.js). seed: the attendance's id, which picks
-// one of the ways to say it, always the same for the same attendance. broker, unit ("QD 01 LT 02"),
-// reasons (the bot's opinion), bill (whether a bill comes after the approval) and due (the bill's day,
-// "2027-01-10") fill it in.
+// one of the ways to say it, always the same for the same attendance. broker, reasons (the bot's
+// opinion), bill (whether a bill comes after the approval) and due (the bill's day, "2027-01-10") fill
+// it in.
 function write(
   kind,
-  { seed, broker, unit, reasons, bill = false, due = null, filled = [] },
+  { seed, broker, reasons, bill = false, due = null, filled = [] },
   moment = new Date(),
 ) {
   if (kind === "ask_fix") {
@@ -64,7 +65,6 @@ function write(
 
   return texts[pick(seed, texts.length)]({
     hello: [greetingAt(moment), name].filter(Boolean).join(", "),
-    unit,
     bill,
     due: due ? `${due.slice(8, 10)}/${due.slice(5, 7)}` : "",
   });

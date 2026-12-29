@@ -70,6 +70,8 @@ Os outros só entram numa tela pelo `getServerSideProps`.
 - O contrato é deixado com o bot por uma pessoa ou escolhido por ele a cada horário de `BOT_ATTENDANCE_CRON`: o que espera há mais tempo, com o ok de uma pessoa para assumir.
 - No máximo `BOT_DAILY_LIMIT` contratos por dia e um na mão de cada vez. Os que esperam o corretor ou as assinaturas ficam `parked` e não seguram o próximo.
 - Cada passo que escreve espera o ok de uma pessoa, escreve uma vez (`written_at`) e lê o contrato antes e depois.
+- Antes de escrever depois do ok, o bot lê o chat uma vez: se o corretor escreveu desde a última leitura, nada é escrito e o mesmo passo é oferecido de novo (`result.unheard`), agora com a mensagem à vista da pessoa.
+- Enquanto está com o bot, o contrato fica Em conferência: outro status o faz parar em `moved`. A exceção é o contrato cujo corretor já foi cobrado: devolvido a ele Com pendência, ou já Corrigido, o bot continua esperando e confere de novo quando ele responde.
 - Um passo que falhou é oferecido de novo. A exceção é o preenchimento do cadastro que falhou depois de gravar (`result.written`): o bot para em `fill_failed` e nunca grava de novo. Um campo que o bot gravou e a conferência seguinte aponta de novo também o faz parar (`fill_undone`).
 - Nenhum valor do cadastro passa pelo model: só os nomes dos campos gravados (`filled`) e o que o modelo com visão gastou.
 - Integra com o ERP quando é com ele: contrato não integrado e cidade fora de `BOT_NO_INTEGRATION_CITIES`.

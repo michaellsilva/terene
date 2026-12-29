@@ -10,7 +10,9 @@ import reviewRules from "#models/review-rules.js";
 // contract a person handed to the bot, and giving it back. message: the step writes in the contract's
 // chat, with the words of models/bot-messages.js, which the person may change before they go. auto:
 // nothing is written, so the bot goes on by itself. waits: it is up to the broker or the client, and may
-// take a day.
+// take a day. hears: before it writes, the bot reads the chat once, and a broker who wrote since the last
+// reading leaves the step for a person to decide again (the two steps that read the whole contract
+// before they write see it in that reading).
 const STEPS = [
   {
     id: "take",
@@ -37,6 +39,7 @@ const STEPS = [
     button: "Integrar",
     write: "integrate",
     skippable: true,
+    hears: true,
   },
   {
     id: "review",
@@ -51,6 +54,7 @@ const STEPS = [
     button: "Corrigir",
     write: "registration",
     skippable: true,
+    hears: true,
   },
   {
     id: "notify_filled",
@@ -60,6 +64,7 @@ const STEPS = [
     write: "chatMessage",
     skippable: true,
     message: true,
+    hears: true,
   },
   {
     id: "ask_fix",
@@ -69,6 +74,7 @@ const STEPS = [
     write: "chatMessage",
     skippable: true,
     message: true,
+    hears: true,
   },
   {
     id: "wait_broker",
@@ -92,6 +98,7 @@ const STEPS = [
     write: "chatMessage",
     skippable: true,
     message: true,
+    hears: true,
   },
   {
     id: "wait_signatures",
@@ -155,8 +162,11 @@ const ACTIVE_STATUSES = ["waiting", "queued", "running"];
 // The bot's opinions that let a contract go on to be signed and approved: nothing to fix
 const CLEAN = new Set(["approve", "signature"]);
 
-// While the bot has it, the contract is in review: any other status was set by someone else
+// While the bot has it, the contract is in review: any other status was set by someone else. The
+// exception is a contract whose broker was asked for something: a person may send it back to them with
+// what is to fix, and it stays with pendencies, or corrected once they return it, while the bot waits.
 const ATTENDED_STATUS = "in_review";
+const RETURNED_STATUSES = ["pending", "corrected"];
 
 // Why the bot stopped and waits for a person, in the order the page explains them
 const HOLDS = [
@@ -293,7 +303,7 @@ function next(facts) {
     return afterApproval(facts, { last, settled, latest });
   }
 
-  if (status !== ATTENDED_STATUS) {
+  if (!isAttended(status, steps)) {
     return { hold: "moved" };
   }
 
@@ -347,12 +357,21 @@ function next(facts) {
     : { step: "wait_signatures" };
 }
 
+function isAttended(status, steps) {
+  return (
+    status === ATTENDED_STATUS ||
+    (RETURNED_STATUSES.includes(status) &&
+      steps.some((step) => step.kind === "ask_fix" && wasAsked(step)))
+  );
+}
+
 // A field that a document attached shows, in blank or filled in another way, is not for the broker: the
 // bot writes it, says so in the chat and checks the contract again, and only what is left then is asked
 // for. Null when there is nothing of the kind, the person left the writing out, or nothing could be
-// written. A writing that failed before it wrote is offered again; one that failed after is for a
-// person to look at, never written twice. Neither is a field the bot already wrote and the check
-// still points at: somebody changed it back, or the document is not read the same way every time.
+// written. A writing that failed before it wrote is offered again, and so is one left alone because the
+// broker had just written; one that failed after is for a person to look at, never written twice.
+// Neither is a field the bot already wrote and the check still points at: somebody changed it back, or
+// the document is not read the same way every time.
 function afterFillable(steps, review) {
   const since = (step) => step && steps.indexOf(step) > steps.indexOf(review);
   const fill = steps.findLast((step) => step.kind === "fill");
@@ -377,7 +396,7 @@ function afterFillable(steps, review) {
       : { step: "fill" };
   }
 
-  if (fill.status === "failed") {
+  if (fill.status === "failed" || fill.result?.unheard) {
     return fill.result?.written ? { hold: "fill_failed" } : { step: "fill" };
   }
 

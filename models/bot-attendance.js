@@ -16,6 +16,7 @@ import contract from "#models/contract.js";
 import contractActionRules from "#models/contract-action-rules.js";
 import contractRefresh from "#models/contract-refresh.js";
 import contractStatus from "#models/contract-status.js";
+import pendency from "#models/pendency.js";
 import reviewRules from "#models/review-rules.js";
 import review from "#models/review.js";
 import sourceLimit from "#models/source-limit.js";
@@ -33,6 +34,8 @@ import sourceLimit from "#models/source-limit.js";
 // While they wait the bot does not read the chat of each one again and again: it reads the notification
 // center of the robot's account, one request for every contract, and looks at a contract only when a
 // notice of it comes, when the time to sign is up or, during the day, once in a long while.
+// Before a write that follows a go-ahead it reads the chat once: a broker who wrote meanwhile, whom the
+// person did not see, leaves the step for them to decide again.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MESSAGE_MAX_LENGTH = 1000;
 const RECENT_LIMIT = 20;
@@ -712,7 +715,7 @@ async function runStep(attendance, step, { signal, tools }) {
     return;
   }
 
-  const { write } = botAttendanceRules.find(step.kind);
+  const { write, hears } = botAttendanceRules.find(step.kind);
 
   try {
     // Off: not even a sign-in
@@ -729,6 +732,8 @@ async function runStep(attendance, step, { signal, tools }) {
           step,
           "O perfil do sistema de origem não tem este passo. Nada foi mudado.",
         );
+      } else if (hears && (await brokerWrote(attendance, connection))) {
+        await leaveUnheard(step);
       } else {
         await RUN[step.kind]({ attendance, step, connection, signal, tools });
       }
@@ -738,6 +743,49 @@ async function runStep(attendance, step, { signal, tools }) {
   }
 
   await advance(attendance.id);
+}
+
+// Whether the broker wrote in the chat since it was last read: the person who gave the go-ahead did not
+// see it. One request, and the chat as it is now stays for the page to show.
+async function brokerWrote(attendance, connection) {
+  if (!connection.readsChat) {
+    return false;
+  }
+
+  const { rows } = await database.query({
+    text: "SELECT id, source_code, client_name FROM contracts WHERE id = $1;",
+    values: [attendance.contract_id],
+  });
+  await pendency.readContract(connection, rows[0]);
+
+  return await brokerWroteSince(attendance);
+}
+
+// The same, after a reading of the contract that the step made itself
+async function brokerWroteSince(attendance) {
+  const { rows } = await database.query({
+    text: "SELECT last_message FROM contract_pendencies WHERE contract_id = $1;",
+    values: [attendance.contract_id],
+  });
+  const last = rows[0]?.last_message ?? null;
+
+  return last?.from === "broker" && last.at !== attendance.last_message?.at;
+}
+
+// Nothing is written, and the same step is offered again: the second time, the message is one the
+// person has had in sight
+async function leaveUnheard(step) {
+  await end(
+    step,
+    "refused",
+    { unheard: true },
+    {
+      name: "RefusedError",
+      message:
+        "O corretor escreveu no chat depois da última leitura. Nada foi mudado.",
+      action: "Leia a conversa no sistema de origem antes de decidir de novo.",
+    },
+  );
 }
 
 // Each step: what it reads before, its one write and the reading after it, which says whether the
@@ -1104,6 +1152,10 @@ async function collect({ attendance, step, connection }) {
     return await end(step, "done", { ...seen(current), already: true });
   }
 
+  if (await brokerWroteSince(attendance)) {
+    return await leaveUnheard(step);
+  }
+
   const opinion = await opinionNow(attendance);
 
   if (!botAttendanceRules.isClean(opinion?.verdict)) {
@@ -1156,6 +1208,10 @@ async function approve({ attendance, step, connection }) {
       step,
       "Falta a assinatura do corretor ou do comprador. Nada foi aprovado.",
     );
+  }
+
+  if (await brokerWroteSince(attendance)) {
+    return await leaveUnheard(step);
   }
 
   const opinion = await opinionNow(attendance);
@@ -1468,7 +1524,6 @@ async function advance(attendanceId) {
     ? botMessages.write(move.step, {
         seed: attendance.id,
         broker: attendance.broker,
-        unit: unitOf(attendance.identifier),
         reasons: attendance.reasons,
         filled: steps.findLast(({ kind }) => kind === "fill")?.result?.filled,
         bill: botAttendanceRules.willBill(facts),
@@ -1482,12 +1537,6 @@ async function advance(attendanceId) {
     Boolean(auto) &&
     !waits
   );
-}
-
-// "QD 01 LT 02", as the team says it
-function unitOf(identifier) {
-  const { block, lot } = contract.unitOf(identifier);
-  return block && lot ? `QD ${block} LT ${lot}` : identifier;
 }
 
 // A new step at the end of the attendance: waiting for the go-ahead when it writes, on its way when it
