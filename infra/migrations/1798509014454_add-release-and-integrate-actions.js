@@ -46,8 +46,9 @@ export const up = (pgm) => {
     integration_seen: { type: "varchar(20)" },
   });
 
-  // The sections of the profile's "writes" the worker that read the contract may use: the menu greys
-  // out what it would refuse. Null in a refresh from before this column.
+  // The sections of the profile's "writes" the worker that read the contract may use, and "menu" when
+  // that worker has the menu's own switch on: the menu greys out what it would refuse. Null in a
+  // refresh from before this column.
   pgm.addColumns("contract_refreshes", {
     writes: { type: "text[]" },
   });

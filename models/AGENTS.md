@@ -43,7 +43,7 @@ Os outros só entram numa tela pelo `getServerSideProps`.
 
 ## Fila de conferência, ações e distribuição
 
-- `contract-refresh.js` lê de novo um contrato só: o "Atualizar" da linha e a abertura do menu. O `readNow` faz o mesmo dentro do worker. Cada atualização guarda o que o worker que a fez pode escrever (`writes`), e o menu apaga o resto. De um contrato Em conferência ela lê também quem pode receber, e uma recusa dessa lista não derruba a atualização.
+- `contract-refresh.js` lê de novo um contrato só: o "Atualizar" da linha e a abertura do menu. O `readNow` faz o mesmo dentro do worker. Cada atualização guarda o que o worker que a fez pode escrever (`writes`): as seções do perfil e, com `SOURCE_MENU_WRITES=on`, a marca `menu`. O menu apaga o resto, e sem a marca apaga tudo, dizendo que as ações do menu estão desligadas; só ele olha a marca, a distribuição não. De um contrato Em conferência ela lê também quem pode receber, e uma recusa dessa lista não derruba a atualização.
 - `review-queue.js` é o "Atualizar fila": só os contratos Aguardando e Em conferência, pela busca por status (`contractList.statusSearch`), e os que saíram da fila desde a última leitura, sem chats nem assinaturas. Com `for_distribution`, lê também quem pode receber em cada cidade, os limites de cada pessoa e, das outras cidades, só os contratos em conferência.
 - `contract-rows.js` grava as linhas da lista, na leitura e na fila, e guarda com quem estava um contrato que voltou de Em conferência para Aguardando (`returned_from`), só enquanto ele aguarda.
 - `attendants.js` guarda quem pode receber contrato em cada cidade: só código, nome, online e se uma distribuição pode mandar para a pessoa. Quem não está conferindo fica em `attendants_not_reviewing`.

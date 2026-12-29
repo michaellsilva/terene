@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import retry from "async-retry";
 import database from "#infra/database.js";
+import contractActionRules from "#models/contract-action-rules.js";
 import fakeSource from "#tests/fake-source.js";
 import orchestrator from "#tests/orchestrator.js";
 
@@ -65,6 +66,15 @@ function inReview(id, reviewer = PAULA) {
 // confirmation
 function takingFrom(reviewer) {
   return { reviewer_seen: reviewer.name, confirmed: true };
+}
+
+// The items of a menu that fit the contract's status. One shown only to say where it fits (greyed out
+// whatever the worker may write) keeps that note
+function fitting(items, status) {
+  return items.filter(
+    ({ id }) =>
+      !contractActionRules.find(id).elsewhere?.statuses.includes(status),
+  );
 }
 
 async function post(body) {
@@ -482,9 +492,16 @@ describe("Worker process", () => {
             ],
           },
         });
-        // What this worker may write, for the menu to grey out the rest
+        // What this worker may write, for the menu to grey out the rest, and the mark of the menu's
+        // own switch
         expect(menu.writes).toEqual(
-          expect.arrayContaining(["assign", "release", "integrate", "approve"]),
+          expect.arrayContaining([
+            "assign",
+            "release",
+            "integrate",
+            "approve",
+            "menu",
+          ]),
         );
         expect(source.state.attendantReads).toEqual([1]);
       });
@@ -1141,7 +1158,13 @@ describe("Worker process", () => {
         sourceProposal(1, [[101, REQUEST.done]]),
         sourceProposal(2),
       ]);
-      await read([approvedWithPending(1), approved(2), awaiting(3)]);
+      source.setIntegrations(2, []);
+      await read([
+        approvedWithPending(1),
+        approved(2),
+        awaiting(3),
+        inReview(4, PAULA),
+      ]);
       // Opening a menu still reads the contract and who may receive it
       expect((await openMenu(3)).attendants.people).toHaveLength(2);
       source.state.signIns = 0;
@@ -1152,6 +1175,9 @@ describe("Worker process", () => {
         [2, "collect_signature", "approved"],
         [1, "cancel_signature", "approved_with_pending"],
         [3, "assign", "awaiting", { assignee: 501 }],
+        [4, "assign", "in_review", { assignee: 502, ...takingFrom(PAULA) }],
+        [4, "release", "in_review", takingFrom(PAULA)],
+        [2, "integrate", "approved"],
       ]) {
         expect(await act(code, kind, status, options)).toMatchObject({
           status: "refused",
@@ -1169,6 +1195,41 @@ describe("Worker process", () => {
       expect(source.state.writes).toEqual([]);
       expect(source.state.signingReads).toEqual([]);
       expect(source.state.signIns).toBe(0);
+    });
+
+    test("The menu of a contract this worker read closes every item, saying the menu is off", async () => {
+      source.setProposals([sourceProposal(2)]);
+      source.setIntegrations(2, []);
+      await read([approved(2), awaiting(3), inReview(4, PAULA)]);
+
+      for (const code of [2, 3, 4]) {
+        const menu = await openMenu(code);
+        // The sections of the profile, without the menu's mark
+        expect(menu.writes).toEqual(
+          expect.arrayContaining(["approve", "assign", "integrate", "release"]),
+        );
+        expect(menu.writes).not.toContain("menu");
+
+        // The items as the page builds them from what the route answers
+        const items = contractActionRules.menu({
+          status: menu.status,
+          signatureState: menu.signature.state,
+          reviewer: menu.reviewer,
+          integrationState: menu.integration?.state,
+          writes: menu.writes,
+        });
+        expect(items.filter(({ allowed }) => allowed)).toEqual([]);
+        expect(fitting(items, menu.status).length).toBeGreaterThan(1);
+        for (const item of fitting(items, menu.status)) {
+          expect(item).toMatchObject({
+            allowed: false,
+            note: "As ações do menu estão desligadas no worker",
+            confirm: null,
+          });
+        }
+      }
+
+      expect(source.state.writes).toEqual([]);
     });
   });
 
@@ -1217,7 +1278,23 @@ describe("Worker process", () => {
     test("The menu of a contract this worker read says it may write nothing", async () => {
       await read([inReview(1, PAULA)]);
 
-      expect((await openMenu(1)).writes).toEqual([]);
+      const menu = await openMenu(1);
+      expect(menu.writes).toEqual([]);
+
+      const items = contractActionRules.menu({
+        status: menu.status,
+        signatureState: menu.signature.state,
+        reviewer: menu.reviewer,
+        writes: menu.writes,
+      });
+      expect(items.filter(({ allowed }) => allowed)).toEqual([]);
+      expect(fitting(items, menu.status).length).toBeGreaterThan(1);
+      for (const item of fitting(items, menu.status)) {
+        expect(item).toMatchObject({
+          allowed: false,
+          note: "A escrita no sistema de origem está desligada no worker",
+        });
+      }
     });
   });
 
@@ -1250,10 +1327,26 @@ describe("Worker process", () => {
 
       const menu = await openMenu(1);
       expect(menu.writes).toEqual(
-        expect.arrayContaining(["approve", "assign"]),
+        expect.arrayContaining(["approve", "assign", "menu"]),
       );
       expect(menu.writes).not.toContain("integrate");
       expect(menu.writes).not.toContain("release");
+      // The item without its call is closed for that reason, and no other says the menu is off
+      const items = contractActionRules.menu({
+        status: menu.status,
+        signatureState: menu.signature.state,
+        integrationState: menu.integration.state,
+        writes: menu.writes,
+      });
+      expect(items.find(({ id }) => id === "integrate")).toMatchObject({
+        allowed: false,
+        note: "O perfil do sistema de origem não tem esta ação",
+      });
+      expect(
+        items.filter(
+          ({ note }) => note === "As ações do menu estão desligadas no worker",
+        ),
+      ).toEqual([]);
 
       for (const [code, kind, status, options] of [
         [1, "integrate", "approved"],

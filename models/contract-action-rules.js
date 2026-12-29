@@ -137,6 +137,10 @@ function describeRequest(state) {
   return REQUEST_SUMMARY[state] ?? null;
 }
 
+// What a worker with SOURCE_MENU_WRITES=on adds to the sections it may write (contract_refreshes.writes):
+// without it in a list that has sections, the menu's actions are off there. Only the menu reads it.
+const MENU_WRITES = "menu";
+
 // What the worker says when the contract in review is with someone else since the person asked
 const HOLDER_CHANGED =
   "O contrato mudou de atendente desde que a tela foi aberta.";
@@ -229,8 +233,8 @@ function refusal(
 // what the chat says is open, in one line, or null when the chat was not read; city: the contract's city,
 // for the review team named in "Direcionar atendimento"; reviewer: the name of who has the contract, for
 // an account that sees the attendants (seesReviewers); integrationState: where it stands with the ERP;
-// writes: the sections of the profile's "writes" the worker that read the contract may use, or null when
-// that is not known.
+// writes: the sections of the profile's "writes" the worker that read the contract may use, with the
+// menu's mark when its switch is on there, or null when that is not known.
 function menu({
   status,
   signatureState,
@@ -296,14 +300,23 @@ function menu({
   return items;
 }
 
-// Why the worker cannot write the action, by what it said it may write when it read the contract
+// Why the worker cannot write the action, by what it said it may write when it read the contract: the
+// sections of the profile and, with the menu's own switch on, the menu's mark
 function unavailable(action, writes) {
-  if (writes === null || writes.includes(action.write)) {
+  if (writes === null) {
     return null;
   }
 
-  return writes.length === 0
-    ? "A escrita no sistema de origem está desligada no worker"
+  if (writes.length === 0) {
+    return "A escrita no sistema de origem está desligada no worker";
+  }
+
+  if (!writes.includes(MENU_WRITES)) {
+    return "As ações do menu estão desligadas no worker";
+  }
+
+  return writes.includes(action.write)
+    ? null
     : "O perfil do sistema de origem não tem esta ação";
 }
 
@@ -375,6 +388,7 @@ function capitalize(text) {
 
 const contractActionRules = {
   actions: ACTIONS,
+  menuWrites: MENU_WRITES,
   holderChanged: HOLDER_CHANGED,
   find,
   isSigned,

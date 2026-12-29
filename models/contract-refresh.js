@@ -10,6 +10,7 @@ import queue from "#infra/queue.js";
 import source from "#infra/source.js";
 import attendants from "#models/attendants.js";
 import authorization from "#models/authorization.js";
+import contractActionRules from "#models/contract-action-rules.js";
 import contractRows from "#models/contract-rows.js";
 import pendency from "#models/pendency.js";
 import signature from "#models/signature.js";
@@ -276,14 +277,24 @@ async function run(
         refreshId,
         contract.status_before,
         contract.status,
-        Object.entries(connection.writes ?? {})
-          .filter(([, allowed]) => allowed)
-          .map(([name]) => name),
+        writesOf(connection),
       ],
     });
   } catch (error) {
     await recordFailure(refreshId, error);
   }
+}
+
+// What this worker may write, for the menu to grey out the rest: the sections of the profile's "writes"
+// and, with the menu's own switch on, the menu's mark. Nothing at all with the writes off.
+function writesOf(connection) {
+  const sections = Object.entries(connection.writes ?? {})
+    .filter(([, allowed]) => allowed)
+    .map(([name]) => name);
+
+  return sections.length > 0 && process.env.SOURCE_MENU_WRITES === "on"
+    ? [...sections, contractActionRules.menuWrites]
+    : sections;
 }
 
 // Who may receive a contract awaiting review and, with held, one in review. That one's list is only for

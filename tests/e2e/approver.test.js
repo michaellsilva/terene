@@ -628,5 +628,51 @@ test.describe("A person who may change contracts in the source system", () => {
         page.getByRole("button", { name: "Ações: QD 01 LT 07" }),
       ).toBeHidden();
     });
+
+    await test.step("Sees the menu closed, with the reason, when the worker has the menu's switch off, and the window of Distribuir as before", async () => {
+      // The writes on and the menu's own switch off, as a worker that only hands out and attends
+      await orchestrator.stopWorker(worker);
+      worker = await orchestrator.startWorker({
+        env: { SOURCE_WRITES: "on", SOURCE_CITIES: "10,20" },
+      });
+      const writes = source.state.writes.length;
+
+      const menu = await openMenu(page, "QD 01 LT 04");
+      for (const name of [
+        "Direcionar atendimento",
+        "Devolver para a fila",
+        "Aprovar",
+        "Aprovar com pendência",
+      ]) {
+        const item = menu.getByRole("menuitem", { name, exact: true });
+        await expect(item).toHaveAccessibleDescription(
+          "As ações do menu estão desligadas no worker",
+        );
+        await expect(item).toBeDisabled();
+      }
+      // Nothing in the menu can be clicked
+      for (const item of await menu.getByRole("menuitem").all()) {
+        await expect(item).toBeDisabled();
+      }
+      await page.keyboard.press("Escape");
+      expect(source.state.writes).toHaveLength(writes);
+
+      await page.goto("/contratos?status=awaiting");
+      await expect(
+        page.getByRole("heading", { name: /^Aguardando conferência/ }),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Distribuir" }).click();
+      const dialog = page.getByRole("dialog", {
+        name: /^Distribuir os contratos/,
+      });
+      await expect(dialog).toContainText("aguardando conferência", {
+        timeout: 30_000,
+      });
+      await expect(
+        dialog.getByRole("checkbox", { name: /Paula Conferente/ }),
+      ).toBeEnabled();
+      await dialog.getByRole("button", { name: "Cancelar" }).click();
+      await expect(dialog).toBeHidden();
+    });
   });
 });
