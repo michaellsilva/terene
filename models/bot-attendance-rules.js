@@ -77,6 +77,15 @@ const STEPS = [
     hears: true,
   },
   {
+    id: "send_back",
+    label: "Devolver ao corretor com as pendências",
+    running: "Devolvendo ao corretor…",
+    button: "Devolver ao corretor",
+    write: "sendBack",
+    skippable: true,
+    message: true,
+  },
+  {
     id: "wait_broker",
     label: "Esperar a resposta do corretor",
     running: "Esperando o corretor…",
@@ -165,8 +174,10 @@ const CLEAN = new Set(["approve", "signature"]);
 // While the bot has it, the contract is in review: any other status was set by someone else. The
 // exception is a contract whose broker was asked for something: a person may send it back to them with
 // what is to fix, and it stays with pendencies, or corrected once they return it, while the bot waits.
+// The bot sends it back itself where the source profile has the form of the review.
 const ATTENDED_STATUS = "in_review";
-const RETURNED_STATUSES = ["pending", "corrected"];
+const WITH_BROKER_STATUS = "pending";
+const RETURNED_STATUSES = [WITH_BROKER_STATUS, "corrected"];
 
 // Why the bot stopped and waits for a person, in the order the page explains them
 const HOLDS = [
@@ -189,6 +200,11 @@ const HOLDS = [
     id: "fill_undone",
     label: "O bot já gravou um campo que continua diferente do documento",
     note: "O bot não grava o mesmo campo duas vezes. Confira o cadastro do cliente no sistema de origem. Depois, peça para conferir de novo, devolva o contrato para a fila ou pare o bot.",
+  },
+  {
+    id: "send_back_failed",
+    label: "A devolução ao corretor não terminou",
+    note: "Parte dela pode ter sido escrita, e o bot não tenta de novo. Confira a conferência do contrato no sistema de origem e termine por lá. Depois, peça para conferir de novo, devolva o contrato para a fila ou pare o bot.",
   },
   {
     id: "signature_unread",
@@ -328,7 +344,9 @@ function next(facts) {
 
   if (!isClean(verdict)) {
     return verdict === "pendency"
-      ? (afterFillable(steps, review) ?? afterPendency(steps, review))
+      ? (afterFillable(steps, review) ??
+          afterSendBack(steps, review, status) ??
+          afterPendency(steps, review))
       : { hold: "review" };
   }
 
@@ -361,7 +379,23 @@ function isAttended(status, steps) {
   return (
     status === ATTENDED_STATUS ||
     (RETURNED_STATUSES.includes(status) &&
-      steps.some((step) => step.kind === "ask_fix" && wasAsked(step)))
+      steps.some(
+        (step) =>
+          (step.kind === "ask_fix" && wasAsked(step)) || wasSentBack(step),
+      ))
+  );
+}
+
+// Sent back to the broker by the bot, or partly: a return that failed, or that the worker left in the
+// middle, after it began to write (written_at), unless the form was seen as it was before
+// (result.untouched)
+function wasSentBack(step) {
+  return (
+    step.kind === "send_back" &&
+    (step.status === "done" ||
+      (step.status === "failed" &&
+        Boolean(step.written_at) &&
+        step.result?.untouched !== true))
   );
 }
 
@@ -409,6 +443,41 @@ function afterFillable(steps, review) {
   return since(notice) && isSettled(notice.status)
     ? { step: "review" }
     : { step: "notify_filled" };
+}
+
+// Something for the broker to fix, where the check says in which field of the review's form each thing
+// is commented (review.result.comments): the bot sends the contract back to the broker with the
+// comments, once, and waits. Null when the check placed nothing or a person left the return out: then
+// the broker is asked in the chat, as below. A return that failed after it began to write is for a
+// person to finish, never written twice; one that failed with the form as it was is offered again.
+// Checked again after the return, the contract still with the
+// broker goes on waiting; given back by them with something still to fix, it is for a person: the
+// second round of a review is not the bot's yet.
+function afterSendBack(steps, review, status) {
+  const since = (step) => steps.indexOf(step) > steps.indexOf(review);
+  const sent = steps.findLast(wasSentBack);
+
+  if (sent) {
+    if (since(sent)) {
+      return sent.status === "done"
+        ? { step: "wait_broker" }
+        : { hold: "send_back_failed" };
+    }
+
+    return status === WITH_BROKER_STATUS
+      ? { step: "wait_broker" }
+      : { hold: "review" };
+  }
+
+  if ((review.result?.comments ?? []).length === 0) {
+    return null;
+  }
+
+  const offered = steps.findLast((step) => step.kind === "send_back");
+
+  return offered && since(offered) && offered.status === "skipped"
+    ? null
+    : { step: "send_back" };
 }
 
 // Something for the broker to fix: the bot asks for it once and waits for the answer. Checked again with
@@ -554,6 +623,7 @@ function options(facts) {
         "signature_unread",
         "fill_failed",
         "fill_undone",
+        "send_back_failed",
       ].includes(hold) ||
       step?.kind === "wait_broker"
     ) {

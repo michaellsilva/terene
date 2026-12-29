@@ -519,6 +519,7 @@ function AttendanceCard({ item, canAct, sending, onDecide }) {
             key={step.id}
             step={step}
             fillable={fillableBefore(item.steps, step)}
+            comments={commentsBefore(item.steps, step)}
             canAct={canAct}
             sending={sending}
             options={item.options}
@@ -532,7 +533,15 @@ function AttendanceCard({ item, canAct, sending, onDecide }) {
   );
 }
 
-function Step({ step, fillable, canAct, sending, options, onDecide }) {
+function Step({
+  step,
+  fillable,
+  comments,
+  canAct,
+  sending,
+  options,
+  onDecide,
+}) {
   const definition = botAttendanceRules.find(step.kind);
   const [text, setText] = useState(step.text ?? "");
   const waiting = step.status === "waiting";
@@ -549,6 +558,13 @@ function Step({ step, fillable, canAct, sending, options, onDecide }) {
           <span className={styles.stepState}>{stateOf(step)}</span>
         </div>
         {note && <p className={styles.stepNote}>{note}</p>}
+        {step.kind === "send_back" && waiting && (
+          <ul className={styles.reasons}>
+            {comments.map((comment, index) => (
+              <li key={index}>{`${comment.label}: ${comment.text}`}</li>
+            ))}
+          </ul>
+        )}
         {definition?.message && !waiting && step.text && (
           <p className={styles.quote}>{step.text}</p>
         )}
@@ -758,6 +774,15 @@ function fillableBefore(steps, step) {
   );
 }
 
+// What the check before a step said to comment on the form of the review, each thing in its field
+function commentsBefore(steps, step) {
+  return (
+    steps
+      .slice(0, steps.indexOf(step))
+      .findLast(({ kind }) => kind === "review")?.result?.comments ?? []
+  );
+}
+
 // The fields that were in blank, and the ones filled in that the document prints another way
 function byCorrection(fields) {
   return [
@@ -795,6 +820,14 @@ function noteOf(step, fillable = []) {
     ]
       .filter(Boolean)
       .join(" ");
+  }
+
+  if (step.kind === "send_back" && step.status === "waiting") {
+    return "O bot recusa na conferência as abas dos campos abaixo e comenta em cada um: o comentário abre a solicitação de correção no chat. Depois aprova as outras abas, escreve a mensagem e devolve o contrato ao corretor, Com pendência. Com “Pular”, a correção é pedida só pelo chat.";
+  }
+
+  if (step.kind === "send_back" && step.status === "done") {
+    return `Devolvido ao corretor com ${countOf(result.comments ?? 0, "solicitação de correção", "solicitações de correção")}.`;
   }
 
   if (step.kind === "fill" && step.status === "done") {
