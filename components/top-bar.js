@@ -27,6 +27,12 @@ const PARTS = [
     feature: "read:audit",
     place: ["cidade", "empreendimento"],
   },
+  {
+    label: "Ações",
+    path: "/acoes",
+    feature: "read:audit",
+    place: ["cidade", "empreendimento"],
+  },
 ];
 const ACCOUNT_PARTS = [
   { label: "Status", path: "/status", feature: "read:reading" },

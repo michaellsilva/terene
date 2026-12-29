@@ -1,0 +1,384 @@
+/* The page of what the Terene asked the source system to change (pages/acoes.js): the day and the
+   filters, then a row for each action, as a card on a smaller screen. It prints as an A4 PDF. */
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 24px;
+  margin: 0 0 24px;
+}
+
+/* The title takes what the pickers of the place leave, and the whole line on paper */
+.heading {
+  flex: 1 1 300px;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  margin: 0 0 16px;
+}
+
+.day {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+}
+
+.day label {
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+
+.day input {
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+}
+
+.day input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.filters {
+  margin: 0 0 20px;
+}
+
+.list {
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+/* Positioned, so a visually hidden text of the table stays in it instead of widening the page */
+.tableScroll {
+  position: relative;
+  overflow-x: auto;
+  border-radius: 12px;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.table th,
+.table td {
+  padding: 10px 16px 10px 0;
+  border-top: 1px solid var(--gridline);
+  font-weight: 400;
+  text-align: left;
+  vertical-align: top;
+}
+
+.table th:first-child,
+.table td:first-child {
+  padding-left: 20px;
+}
+
+.table thead th {
+  padding-top: 8px;
+  padding-bottom: 8px;
+  border-top: 0;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* What failed or was not confirmed, on top: a red line down the side of the row */
+.attention td:first-child {
+  box-shadow: inset 3px 0 0 var(--critical);
+}
+
+/* Hours, codes, blocks and lots read like numbers, lined up */
+.time,
+.code,
+.unit {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.code,
+.nobody,
+.nothing {
+  color: var(--ink-secondary);
+}
+
+.table .unit {
+  font-weight: 600;
+}
+
+.origin {
+  white-space: nowrap;
+}
+
+.action,
+.change {
+  min-width: 150px;
+}
+
+.outcome {
+  min-width: 170px;
+}
+
+/* A second line in a cell: the city, whom it went to, the signatures, why it did not go through */
+.sub {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+
+.badge {
+  display: inline-block;
+  padding: 1px 9px;
+  border-radius: 999px;
+  background: #f1f1f1;
+  color: #595959;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.failed,
+.unconfirmed {
+  background: #fdecec;
+  color: #a12a2b;
+}
+
+.running {
+  background: #eaf2fd;
+  color: #1c5cab;
+}
+
+.done {
+  background: #e4f1ec;
+  color: #0b4a38;
+}
+
+/* Where the columns do not fit: each action in a card. Only on a screen: the sheet of the PDF is
+   narrower than that and keeps the table. */
+@media screen and (max-width: 1140px) {
+  .list {
+    border: 0;
+    background: none;
+  }
+
+  .tableScroll {
+    overflow: visible;
+    border-radius: 0;
+  }
+
+  .table,
+  .table tbody {
+    display: block;
+  }
+
+  /* Said by what each card shows */
+  .table thead {
+    position: absolute;
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+
+  .entry {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 8px;
+    padding: 12px 14px;
+    border: 1px solid var(--hairline);
+    border-radius: 12px;
+    background: var(--surface);
+  }
+
+  .entry + .entry {
+    margin-top: 8px;
+  }
+
+  .attention {
+    border-left: 3px solid var(--critical);
+  }
+
+  .table .entry td,
+  .table .entry td:first-child {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+  }
+
+  /* The lines of the card: the hour and the action; the unit, the code and the place; who and from
+     where; before and after; the outcome. ::before and ::after break the line where no cell takes a
+     whole one. */
+  .entry::before,
+  .entry::after {
+    content: "";
+    flex-basis: 100%;
+  }
+
+  .time {
+    order: 1;
+    color: var(--ink-secondary);
+  }
+
+  .table .entry .action {
+    flex: 1 1 calc(100% - 80px);
+    order: 2;
+    font-weight: 600;
+  }
+
+  .action .sub {
+    font-weight: 400;
+  }
+
+  .unit {
+    order: 3;
+  }
+
+  .code {
+    order: 4;
+  }
+
+  .table .entry .place {
+    flex: 1 1 0;
+    order: 5;
+    color: var(--ink-secondary);
+    font-size: 13px;
+  }
+
+  .place .sub {
+    display: inline;
+  }
+
+  .place .sub::before {
+    content: " · ";
+  }
+
+  .entry::before {
+    order: 6;
+  }
+
+  .who,
+  .origin {
+    order: 7;
+    color: var(--ink-secondary);
+    font-size: 13px;
+  }
+
+  .who::before {
+    content: "por ";
+  }
+
+  .who + .origin {
+    margin-left: -4px;
+  }
+
+  .who + .origin::before {
+    content: "· ";
+  }
+
+  .table .entry .nobody {
+    display: none;
+  }
+
+  .nobody + .origin {
+    margin-left: 0;
+  }
+
+  .nobody + .origin::before {
+    content: none;
+  }
+
+  .entry::after {
+    order: 8;
+  }
+
+  .table .entry .change {
+    flex-basis: 100%;
+    order: 9;
+    font-size: 13px;
+  }
+
+  .table .entry .nothing {
+    display: none;
+  }
+
+  .table .entry .outcome {
+    flex-basis: 100%;
+    order: 10;
+    margin-top: 2px;
+  }
+}
+
+@media screen and (max-width: 860px) {
+  .day {
+    flex: 1 1 100%;
+  }
+
+  .day input {
+    flex: 1;
+    height: 44px;
+    font-size: 16px;
+  }
+}
+
+/* The PDF: no day field nor filters, smaller type so the table fits the sheet, and the colors kept */
+@media print {
+  .noPrint {
+    display: none !important;
+  }
+
+  .list {
+    border: 0;
+  }
+
+  .tableScroll {
+    overflow: visible;
+  }
+
+  .table {
+    font-size: 10.5px;
+  }
+
+  .table th,
+  .table td,
+  .table th:first-child,
+  .table td:first-child {
+    min-width: 0;
+    padding: 4px 6px;
+  }
+
+  .table thead th,
+  .sub {
+    font-size: 9.5px;
+  }
+
+  .entry {
+    break-inside: avoid;
+  }
+
+  .badge {
+    padding: 0 6px;
+    font-size: 9.5px;
+  }
+
+  .badge,
+  .attention td:first-child {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+}

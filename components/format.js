@@ -48,6 +48,17 @@ export function formatMoment(iso) {
   return `${parts.day}/${parts.month} às ${parts.hour}h${parts.minute}`;
 }
 
+// "16h00"
+export function formatTime(iso) {
+  const parts = Object.fromEntries(
+    momentFormat
+      .formatToParts(new Date(iso))
+      .map(({ type, value }) => [type, value]),
+  );
+
+  return `${parts.hour}h${parts.minute}`;
+}
+
 // "05/12/2026"
 export function formatDate(iso) {
   return dateFormat.format(new Date(iso));
