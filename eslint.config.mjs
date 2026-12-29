@@ -34,7 +34,7 @@ export default defineConfig([
             "stubGlobal",
           ].map((method) => [
             method,
-            "No mocks here: write an integration test (CLAUDE.md).",
+            "No mocks here: write an integration test (AGENTS.md).",
           ]),
         ),
       ],
