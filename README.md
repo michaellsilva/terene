@@ -461,6 +461,12 @@ Para ligar são precisas três coisas, sem o `SOURCE_MENU_WRITES` do menu: `SOUR
 
 As rotas são `GET` e `POST /api/v1/bot-attendances` (`{ "source_code": 1234 }`), `GET /api/v1/bot-attendances/<id>` e `POST /api/v1/bot-attendances/<id>/decisions` (`{ "decision": "go", "step_id": "...", "text": "..." }`, ou `skip`, `asked`, `review`, `look`, `bill`, `release` e `stop`), com `read:audit` para ler e também `create:contract_action` para mandar.
 
+## Ações
+
+A barra do topo tem, para administradores, o link da tela "Ações" (`/acoes`): o que o Terene pediu para mudar no sistema de origem num dia, numa lista só. Entram as ações do menu do contrato, as de uma distribuição e os passos do bot que escrevem, cada uma com a hora, quem pediu ou deu o ok, o contrato (código, quadra e lote), como estava antes e depois e o resultado. O que falhou ou foi escrito sem confirmação vem primeiro, para conferir no sistema de origem.
+
+Dá para escolher o dia, a cidade, o empreendimento, a origem e o resultado, e "Baixar PDF" imprime o dia. A tela só lê o que o Terene guardou e nunca mostra o cliente nem o texto de uma mensagem do chat. A rota é `GET /api/v1/actions` (`?day=2026-12-01`, com `city`, `development`, `origin`, `kind` e `outcome`), com a permissão `read:audit`.
+
 ## Status
 
 A barra do topo tem o link da tela de status (`/status`), que se atualiza sozinha a cada 10 segundos:

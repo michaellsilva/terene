@@ -15,7 +15,7 @@ Só testes de integração: banco, servidor e `fetch` de verdade, sem mock (o ES
 
 - Um arquivo por método HTTP de cada endpoint. O worker, as páginas, os scripts e os casos de uso têm pastas próprias.
 - `orchestrator.js` espera os serviços, limpa o banco, roda as migrations, cria contas e sessões (`createUser`, `createAuthenticatedUser`; `asOperator` e `asAdministrator` dão as opções do `fetch` com o cookie de uma conta de cada tipo, `asApprover` e `asDistributor` são contas com `create:contract_action`, e `asWritingAdministrator`, um administrador com ela), lê os emails do Mailpit, sobe o worker e pede e espera leituras, varreduras, auditorias, ações de contrato e distribuições.
-- `seed.js` e `distribution-seed.js` gravam direto no banco o que os testes de telas e de rotas que só leem precisam.
+- `seed.js`, `distribution-seed.js` e `action-seed.js` gravam direto no banco o que os testes de telas e de rotas que só leem precisam.
 - `fake-source.js` faz o papel do sistema de origem, com o perfil `fake-source.profile.json`, e guarda as escritas que recebeu em `state.writes`.
 - `fake-vision.js` e `fake-ollama.js` fazem o papel do modelo com visão, e `fake-documents.js` faz os documentos inventados dos anexos.
 - `database-tunnel.js` é uma porta até o banco dos testes que deixa mudas as conexões abertas (`silence`), como faz uma troca de rede.

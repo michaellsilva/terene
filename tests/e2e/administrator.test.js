@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import database from "#infra/database.js";
 import authorization from "#models/authorization.js";
+import actionSeed from "#tests/action-seed.js";
 import person from "#tests/e2e/person.js";
 import orchestrator from "#tests/orchestrator.js";
 import seed from "#tests/seed.js";
@@ -117,10 +118,36 @@ test.beforeAll(async () => {
     // Their chats and signatures were seen just now: older than a day, the bot would not count them
     { seenAt: new Date().toISOString() },
   );
-  await orchestrator.createAuthenticatedUser({
+  const { user: admin } = await orchestrator.createAuthenticatedUser({
     username: "administradora",
     ...administrator,
     features: authorization.features.privileged,
+  });
+  // What was asked of the source system today: a contract directed to an attendant, and a request to
+  // sign that was written and that the reading after it did not see
+  await actionSeed.insertAction(5, {
+    action: "assign",
+    at: new Date(Date.now() - 60_000).toISOString(),
+    by: admin.id,
+    statusBefore: "awaiting",
+    statusAfter: "in_review",
+    assignee: { code: 501, name: "ATENDENTE ANA" },
+  });
+  await actionSeed.insertAction(1, {
+    action: "collect_signature",
+    status: "failed",
+    written: true,
+    by: admin.id,
+    statusBefore: "approved",
+    statusAfter: "approved",
+    signatureBefore: "not_sent",
+    signatureAfter: "not_sent",
+    error: {
+      name: "SourceError",
+      message:
+        "O sistema de origem respondeu que mandou, mas o pedido de assinatura não aparece.",
+      action: "Confira o contrato no sistema de origem.",
+    },
   });
   // A new account starts with no city
   await orchestrator.createAuthenticatedUser({
@@ -349,7 +376,43 @@ test.describe("An administrator", () => {
       }
     });
 
-    await test.step("The colleague may not open the users page or the audit", async () => {
+    await test.step("The administrator opens Ações and sees what was asked of the source system today, what to check first", async () => {
+      await adminPage.goto("/");
+      await adminPage.getByRole("link", { name: "Ações" }).click();
+
+      await expect(
+        adminPage.getByRole("heading", { name: "Ações" }),
+      ).toBeVisible();
+
+      // The header's row and one for each action
+      const rows = adminPage.getByRole("row");
+
+      await expect(rows).toHaveCount(3);
+      await expect(rows.nth(1)).toContainText("QD 01 LT 02");
+      await expect(rows.nth(1)).toContainText("Enviar para assinatura");
+      await expect(rows.nth(1)).toContainText("Não confirmada");
+      await expect(rows.nth(1)).toContainText(
+        "Confira o contrato no sistema de origem.",
+      );
+      await expect(rows.nth(2)).toContainText("administradora");
+      await expect(rows.nth(2)).toContainText("Direcionar atendimento");
+      await expect(rows.nth(2)).toContainText("para Atendente Ana");
+      await expect(rows.nth(2)).toContainText(
+        "Aguardando conferência → Em conferência",
+      );
+
+      await adminPage.getByRole("link", { name: /^Feita/ }).click();
+
+      await expect(rows).toHaveCount(2);
+      await expect(rows.nth(1)).toContainText("QD 02 LT 03");
+      await expect(
+        adminPage.getByRole("button", { name: "Baixar PDF" }),
+      ).toBeVisible();
+
+      await person.expectToFitPhone(adminPage);
+    });
+
+    await test.step("The colleague may not open the users page, the audit or the actions", async () => {
       await expect(
         colleaguePage.getByRole("link", { name: "Usuários" }),
       ).toHaveCount(0);
@@ -372,6 +435,21 @@ test.describe("An administrator", () => {
           "Sua conta não tem permissão para ver esta tela. Peça a um administrador.",
         ),
       ).toBeVisible();
+      await expect(
+        colleaguePage.getByRole("link", { name: "Ações" }),
+      ).toHaveCount(0);
+
+      await colleaguePage.goto("/acoes");
+
+      await expect(
+        colleaguePage.getByRole("heading", { name: "Ações" }),
+      ).toBeVisible();
+      await expect(
+        colleaguePage.getByText(
+          "Sua conta não tem permissão para ver esta tela. Peça a um administrador.",
+        ),
+      ).toBeVisible();
+      await expect(colleaguePage.getByRole("table")).toHaveCount(0);
     });
 
     await adminContext.close();
