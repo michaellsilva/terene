@@ -8,7 +8,7 @@ O repositório é público. Nada interno entra em arquivo versionado, commit ou 
 
 ## Arquitetura
 
-- Node da `.nvmrc` e ES modules. As versões que valem são as do `package.json`.
+- ES modules, no Node fixado em `engines` do `package.json`: o CI e a hospedagem leem dali, e o `.nvmrc` repete a versão para o `nvm use`. As outras versões que valem são as do `package.json`.
 - Next com Pages Router: telas em `pages/`, API em `pages/api/v1/` com `next-connect`. As rotas só leem a requisição, chamam o model e respondem; a regra de negócio fica em `models/`.
 - Postgres em Docker (`infra/compose.yaml`), com `pg` e as migrations do `node-pg-migrate` em `infra/migrations/`.
 - Worker separado (`worker/index.js`), com `pg-boss` no mesmo Postgres. O app só põe trabalho na fila; quem fala com o sistema de origem é o worker.

@@ -11,7 +11,12 @@ const gitignorePath = fileURLToPath(new URL(".gitignore", import.meta.url));
 export default defineConfig([
   // Same ignores as git (Prettier and secretlint already read .gitignore)
   includeIgnoreFile(gitignorePath, "Imported .gitignore patterns"),
-  js.configs.recommended,
+  // The rules ESLint marks as recommended, set up as its docs do, on every file it lints by default
+  {
+    files: ["**/*.{js,mjs,cjs}"],
+    plugins: { js },
+    extends: ["js/recommended"],
+  },
   ...nextVitals,
   // The integration tests, with Vitest and its globals (vitest.config.js)
   {
@@ -28,10 +33,13 @@ export default defineConfig([
             "mock",
             "doMock",
             "importMock",
+            "mockObject",
             "mocked",
             "fn",
             "spyOn",
+            "when",
             "stubGlobal",
+            "stubEnv",
           ].map((method) => [
             method,
             "No mocks here: write an integration test (AGENTS.md).",

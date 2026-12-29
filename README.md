@@ -4,7 +4,7 @@ Automação da conferência de contratos: coleta os dados e gera os resumos.
 
 ## Requisitos
 
-- Node.js 26 (versão no `.nvmrc`: rode `nvm use`)
+- Node.js 26, fixado em `engines` do `package.json`, que o CI lê; o `.nvmrc` tem a mesma versão: rode `nvm use`
 - Docker com Docker Compose
 
 ## Como rodar
