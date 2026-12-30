@@ -77,7 +77,7 @@ describe("GET /api/v1/bot-attendances/[id]", () => {
         verdict: "pendency",
         reasons: [{ kind: "request", subject: "address_proof" }],
         hold: "review",
-        options: ["review", "release", "stop"],
+        options: ["review", "ask", "release", "stop"],
         steps: [
           { kind: "take", status: "done" },
           { kind: "announce", status: "done", text: "Olá!" },

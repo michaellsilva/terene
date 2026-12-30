@@ -206,6 +206,7 @@ function Attend({
     setSending(false);
   }
 
+  // Gives whether the decision was taken, for what the person typed to stay when it was not
   async function decide(id, decision, extra = {}) {
     setSending(true);
     setNotice(null);
@@ -229,6 +230,8 @@ function Attend({
     }
 
     setSending(false);
+
+    return ok;
   }
 
   return (
@@ -627,19 +630,61 @@ function Step({
   );
 }
 
-// What a person may decide besides the step that waits: check again, look at the signatures again, give
-// the contract back to the queue or stop the bot. The last two ask once more.
+// What a person may decide besides the step that waits: check again, look at the signatures again, ask
+// the broker for something the bot did not see, give the contract back to the queue or stop the bot. The
+// last two ask once more, and the request opens a box for the person's words.
 function Options({ item, sending, onDecide }) {
   const [confirming, setConfirming] = useState(null);
+  const [request, setRequest] = useState("");
   const approved = item.steps.some(
     ({ kind, status }) => kind === "approve" && status === "done",
   );
-  const shown = ["review", "look", "bill", "release", "stop"].filter((id) =>
-    item.options.includes(id),
+  const shown = ["review", "look", "bill", "ask", "release", "stop"].filter(
+    (id) => item.options.includes(id),
   );
 
   if (shown.length === 0) {
     return null;
+  }
+
+  if (confirming === "ask") {
+    return (
+      <div className={styles.decide}>
+        <label className={styles.messageLabel}>
+          O que o corretor precisa corrigir, com as suas palavras. Vai para o
+          chat do contrato, em nome da conta do bot, e ele espera a resposta
+          <textarea
+            className={styles.message}
+            value={request}
+            maxLength={1000}
+            onChange={(event) => setRequest(event.target.value)}
+          />
+        </label>
+        <div className={styles.controls}>
+          <button
+            type="button"
+            className={layout.button}
+            disabled={sending || request.trim() === ""}
+            onClick={async () => {
+              if (await onDecide("ask", { text: request })) {
+                setConfirming(null);
+                setRequest("");
+              }
+            }}
+          >
+            Pedir ao corretor
+          </button>
+          <button
+            type="button"
+            className={layout.secondaryButton}
+            disabled={sending}
+            onClick={() => setConfirming(null)}
+          >
+            Voltar
+          </button>
+        </div>
+      </div>
+    );
   }
 
   if (confirming) {
@@ -689,7 +734,9 @@ function Options({ item, sending, onDecide }) {
           className={layout.secondaryButton}
           disabled={sending}
           onClick={() =>
-            id === "release" || id === "stop" ? setConfirming(id) : onDecide(id)
+            ["ask", "release", "stop"].includes(id)
+              ? setConfirming(id)
+              : onDecide(id)
           }
         >
           {id === "stop" && approved

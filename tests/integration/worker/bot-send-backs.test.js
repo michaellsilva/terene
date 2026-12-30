@@ -276,7 +276,7 @@ describe("The review bot sending a contract back to its broker", () => {
     expect(attendance).toMatchObject({
       contract_status: "pending",
       hold: null,
-      options: ["review", "release", "stop"],
+      options: ["review", "ask", "release", "stop"],
     });
     expect(attendance.steps.at(-2)).toMatchObject({
       kind: "send_back",
@@ -343,7 +343,7 @@ describe("The review bot sending a contract back to its broker", () => {
           "O sistema de origem não comentou na conferência: Comment refused.",
       },
     });
-    expect(attendance.options).toEqual(["review", "release", "stop"]);
+    expect(attendance.options).toEqual(["review", "ask", "release", "stop"]);
     expect(writes().slice(2)).toEqual([
       `verdict person: ${TAB_VERDICT.refused}`,
       "comment person/mother: Preencher nome da mãe.",

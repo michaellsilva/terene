@@ -54,6 +54,23 @@ async function waitingToAskFix() {
   });
 }
 
+// The bot checked the contract, found nothing to fix and waits for the go-ahead to approve it
+async function waitingToApprove() {
+  return seed.insertBotAttendance(1, {
+    verdict: "approve",
+    steps: [
+      { kind: "take", status: "done" },
+      { kind: "announce", status: "done", text: GREETING },
+      {
+        kind: "review",
+        status: "done",
+        result: { verdict: "approve", fixes: [] },
+      },
+      { kind: "approve", status: "waiting" },
+    ],
+  });
+}
+
 async function post(id, body, options) {
   return fetch(
     `${orchestrator.origin}/api/v1/bot-attendances/${id}/decisions`,
@@ -211,7 +228,7 @@ describe("POST /api/v1/bot-attendances/[id]/decisions", () => {
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({
         hold: null,
-        options: ["review", "release", "stop"],
+        options: ["review", "ask", "release", "stop"],
       });
       expect((await stepsOf(id)).slice(-2)).toEqual([
         { kind: "ask_fix", status: "skipped", text: null, decided: true },
@@ -256,7 +273,74 @@ describe("POST /api/v1/bot-attendances/[id]/decisions", () => {
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({
         hold: "review",
-        options: ["review", "release", "stop"],
+        options: ["review", "ask", "release", "stop"],
+      });
+    });
+
+    test("Sends the broker a request in the person's own words, in the place of the approval that waited", async () => {
+      const id = await waitingToApprove();
+
+      const response = await post(
+        id,
+        { decision: "ask", text: "  Falta corrigir a data do casamento.  " },
+        await orchestrator.asWritingAdministrator(),
+      );
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        status: "open",
+        options: ["stop"],
+      });
+      expect((await stepsOf(id)).slice(-2)).toEqual([
+        { kind: "approve", status: "skipped", text: null, decided: true },
+        {
+          kind: "ask_broker",
+          status: "queued",
+          text: "Falta corrigir a data do casamento.",
+          decided: true,
+        },
+      ]);
+    });
+
+    test("Refuses a request of the person's without words, and the approval goes on waiting", async () => {
+      const id = await waitingToApprove();
+
+      for (const text of [undefined, "   ", "a".repeat(1001)]) {
+        const response = await post(
+          id,
+          { decision: "ask", text },
+          await orchestrator.asWritingAdministrator(),
+        );
+
+        expect(response.status).toBe(400);
+        expect(await response.json()).toMatchObject({
+          message: "A mensagem do chat precisa ter de 1 a 1000 caracteres.",
+        });
+      }
+
+      expect((await stepsOf(id)).at(-1)).toMatchObject({
+        kind: "approve",
+        status: "waiting",
+      });
+    });
+
+    test("Takes no request of the person's while the bot's own waits for the go-ahead: its words can be changed", async () => {
+      const id = await waitingToAskFix();
+
+      const response = await post(
+        id,
+        { decision: "ask", text: "Falta a certidão." },
+        await orchestrator.asWritingAdministrator(),
+      );
+
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        message:
+          '"Pedir correção" não vale para o atendimento como está agora.',
+      });
+      expect((await stepsOf(id)).at(-1)).toMatchObject({
+        kind: "ask_fix",
+        status: "waiting",
       });
     });
 
@@ -266,7 +350,7 @@ describe("POST /api/v1/bot-attendances/[id]/decisions", () => {
       for (const [body, message] of [
         [
           { decision: "dance" },
-          "Informe a decisão em decision: go, skip, asked, review, look, bill, release, stop.",
+          "Informe a decisão em decision: go, skip, asked, ask, review, look, bill, release, stop.",
         ],
         [
           { decision: "look" },
@@ -276,6 +360,11 @@ describe("POST /api/v1/bot-attendances/[id]/decisions", () => {
         [
           { decision: "asked", step_id: await lastStepId(id) },
           '"Já pedi" não vale para o atendimento como está agora.',
+        ],
+        // A person only adds a request of their own once the bot checked the contract
+        [
+          { decision: "ask", text: "Falta a certidão." },
+          '"Pedir correção" não vale para o atendimento como está agora.',
         ],
       ]) {
         const response = await post(

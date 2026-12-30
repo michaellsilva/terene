@@ -407,7 +407,7 @@ describe("The review bot attending a contract", () => {
       attendance = await held(id, "review");
       expect(attendance).toMatchObject({
         verdict: "pendency",
-        options: ["review", "release", "stop"],
+        options: ["review", "ask", "release", "stop"],
       });
       expect(attendance.reasons).toEqual(
         expect.arrayContaining([expect.objectContaining({ kind: "finding" })]),
@@ -519,7 +519,7 @@ describe("The review bot attending a contract", () => {
       );
       expect(attendance).toMatchObject({
         hold: null,
-        options: ["review", "release", "stop"],
+        options: ["review", "ask", "release", "stop"],
         // The notice from before the bot took the contract is not news
         notices: 0,
       });
@@ -585,7 +585,7 @@ describe("The review bot attending a contract", () => {
       );
       expect(attendance).toMatchObject({
         hold: null,
-        options: ["review", "release", "stop"],
+        options: ["review", "ask", "release", "stop"],
       });
       // The words the bot had ready did not go, and are not kept as if they had
       expect(attendance.steps.at(-2)).toMatchObject({
@@ -620,6 +620,117 @@ describe("The review bot attending a contract", () => {
       attendance = await waitingFor(id, "collect");
       expect(attendance).toMatchObject({ verdict: "signature" });
       expect(writes()).toEqual(["take", expect.stringMatching(/^chat: /)]);
+
+      await decide(id, { decision: "stop" });
+    });
+
+    test("With something a person saw and its check did not, sends the broker their words in the place of the approval, waits and checks again", async () => {
+      await read([awaiting(44)]);
+      source.setProposals([sourceProposal(44, [[144, REQUEST.open]])]);
+      source.setSignatures(144, signedBoth());
+      source.setPeople([sourcePerson(44)]);
+
+      const { id } = await handOver(44);
+      await goAhead(id, "announce");
+      let attendance = await waitingFor(id, "approve");
+      expect(attendance).toMatchObject({
+        verdict: "approve",
+        options: ["go", "ask", "release", "stop"],
+      });
+
+      await decide(id, {
+        decision: "ask",
+        text: "Falta corrigir a data do casamento.",
+      });
+      attendance = await until(
+        id,
+        (current) => lastStep(current).kind === "wait_broker",
+        "the wait for the broker",
+      );
+      expect(kindsOf(attendance)).toEqual([
+        ["take", "done"],
+        ["announce", "done"],
+        ["review", "done"],
+        ["approve", "skipped"],
+        ["ask_broker", "done"],
+        ["wait_broker", "running"],
+      ]);
+      // Its own opinion did not change, and another request of the person's may follow
+      expect(attendance).toMatchObject({
+        verdict: "approve",
+        hold: null,
+        options: ["review", "ask", "release", "stop"],
+      });
+      expect(writes()).toEqual([
+        "take",
+        expect.stringMatching(/^chat: /),
+        "chat: Falta corrigir a data do casamento.",
+      ]);
+
+      // The broker answers: checked again, and only then is the approval offered once more
+      brokerWrites(44, "Corrigido.");
+      source.addNotification(notice(60, { contract: 44 }));
+      attendance = await waitingFor(id, "approve");
+      expect(kindsOf(attendance).slice(-3)).toEqual([
+        ["wait_broker", "done"],
+        ["review", "done"],
+        ["approve", "waiting"],
+      ]);
+      expect(writes()).not.toContain("approve");
+
+      await decide(id, { decision: "stop" });
+    });
+
+    test("A request of the person's that crossed a message of the broker is not sent, and is offered again as they wrote it", async () => {
+      await read([awaiting(45)]);
+      source.setProposals([sourceProposal(45, [[145, REQUEST.open]])]);
+      source.setSignatures(145, signedBoth());
+      source.setPeople([sourcePerson(45)]);
+
+      const { id } = await handOver(45);
+      await goAhead(id, "announce");
+      await waitingFor(id, "approve");
+
+      // The broker writes in the very second of the bot's opening message, the last one it read
+      const chat = source.state.chats.get(45);
+      source.setChat(45, [
+        ...chat,
+        chatText(950_045, chat.at(-1).at, {
+          body: "O cliente mudou de endereço.",
+        }),
+      ]);
+      await decide(id, {
+        decision: "ask",
+        text: "Falta o comprovante de endereço novo.",
+      });
+      let attendance = await waitingFor(id, "ask_broker");
+      expect(kindsOf(attendance).slice(-3)).toEqual([
+        ["approve", "skipped"],
+        ["ask_broker", "refused"],
+        ["ask_broker", "waiting"],
+      ]);
+      expect(attendance.steps.at(-2)).toMatchObject({
+        result: { unheard: true },
+      });
+      expect(lastStep(attendance).text).toBe(
+        "Falta o comprovante de endereço novo.",
+      );
+      // The request that waits is the one whose words can be changed: no second one beside it
+      expect(attendance.options).toEqual(["go", "skip", "release", "stop"]);
+      expect(writes()).not.toContain(
+        "chat: Falta o comprovante de endereço novo.",
+      );
+
+      // Read by the person, the same words go, and the bot waits for the answer
+      await goAhead(id, "ask_broker");
+      await until(
+        id,
+        (current) => lastStep(current).kind === "wait_broker",
+        "the wait for the broker",
+      );
+      expect(writes().at(-1)).toBe(
+        "chat: Falta o comprovante de endereço novo.",
+      );
 
       await decide(id, { decision: "stop" });
     });
@@ -721,7 +832,7 @@ describe("The review bot attending a contract", () => {
       expect(attendance).toMatchObject({
         contract_status: "pending",
         hold: null,
-        options: ["review", "release", "stop"],
+        options: ["review", "ask", "release", "stop"],
       });
 
       // The broker fills it in and returns the contract
@@ -1091,6 +1202,51 @@ describe("The review bot attending a contract", () => {
     });
   });
 
+  describe("Where the ERP issues the bill of the commission by itself", () => {
+    beforeAll(async () => {
+      worker = await orchestrator.startWorker({
+        env: { ...BELL, BOT_NO_BILL_CITIES: "10" },
+      });
+    });
+
+    afterAll(async () => {
+      await orchestrator.stopWorker(worker);
+    });
+
+    test("Approves, tells the broker without a word about a bill and ends there", async () => {
+      await read([awaiting(46)]);
+      source.setProposals([sourceProposal(46, [[146, REQUEST.open]])]);
+      source.setSignatures(146, signedBoth());
+      source.setPeople([sourcePerson(46)]);
+      source.setInstallments(46, [installment(1)]);
+
+      const { id } = await handOver(46);
+      await goAhead(id, "announce");
+      await goAhead(id, "approve");
+      let attendance = await waitingFor(id, "notify_approved");
+      expect(lastStep(attendance).text).toMatch(/[Cc]ontrato aprovado/);
+      expect(lastStep(attendance).text).not.toContain("boleto");
+
+      await goAhead(id, "notify_approved");
+      attendance = await ended(id);
+
+      expect(attendance).toMatchObject({
+        status: "done",
+        contract_status: "approved",
+      });
+      expect(kindsOf(attendance).slice(-2)).toEqual([
+        ["approve", "done"],
+        ["notify_approved", "done"],
+      ]);
+      expect(source.state.writes.map(({ kind }) => kind)).toEqual([
+        "take",
+        "chat",
+        "approve",
+        "chat",
+      ]);
+    });
+  });
+
   describe("With seconds to sign, where the sales stand integrates", () => {
     beforeAll(async () => {
       worker = await orchestrator.startWorker({
@@ -1142,7 +1298,7 @@ describe("The review bot attending a contract", () => {
       expect(attendance).toMatchObject({
         verdict: "signature",
         signature_state: "missing_buyer",
-        options: ["look", "release", "stop"],
+        options: ["look", "ask", "release", "stop"],
       });
 
       // Looking again finds them still missing

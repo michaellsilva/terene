@@ -144,6 +144,12 @@ function noIntegrationCities() {
   return new Set(codesOf(process.env.BOT_NO_INTEGRATION_CITIES));
 }
 
+// The cities where the ERP issues the bill of the commission by itself: there the bot neither looks for
+// the installment nor sends a bill, and says nothing of one when it tells the broker of the approval
+function noBillCities() {
+  return new Set(codesOf(process.env.BOT_NO_BILL_CITIES));
+}
+
 function codesOf(setting = "") {
   return setting
     .split(",")
@@ -403,7 +409,9 @@ async function findById(id, user) {
 // What a person decides on an open attendance: { decision: "go", step_id, text } lets the step that
 // waits go ahead (with the message as they left it); "skip" leaves it out; "asked" leaves the request
 // for a correction out because the person made it themself, and the bot waits for the broker all the
-// same; "review" checks the contract again; "look" looks at the signatures again after the time was up;
+// same; { decision: "ask", text } sends the broker a request in the person's own words, for something
+// the check did not see, in the place of whatever waited, and the bot waits for the answer; "review"
+// checks the contract again; "look" looks at the signatures again after the time was up;
 // "bill" looks for the bill's installment again; "release" gives the contract back to the queue; "stop"
 // ends the attendance and leaves the contract as it is, once the step on its way ends.
 async function decide(id, input, user) {
@@ -507,6 +515,21 @@ async function decide(id, input, user) {
         await wake();
       }
 
+      break;
+    }
+
+    // What the person saw and the check did not. Nothing of it is kept besides the words, which go to
+    // the chat as any other message of the bot: after one reading of it, and once.
+    case "ask": {
+      const text = messageOf(input?.text);
+
+      await leaveOut(id, user.id);
+
+      if (!(await addStep(id, "ask_broker", { userId: user.id, text }))) {
+        throw stale;
+      }
+
+      await wake();
       break;
     }
 
@@ -695,6 +718,7 @@ const RUN = {
   fill: fillRegistration,
   notify_filled: sendMessage,
   ask_fix: sendMessage,
+  ask_broker: sendMessage,
   send_back: sendBack,
   collect,
   notify_sent: sendMessage,
@@ -762,15 +786,20 @@ async function brokerWrote(attendance, connection) {
   return await brokerWroteSince(attendance);
 }
 
-// The same, after a reading of the contract that the step made itself
+// The same, after a reading of the contract that the step made itself. The source system tells the
+// time of a message to the second: one of the broker's in the same second as the last one read from
+// someone else is new all the same.
 async function brokerWroteSince(attendance) {
   const { rows } = await database.query({
     text: "SELECT last_message FROM contract_pendencies WHERE contract_id = $1;",
     values: [attendance.contract_id],
   });
   const last = rows[0]?.last_message ?? null;
+  const seen = attendance.last_message;
 
-  return last?.from === "broker" && last.at !== attendance.last_message?.at;
+  return (
+    last?.from === "broker" && !(seen?.from === "broker" && seen.at === last.at)
+  );
 }
 
 // Nothing is written, and the same step is offered again: the second time, the message is one the
@@ -839,6 +868,7 @@ async function take({ attendance, step, connection }) {
   const whyNot = integrationWhyNot(integration, attendance, connection);
   const integrates = integration?.integrated === false && whyNot === null;
   const standBills = noIntegrationCities().has(String(attendance.city_code));
+  const erpBills = noBillCities().has(String(attendance.city_code));
 
   await database.query({
     text: "UPDATE bot_attendances SET integrated = $2, integrates = $3 WHERE id = $1;",
@@ -857,8 +887,9 @@ async function take({ attendance, step, connection }) {
       whyNot === "after_review" &&
       !standBills &&
       connection.writes.integrate,
-    // Where the sales stand sends the contract to the ERP, it also takes the payment
-    bills: connection.writes.bill && !standBills,
+    // Where the sales stand sends the contract to the ERP, it also takes the payment; and in some
+    // cities the ERP issues the bill itself
+    bills: connection.writes.bill && !standBills && !erpBills,
   });
 }
 
@@ -1622,18 +1653,23 @@ async function advance(attendanceId) {
   }
 
   const { auto, message, waits } = botAttendanceRules.find(move.step);
-  const text = message
-    ? botMessages.write(move.step, {
-        seed: attendance.id,
-        broker: attendance.broker,
-        unit: unitOf(attendance.identifier),
-        reasons: attendance.reasons,
-        filled: steps.findLast(({ kind }) => kind === "fill")?.result?.filled,
-        bill: botAttendanceRules.willBill(facts),
-        due: steps.findLast(({ kind }) => kind === "find_bill")?.result
-          ?.installment?.due,
-      })
-    : null;
+  // A person's request that did not go is offered again as they wrote it
+  const text =
+    move.step === "ask_broker"
+      ? steps.findLast(({ kind }) => kind === "ask_broker").text
+      : message
+        ? botMessages.write(move.step, {
+            seed: attendance.id,
+            broker: attendance.broker,
+            unit: unitOf(attendance.identifier),
+            reasons: attendance.reasons,
+            filled: steps.findLast(({ kind }) => kind === "fill")?.result
+              ?.filled,
+            bill: botAttendanceRules.willBill(facts),
+            due: steps.findLast(({ kind }) => kind === "find_bill")?.result
+              ?.installment?.due,
+          })
+        : null;
 
   return (
     (await addStep(attendanceId, move.step, { text })) &&
