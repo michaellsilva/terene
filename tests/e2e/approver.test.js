@@ -488,7 +488,7 @@ test.describe("A person who may change contracts in the source system", () => {
       await expect(dialog).toBeHidden();
     });
 
-    await test.step("Hands the one left awaiting to the bot, changes its greeting, lets it check and stops it", async () => {
+    await test.step("Hands the one left awaiting to the bot, changes its greeting, lets it check, asks the broker for something it did not see and stops it", async () => {
       await page.goto("/bot/atendimento");
       await expect(
         page.getByRole("heading", { name: /^Aguardando conferência/ }),
@@ -522,6 +522,21 @@ test.describe("A person who may change contracts in the source system", () => {
           body: "Olá! Comecei a conferência deste contrato.",
         },
       ]);
+
+      // Something the person saw and the bot did not: their own words go to the broker, and it waits
+      await page.getByRole("button", { name: "Pedir correção" }).click();
+      await page
+        .getByLabel(/^O que o corretor precisa corrigir/)
+        .fill("Falta corrigir a data do casamento.");
+      await page.getByRole("button", { name: "Pedir ao corretor" }).click();
+      await expect(page.getByText("Esperando o corretor…")).toBeVisible({
+        timeout: 30_000,
+      });
+      expect(source.state.writes.at(-1)).toEqual({
+        kind: "chat",
+        sale: 8,
+        body: "Falta corrigir a data do casamento.",
+      });
 
       await page.getByRole("button", { name: "Parar o bot" }).click();
       await page.getByRole("button", { name: "Parar", exact: true }).click();

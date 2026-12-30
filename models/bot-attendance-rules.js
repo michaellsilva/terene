@@ -76,6 +76,17 @@ const STEPS = [
     message: true,
     hears: true,
   },
+  // What a person saw and the check did not: the words are theirs, and the bot only sends them
+  {
+    id: "ask_broker",
+    label: "Pedir ao corretor o que você escreveu",
+    running: "Escrevendo no chat…",
+    button: "Escrever no chat",
+    write: "chatMessage",
+    skippable: true,
+    message: true,
+    hears: true,
+  },
   {
     id: "send_back",
     label: "Devolver ao corretor com as pendências",
@@ -176,6 +187,8 @@ const CLEAN = new Set(["approve", "signature"]);
 // what is to fix, and it stays with pendencies, or corrected once they return it, while the bot waits.
 // The bot sends it back itself where the source profile has the form of the review.
 const ATTENDED_STATUS = "in_review";
+// The steps that ask the broker for something in the chat: the bot's own words, or a person's
+const REQUESTS = ["ask_fix", "ask_broker"];
 const WITH_BROKER_STATUS = "pending";
 const RETURNED_STATUSES = [WITH_BROKER_STATUS, "corrected"];
 
@@ -243,6 +256,7 @@ const DECISIONS = [
   { id: "go", label: "Fazer" },
   { id: "skip", label: "Pular" },
   { id: "asked", label: "Já pedi" },
+  { id: "ask", label: "Pedir correção" },
   { id: "review", label: "Conferir de novo" },
   { id: "look", label: "Olhar as assinaturas de novo" },
   { id: "bill", label: "Procurar o boleto de novo" },
@@ -284,6 +298,11 @@ function isWait(kind) {
   return find(kind)?.waits === true;
 }
 
+// A request to the broker, in the chat or with the contract sent back
+function isRequest(kind) {
+  return REQUESTS.includes(kind) || kind === "send_back";
+}
+
 // Over, one way or the other: nothing more happens to the step
 function isSettled(status) {
   return status === "done" || status === "skipped";
@@ -315,12 +334,21 @@ function next(facts) {
       : { hold: "release_failed" };
   }
 
-  if (settled("approve")) {
+  // Approved is an approval the bot made. One that waited when a person asked the broker for something
+  // else was left out, and is offered again once the contract is checked.
+  if (steps.some((step) => step.kind === "approve" && step.status === "done")) {
     return afterApproval(facts, { last, settled, latest });
   }
 
   if (!isAttended(status, steps)) {
     return { hold: "moved" };
+  }
+
+  // A person asked the broker for something the check did not point at: the bot waits for the answer
+  // and checks the contract again, whatever its own opinion was. A request that did not go is offered
+  // again, in the person's words; left out by them then, the attendance goes on as if never made.
+  if (last.kind === "ask_broker" && last.status !== "skipped") {
+    return { step: last.status === "done" ? "wait_broker" : "ask_broker" };
   }
 
   if (!settled("announce")) {
@@ -381,7 +409,7 @@ function isAttended(status, steps) {
     (RETURNED_STATUSES.includes(status) &&
       steps.some(
         (step) =>
-          (step.kind === "ask_fix" && wasAsked(step)) || wasSentBack(step),
+          (REQUESTS.includes(step.kind) && wasAsked(step)) || wasSentBack(step),
       ))
   );
 }
@@ -636,6 +664,19 @@ function options(facts) {
 
     if (hold === "bill_unread" || hold === "bill_missing") {
       allowed.push("bill");
+    }
+
+    // Something the check did not see, once it was made: the person writes the request, which goes in
+    // the place of whatever waited. Not while a request waits for the go-ahead, whose words can be
+    // changed, nor with the contract out of the bot's hands.
+    if (
+      done("take") &&
+      done("review") &&
+      !done("approve") &&
+      !["moved", "release_failed"].includes(hold) &&
+      !(step?.status === "waiting" && isRequest(step.kind))
+    ) {
+      allowed.push("ask");
     }
 
     if (done("take") && !done("approve")) {

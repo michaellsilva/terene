@@ -1510,7 +1510,7 @@ describe("The review bot, with a model that reads the documents", () => {
       ["notify_filled", "done"],
       ["review", "done"],
     ]);
-    expect(attendance.options).toEqual(["review", "release", "stop"]);
+    expect(attendance.options).toEqual(["review", "ask", "release", "stop"]);
     // Never a second save
     expect(saves()).toHaveLength(1);
     expect(personOf(SPOUSE).mother).toBe(WRONG_MOTHER);
@@ -1555,7 +1555,7 @@ describe("The review bot, with a model that reads the documents", () => {
         action: "Confira o cadastro do cliente no sistema de origem.",
       },
     });
-    expect(attendance.options).toEqual(["review", "release", "stop"]);
+    expect(attendance.options).toEqual(["review", "ask", "release", "stop"]);
     // Never a second save
     expect(saves()).toHaveLength(1);
   });
