@@ -1213,7 +1213,7 @@ describe("The review bot attending a contract", () => {
       await orchestrator.stopWorker(worker);
     });
 
-    test("Approves, tells the broker without a word about a bill and ends there", async () => {
+    test("Approves, asks the broker whether the client got the bill and ends there", async () => {
       await read([awaiting(46)]);
       source.setProposals([sourceProposal(46, [[146, REQUEST.open]])]);
       source.setSignatures(146, signedBoth());
@@ -1224,8 +1224,9 @@ describe("The review bot attending a contract", () => {
       await goAhead(id, "announce");
       await goAhead(id, "approve");
       let attendance = await waitingFor(id, "notify_approved");
-      expect(lastStep(attendance).text).toMatch(/[Cc]ontrato aprovado/);
-      expect(lastStep(attendance).text).not.toContain("boleto");
+      expect(lastStep(attendance).text).toMatch(
+        /[Cc]ontrato aprovado. O cliente já recebeu o boleto\?$/,
+      );
 
       await goAhead(id, "notify_approved");
       attendance = await ended(id);
@@ -1244,6 +1245,27 @@ describe("The review bot attending a contract", () => {
         "approve",
         "chat",
       ]);
+    });
+
+    test("Asks nothing about a bill of a contract that is not in the ERP: it has none", async () => {
+      await read([awaiting(47)]);
+      source.setProposals([sourceProposal(47, [[147, REQUEST.open]])]);
+      source.setSignatures(147, signedBoth());
+      source.setPeople([sourcePerson(47)]);
+      source.setIntegrations(47, []);
+
+      const { id } = await handOver(47);
+      await goAhead(id, "announce");
+      // The person leaves the integration out
+      const waiting = await waitingFor(id, "integrate");
+      await decide(id, { decision: "skip", step_id: lastStep(waiting).id });
+      await goAhead(id, "approve");
+      const attendance = await waitingFor(id, "notify_approved");
+
+      expect(lastStep(attendance).text).toMatch(/[Cc]ontrato aprovado/);
+      expect(lastStep(attendance).text).not.toContain("boleto");
+
+      await decide(id, { decision: "stop" });
     });
   });
 

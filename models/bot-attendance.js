@@ -145,7 +145,8 @@ function noIntegrationCities() {
 }
 
 // The cities where the ERP issues the bill of the commission by itself: there the bot neither looks for
-// the installment nor sends a bill, and says nothing of one when it tells the broker of the approval
+// the installment nor sends a bill, and when it tells the broker of the approval it asks whether the
+// client got the bill, which nobody sees on the source system
 function noBillCities() {
   return new Set(codesOf(process.env.BOT_NO_BILL_CITIES));
 }
@@ -890,6 +891,7 @@ async function take({ attendance, step, connection }) {
     // Where the sales stand sends the contract to the ERP, it also takes the payment; and in some
     // cities the ERP issues the bill itself
     bills: connection.writes.bill && !standBills && !erpBills,
+    erp_bills: erpBills,
   });
 }
 
@@ -1666,6 +1668,7 @@ async function advance(attendanceId) {
             filled: steps.findLast(({ kind }) => kind === "fill")?.result
               ?.filled,
             bill: botAttendanceRules.willBill(facts),
+            asks: botAttendanceRules.asksBill(facts),
             due: steps.findLast(({ kind }) => kind === "find_bill")?.result
               ?.installment?.due,
           })
@@ -1919,6 +1922,7 @@ function factsOf(row, steps) {
     integrates: row.integrates,
     integratesAfter: taken.integrates_after === true,
     bills: taken.bills === true,
+    erpBills: taken.erp_bills === true,
     integrated: row.integrated,
     verdict: row.verdict,
     status: row.contract_status,

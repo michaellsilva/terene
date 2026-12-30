@@ -78,7 +78,7 @@ Os outros só entram numa tela pelo `getServerSideProps`.
 - Um passo que falhou é oferecido de novo. A exceção é o preenchimento do cadastro que falhou depois de gravar (`result.written`): o bot para em `fill_failed` e nunca grava de novo. Um campo que o bot gravou e a conferência seguinte aponta de novo também o faz parar (`fill_undone`).
 - Nenhum valor do cadastro passa pelo model: só os nomes dos campos gravados (`filled`) e o que o modelo com visão gastou.
 - Integra com o ERP quando é com ele: contrato não integrado e cidade fora de `BOT_NO_INTEGRATION_CITIES`.
-- Não procura a parcela nem manda boleto nas cidades de `BOT_NO_BILL_CITIES`, onde o ERP emite o boleto sozinho, nem nas de `BOT_NO_INTEGRATION_CITIES`.
+- Não procura a parcela nem manda boleto nas cidades de `BOT_NO_BILL_CITIES`, onde o ERP emite o boleto sozinho, nem nas de `BOT_NO_INTEGRATION_CITIES`. Nas primeiras, o aviso da aprovação de um contrato integrado pergunta ao corretor se o cliente já recebeu o boleto (`asksBill`).
 - Quando a pessoa diz que já pediu a correção ao corretor ("Já pedi"), nada é escrito e o bot espera do mesmo jeito.
 - O que a pessoa viu e a conferência não apontou vai pelo "Pedir correção" (passo `ask_broker`, com as palavras dela), depois da primeira conferência e antes da aprovação: entra no lugar do que esperava, e o bot espera o corretor e confere de novo, qualquer que fosse o parecer. Um pedido que não foi é oferecido de novo com o mesmo texto.
 - Espera as assinaturas lendo só a central de notificações, uma leitura para todos os contratos a cada `BOT_BELL_SECONDS`, dentro do horário de `BOT_WATCH_HOURS`, e aprova com as duas.

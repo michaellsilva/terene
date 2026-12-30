@@ -37,15 +37,20 @@ const TEXTS = {
     () =>
       "Contrato conferido, tudo certo. Enviei para assinatura, assim que você e o cliente assinarem eu aprovo aqui.",
   ],
+  // Where the ERP issues the bill by itself, the bot cannot see it: it asks the broker
   notify_approved: [
-    ({ bill }) =>
+    ({ bill, asks }) =>
       bill
         ? "Contrato aprovado! Já te mando o boleto."
-        : "Contrato aprovado! Qualquer coisa me chama aqui.",
-    ({ bill }) =>
+        : asks
+          ? "Contrato aprovado! O cliente já recebeu o boleto?"
+          : "Contrato aprovado! Qualquer coisa me chama aqui.",
+    ({ bill, asks }) =>
       bill
         ? "Assinaturas ok, contrato aprovado. O boleto já vai."
-        : "Assinaturas ok, contrato aprovado.",
+        : asks
+          ? "Assinaturas ok, contrato aprovado. O cliente já recebeu o boleto?"
+          : "Assinaturas ok, contrato aprovado.",
   ],
   send_bill: [
     ({ due }) => `Segue o boleto da corretagem${due && `, vence dia ${due}`}.`,
@@ -56,11 +61,21 @@ const TEXTS = {
 
 // kind: the step that writes (models/bot-attendance-rules.js). seed: the attendance's id, which picks
 // one of the ways to say it, always the same for the same attendance. broker, unit ("QD 01 LT 02", only
-// in the first message), reasons (the bot's opinion), bill (whether a bill comes after the approval) and
-// due (the bill's day, "2027-01-10") fill it in.
+// in the first message), reasons (the bot's opinion), bill (whether a bill comes after the approval),
+// asks (whether the broker is asked if the client got a bill the bot cannot see) and due (the bill's
+// day, "2027-01-10") fill it in.
 function write(
   kind,
-  { seed, broker, unit = null, reasons, bill = false, due = null, filled = [] },
+  {
+    seed,
+    broker,
+    unit = null,
+    reasons,
+    bill = false,
+    asks = false,
+    due = null,
+    filled = [],
+  },
   moment = new Date(),
 ) {
   if (kind === "ask_fix") {
@@ -78,6 +93,7 @@ function write(
     hello: [greetingAt(moment), name].filter(Boolean).join(", "),
     which: unit ? ` da ${unit}` : "",
     bill,
+    asks,
     due: due ? `${due.slice(8, 10)}/${due.slice(5, 7)}` : "",
   });
 }
