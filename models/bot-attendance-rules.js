@@ -311,7 +311,8 @@ function isSettled(status) {
 // What comes after the last step ended. facts: steps, every step of the attendance in order, as
 // { kind, status, result }; integrates and integratesAfter, whether the bot is the one to send the
 // contract to the ERP, before the review or once it is approved; bills, whether it sends the bill of the
-// commission after the approval; integrated, whether the contract is in the ERP; verdict, the bot's
+// commission after the approval; erpBills, whether the ERP issues that bill by itself; integrated,
+// whether the contract is in the ERP; verdict, the bot's
 // latest opinion; status and signature, the contract's status and the state of its signature as the bot
 // last read them. Gives { step }, the next one; { hold }, when a person has to decide; or { end }, how
 // the attendance ends.
@@ -600,6 +601,12 @@ function willBill({ bills, integrated, integratesAfter, steps }) {
   return bills && !left && (integrated !== false || integratesAfter);
 }
 
+// Whether the notice of the approval asks the broker if the client got the bill: where the ERP issues
+// it by itself nobody sees it on the source system, and only a contract that is in the ERP has one
+function asksBill({ erpBills, integrated }) {
+  return erpBills === true && integrated === true;
+}
+
 // Where an open attendance stands: { step, hold }. step is the one on its way or waiting for the
 // go-ahead, or null when the bot stopped for a person (hold says why).
 function standing(facts) {
@@ -701,6 +708,7 @@ const botAttendanceRules = {
   isWait,
   isSettled,
   willBill,
+  asksBill,
   next,
   standing,
   options,
